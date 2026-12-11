@@ -44,7 +44,7 @@ jobs:
         run: |
           $tag = "${{ github.ref_name }}"
           Copy-Item README.md, LICENSE publish/
-          Compress-Archive -Path publish/* -DestinationPath "POE2Radar-$tag-win-x64.zip" -Force
+          Compress-Archive -LiteralPath publish/POE2Radar.Overlay.exe,publish/README.md,publish/LICENSE -DestinationPath "POE2Radar-$tag-win-x64.zip" -Force
 
       - name: Create / update GitHub Release
         uses: softprops/action-gh-release@v2

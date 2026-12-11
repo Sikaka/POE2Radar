@@ -20,5 +20,6 @@ Remove-Item "$root/publish/*.pdb" -Force -ErrorAction SilentlyContinue
 
 Copy-Item "$root/README.md", "$root/LICENSE" "$root/publish/" -Force
 $zip = "$root/POE2Radar-$Version-win-x64.zip"
-Compress-Archive -Path "$root/publish/*" -DestinationPath $zip -Force
+$releaseFiles = @('POE2Radar.Overlay.exe', 'README.md', 'LICENSE') | ForEach-Object { Join-Path "$root/publish" $_ }
+Compress-Archive -LiteralPath $releaseFiles -DestinationPath $zip -Force
 Write-Host "Built: $zip"

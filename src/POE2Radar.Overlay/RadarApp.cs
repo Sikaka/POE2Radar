@@ -158,7 +158,7 @@ public sealed class RadarApp : IDisposable
     // ≈ 0.574 at max zoom-out, offset 0.)
 
     /// <summary>Directory holding the user config files (shared with <see cref="RadarSettings"/>).</summary>
-    private static string ConfigDir => Path.Combine(AppContext.BaseDirectory, "config");
+    private static string ConfigDir => RadarSettings.ConfigDirectory;
 
     // ── World-thread working fields (written ONLY by the world tick; never read by the render thread —
     //    the render thread reads the published _world snapshot instead). ──
@@ -212,7 +212,8 @@ public sealed class RadarApp : IDisposable
 
     // ── Auto-flask (opt-in input). Foreground + in-game gated; F8 master kill-switch.
     //    Flask keys are configurable in RadarSettings (LifeKey/ManaKey). ──
-    private bool _autoFlask = true;                        // restored from settings in ctor; toggle with F8
+    private bool _autoFlask;                               // restored from settings in ctor; toggle with F8
+    private readonly bool _inputEnabled;
     private DateTime _lifeFiredAt = DateTime.MinValue, _manaFiredAt = DateTime.MinValue;
     private DateTime _nextToggleAt = DateTime.MinValue;
     private DateTime _nextPathKeyAt = DateTime.MinValue;
@@ -274,12 +275,13 @@ public sealed class RadarApp : IDisposable
 
     public void RequestShutdown() => _shutdown = true;
 
-    public RadarApp(ProcessHandle process, MemoryReader reader, nint gameStateSlot)
+    public RadarApp(ProcessHandle process, MemoryReader reader, nint gameStateSlot, bool inputEnabled = true)
     {
         _process = process;
         _reader = reader;
         _settings = RadarSettings.Load();
-        _autoFlask = _settings.AutoFlaskEnabled;   // restore the persisted F8 state (default ON)
+        _inputEnabled = inputEnabled;
+        _autoFlask = inputEnabled && _settings.AutoFlaskEnabled;
         Console.WriteLine($"Settings: {RadarSettings.FilePath}");
         Console.WriteLine($"Entity names: {EntityNameResolver.Shared.Count} mappings; zones: {ZoneGuide.Shared.Count}");
         _live = new Poe2Live(reader, gameStateSlot);
@@ -548,7 +550,6 @@ public sealed class RadarApp : IDisposable
         _landmarkStoreGen = _landmarkStore.Generation;
         _modCatalog = new ModCatalog(Path.Combine(ConfigDir, "known_mods.json"));
         _priceBook = new Pricing.PriceBook(Path.Combine(ConfigDir, "price_cache.json"), _settings.GroundItems.League);
-        _priceBook.RefreshIfDue(); // kick a background fetch on startup if the cache is stale
         Console.WriteLine($"Hidden entities: {_hidden.Count} pattern(s); display rules: {_displayRules.Count}; known mods: {_modCatalog.Count}");
         _api = new ApiServer(() => _state, _settings, GetNavSelection, ToggleNavTarget, ClearNavSelection,
                              _hidden, _displayRules, _landmarkStore, CurrentTilePaths, () => _modCatalog.All, PricesJson, AtlasJson, SetAtlasSelection,
@@ -1337,7 +1338,7 @@ public sealed class RadarApp : IDisposable
         _ = _live.PlayerVitals(localPlayer);
         _charLevel = _live.PlayerLevel(localPlayer);   // changes ~never; 30 Hz is plenty
         _terrain ??= _live.Terrain(areaInstance);
-        _entities = _live.Entities(areaInstance);
+        _entities = _live.Entities(areaInstance, localPlayer);
         // Drop the local player's own entity — it lives in the AwakeEntities map like any
         // other Player, but the dedicated center blip already represents "you" (gated by
         // ShowPlayerBlip). Without this, a Player-category dot renders at map-center even with
@@ -1697,14 +1698,14 @@ public sealed class RadarApp : IDisposable
         // No plausible vitals read (Life component missing, or vital offsets drifted past the auto-
         // relocation's reach): DON'T fire — firing on unknown HP would either spam or never trigger.
         // Surface it so a post-patch break is visible instead of silently "armed but never fires".
-        if (_live.PlayerVitals(localPlayer) is not { } v)
+        if (_liveRender.PlayerVitals(localPlayer) is not { } v)
         {
             _flaskNote = "paused (vitals unreadable — offsets may have drifted)";
             return;
         }
         _hpPct = v.HpPct; _manaPct = v.ManaPct; _esPct = v.EsPct;
 
-        if (!_autoFlask) { _flaskNote = "OFF (F8)"; return; }
+        if (!_autoFlask) { _flaskNote = _inputEnabled ? "OFF (F8)" : "OFF (research mode)"; return; }
         if (GetForegroundWindow() != _gameHwnd) { _flaskNote = "paused (PoE2 not focused)"; return; }
         _flaskNote = "armed";
 
@@ -1736,7 +1737,7 @@ public sealed class RadarApp : IDisposable
     private void HandleHotkeys()
     {
         // F8 master kill-switch for auto-flask (debounced).
-        if (Down(0x77) && DateTime.UtcNow >= _nextToggleAt)
+        if (_inputEnabled && Down(0x77) && DateTime.UtcNow >= _nextToggleAt)
         {
             _autoFlask = !_autoFlask;
             _nextToggleAt = DateTime.UtcNow.AddMilliseconds(300);

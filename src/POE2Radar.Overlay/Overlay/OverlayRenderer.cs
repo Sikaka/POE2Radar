@@ -1026,6 +1026,7 @@ public sealed class OverlayRenderer : IDisposable
         // still a pre-filter in Phase 1; the API serves every entity regardless for troubleshooting.)
         foreach (var e in ctx.Entities)
         {
+            if (e.Category == Poe2Live.EntityCategory.Monster && !e.IsAlive) continue;
             if (ctx.HideJunk && JunkFilter.IsJunk(e.Metadata)) continue;
 
             var rule = ctx.Resolve?.Invoke(e);

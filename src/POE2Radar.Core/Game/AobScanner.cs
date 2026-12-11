@@ -16,6 +16,33 @@ namespace POE2Radar.Core.Game;
 public static class AobScanner
 {
     /// <summary>
+    /// Reads the main image once and returns the configured GameState references first.
+    /// The short fallback matches the RIP-relative compare; callers validate the live chain.
+    /// </summary>
+    public static IReadOnlyList<nint> FindGameStateSlots(ProcessHandle process, MemoryReader reader)
+    {
+        var sections = ReadExecutableSections(process, reader);
+        var slots = new List<nint>();
+        var seen = new HashSet<nint>();
+        foreach (var pattern in AobPatterns.GameStateRefs)
+            Find(pattern.Bytes, pattern.DispOffset, pattern.InstrLen);
+        Find([0x48, 0x39, 0x2D, null, null, null, null], 3, 7);
+        return slots;
+
+        void Find(byte?[] pattern, int displacement, int length)
+        {
+            foreach (var (address, bytes) in sections)
+            foreach (var match in FindPattern(bytes, pattern))
+            {
+                var slot = ResolveRipRelative(address, match, displacement, length, bytes);
+                if (slot >= process.MainModuleBase && slot < process.MainModuleBase + (nint)process.MainModuleSize &&
+                    seen.Add(slot))
+                    slots.Add(slot);
+            }
+        }
+    }
+
+    /// <summary>
     /// Find all byte offsets in <paramref name="haystack"/> where the wildcard pattern matches.
     /// A null byte in <paramref name="pattern"/> matches any byte.
     /// </summary>

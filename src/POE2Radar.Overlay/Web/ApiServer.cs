@@ -136,7 +136,7 @@ public sealed class ApiServer : IDisposable
                 break;
 
             case "/health":
-                Write(ctx, 200, JsonSerializer.Serialize(new { ok = true, inGame = s.InGame }, Json));
+                Write(ctx, 200, JsonSerializer.Serialize(new { ok = true, inGame = s.InGame, pid = Environment.ProcessId }, Json));
                 break;
 
             case "/state":

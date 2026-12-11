@@ -27,21 +27,21 @@ public static class Poe2
     /// </summary>
     public static class GameState
     {
-        public const int CurrentStatePtr = 0x08;  // (GH2) StdVector — current state
-        public const int States          = 0x48;  // (GH2) inline array of 12 × StdTuple2D<IntPtr> (16 bytes each)
+        public const int CurrentStatePtr = 0x10;  // 1.0 Steam: active-state vector, observed at login
+        public const int States          = 0x50;  // 1.0 Steam: state interface pointers (first qword of each pair)
         public const int StateSlotStride = 0x10;   // each slot is StdTuple2D<IntPtr> (ptr + extra)
-        public const int StateSlotCount  = 12;
+        public const int StateSlotCount  = 13;
     }
 
     /// <summary>
-    /// InGameState. Resolve it from <c>GameState.CurrentStatePtr</c> (StdVector @ +0x08): the
-    /// vector's first element is the active state pointer when in-game. ✓ (matches States[] slot).
+    /// InGameState interface. The active-state vector and the state array both store the
+    /// interface pointer as the first qword of each entry.
     /// </summary>
     public static class InGameState
     {
-        public const int AreaInstanceData = 0x2A0; // ✓ → AreaInstance (validated: target holds the local player). 2026-09-05 league patch shifted +0x10 (was 0x290).
-        public const int UiRoot           = 0x300; // ✓ → root UiElement (self-ref; children are UI elements). 2026-09-05 league patch shifted +0x10 (was 0x2F0).
-        public const int Camera           = 0x378; // ✓ → Camera object (Zoom @ +0x528 == 1.0 confirmed). 2026-09-05 league patch shifted +0x10 (was 0x368).
+        public const int AreaInstanceData = 0x290; // 1.0 Steam: area pointer on the state interface (+0x2A0 on its owner)
+        public const int UiRoot           = 0x308; // 1.0 Steam candidate: in-game UI getter; validate map subtree
+        public const int Camera           = 0x328; // 1.0 Steam candidate: camera controller; validate projection separately
         public const int WorldData        = 0x310; // (GH2-drift) → WorldData (area name + camera) — TBD
         public const int UiRootStructPtr  = 0x340; // (GH2-drift) reads 0 here — TBD
     }
@@ -52,22 +52,17 @@ public static class Poe2
         public const int GameUiPtr = 0xBF0; // (GH2)
     }
 
-    /// <summary>
-    /// The big per-area container: area metadata, player, entity maps, terrain.
-    /// <para>⚠ GameHelper2's internal offsets are DRIFTED in this build — confirmed by the live
-    /// probe (PlayerInfo moved from GH2's 0xA00 to ~0x598; LocalPlayer at 0x5B8). The values
-    /// marked (GH2-drift) below must be re-discovered (see <c>--find-entities</c> / <c>--find-terrain</c>).</para>
-    /// </summary>
+    /// <summary>Per-area container for metadata, player, entity maps, and terrain.</summary>
     public static class AreaInstance
     {
-        public const int AreaInfoPtr      = 0x098;  // ✓ → WorldAreas row (see Poe2.AreaInfo); Code validated 'P3_3'/'Glacial Tarn'. 2026-09-05 league patch shifted -0x08 (was 0x0A0, which now holds the WorldAreas.dat file object, not the row).
-        public const int LocalPlayer      = 0x5D0;  // ✓ → player Entity (value-scanned player matched here). 2026-09-05 league patch shifted +0x10; 2026-07-16 shifted +0x08 (was 0x5B8); 2026-06-25 shifted +0x18 (was 0x5A0).
-        public const int ServerDataPtr    = 0x5B0;  // ✓ → ServerData (gateway to player inventories; +0x20 here = LocalPlayer @ 0x5D0). 2026-09-05 league patch shifted +0x10; 2026-07-16 shifted +0x08 (was 0x598); 2026-06-25 shifted +0x18 (was 0x580).
-        public const int AwakeEntities    = 0x6F0;  // ✓ StdMap of live entities (id→EntityPtr). 2026-09-05 league patch shifted +0x10; 2026-07-16 shifted +0x08 (was 0x6D8); 2026-06-25 shifted +0x18 (was 0x6C0).
-        public const int SleepingEntities = 0x700;  // ✓ StdMap. 2026-09-05 league patch shifted +0x10; 2026-07-16 shifted +0x08 (was 0x6E8); 2026-06-25 shifted +0x18 (was 0x6D0).
-        public const int TerrainMetadata  = 0x8D0;  // ✓ TerrainStruct base. 2026-09-05 league patch shifted +0x10; 2026-07-16 shifted +0x08 (was 0x8B8); 2026-06-25 shifted +0x18 (was 0x8A0).
-        public const int CurrentAreaLevel = 0x0BC;  // ✓ int — per-area. 2026-09-05 league patch shifted -0x08 (was 0x0C4, which now reads 0).
-        public const int CurrentAreaHash  = 0x114;  // ✓ uint — per-area random hash. 2026-09-05 league patch shifted -0x08 (was 0x11C).
+        public const int AreaInfoPtr      = 0x0A8;  // 1.0 Steam: row pointer consumed by the area transition logger
+        public const int LocalPlayers     = 0x5D0;  // 1.0 Steam: vector of local-player entities; first inline entry at +0x5E8
+        public const int ServerDataPtr    = 0x5C8;  // 1.0 Steam: server-data accessors read this field
+        public const int AwakeEntities    = 0x750;  // 1.0 Steam candidate: first entity-tree sentinel
+        public const int SleepingEntities = 0x760;  // 1.0 Steam candidate: second entity-tree sentinel
+        public const int TerrainMetadata  = 0x940;  // 1.0 Steam: inline terrain constructor; grid vectors retain 0xD0..0x118
+        public const int CurrentAreaLevel = 0x0CC;  // 1.0 Steam: byte read by the "Generating level" log
+        public const int InstanceSequence = 0x8E0;  // 1.0 Steam: incrementing client counter copied by the area constructor
     }
 
     /// <summary>
@@ -82,7 +77,7 @@ public static class Poe2
         public const int Name = 0x08; // ✓ → UTF-16 display name (e.g. "Glacial Tarn")
     }
 
-    /// <summary>Entity StdMap conventions. Maps live at AreaInstance+0x6C0 (Awake) / +0x6D0 (Sleeping).</summary>
+    /// <summary>Entity StdMap conventions for the awake and sleeping maps.</summary>
     public static class EntityList
     {
         public const int StdMapSize = 0x10; // each StdMap is {Head ptr, int Size, pad} = 16 bytes
@@ -161,13 +156,13 @@ public static class Poe2
         public const int Level = 0x204; // ✓ byte (low byte of a u32 slot)
     }
 
-    /// <summary>Camera object (at InGameState+0x378). Holds the WorldToScreen matrix.</summary>
+    /// <summary>Camera controller offsets for Steam 1.0. The duplicate matrix was observed at login.</summary>
     public static class Camera
     {
         // The matrix is stored duplicated (two identical 0x40-byte copies back-to-back); the first
         // copy is at +0x1A0. Row-major Matrix4x4; screen = project(world * M). Validated visually.
-        public const int WorldToScreenMatrix = 0x1A0;
-        public const int Zoom = 0x528; // float, == 1.0 confirmed
+        public const int WorldToScreenMatrix = 0x190;
+        public const int Zoom = 0x510; // initialized to 1.0 and observed at login; check live zoom
     }
 
     /// <summary>MinimapIcon component — present on entities the game marks as map POIs (waypoints,
@@ -294,7 +289,7 @@ public static class Poe2
     /// +0x08 ptr InventoryStruct, +0x10 ptr (= +0x08 − 0x10, the fingerprint invariant).</summary>
     public static class ServerData
     {
-        public const int League = 0x2160;  // ✓ live 2026-09-05 (--league) — std::wstring current league name, EXACTLY poe.ninja/poe2scout's Value (e.g. "HC Runes of Aldur", "Standard", "Hardcore"). The HC/SC prefix lets us auto-detect the price league. 2026-09-05 league patch shifted -0x80 (was 0x21E0).
+        public const int League = 0x22E0;  // ✓ Steam 1.0: std::wstring current league ("Early Access" checked live)
         public const int PlayerServerDataVec = 0x48;  // ✓ StdVector<IntPtr>; [0] → ServerDataStructure
         public const int PlayerInventoriesVec = 0x320; // ✓ (on ServerDataStructure) StdVector<InventoryArrayStruct>
         public const int InvArrayStride = 0x18;        // ✓ sizeof(InventoryArrayStruct)
@@ -418,7 +413,7 @@ public static class Poe2
     }
 
     /// <summary>
-    /// TerrainStruct (base at AreaInstance+0x8A0). Validated live: TotalTiles (54,48) → 2592 tiles
+    /// TerrainStruct. Prior live sample: TotalTiles (54,48) → 2592 tiles
     /// (matches TileDetails count); walkable grid 685584 bytes; BytesPerRow 621 → cellsPerRow 1242;
     /// grid 1242×1104 = (54×23)×(48×23). PoE2 has FOUR grid layers (0xD0/0xE8/0x100/0x118), so
     /// BytesPerRow sits at 0x130 — not GH2's 0x100.

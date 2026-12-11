@@ -34,9 +34,8 @@ public readonly record struct PriceResult(string Name, double Exalted, int Quant
 /// anchors — Divine=1, Exalted≈0.0066, and the dirt-cheap unique floor ≈0.0017 div), and
 /// <c>core.rates.exalted</c> is Exalted-per-Divine, so <c>ex = primaryValue × rates.exalted</c> uniformly.</para>
 ///
-/// <para>poe.ninja has no clean league-list endpoint, so the current league NAME is still discovered via
-/// poe2scout's lightweight <c>/Leagues</c> (its <c>Value</c> strings match what poe.ninja expects, e.g.
-/// "Runes of Aldur"); the divine/chaos RATES come from poe.ninja itself so prices stay self-consistent.</para>
+/// <para>Resolve the game's league name against poe.ninja's economy league list, and use that
+/// endpoint's league ID for overviews.</para>
 ///
 /// <para>This is the recyclable data source: ground-loot valuation, runeforge rewards, expedition choices,
 /// ritual/vendor overlays all consume <see cref="TryByArt"/> / <see cref="TryByName"/>.</para>
@@ -81,6 +80,7 @@ public sealed class PriceBook
 
     private volatile bool _fetching;
     private DateTime _lastFetchUtc = DateTime.MinValue;
+    private DateTime _lastAttemptUtc = DateTime.MinValue;
     private string _league = "";
     private string? _leagueOverride;
     private volatile string? _detectedLeague; // league name read from game memory (Poe2Live.LeagueName)
@@ -117,6 +117,7 @@ public sealed class PriceBook
         if (v == _leagueOverride) return;
         _leagueOverride = v;
         _lastFetchUtc = DateTime.MinValue; // force the next RefreshIfDue to re-fetch
+        _lastAttemptUtc = DateTime.MinValue;
     }
 
     /// <summary>Report the league read from game memory (Poe2Live.LeagueName, e.g. "HC Runes of Aldur").
@@ -127,22 +128,35 @@ public sealed class PriceBook
         var v = string.IsNullOrWhiteSpace(league) ? null : league.Trim();
         if (v == _detectedLeague) return;
         _detectedLeague = v;
-        if (_leagueOverride == null) _lastFetchUtc = DateTime.MinValue; // only matters when auto-detecting
+        if (_leagueOverride == null)
+        {
+            _lastFetchUtc = DateTime.MinValue;
+            _lastAttemptUtc = DateTime.MinValue;
+        }
     }
 
     /// <summary>Call periodically (cheap when not due). Kicks a background fetch when stale and not already running.</summary>
     public void RefreshIfDue()
     {
-        if (_fetching) return;
-        if (DateTime.UtcNow - _lastFetchUtc < TimeSpan.FromMinutes(RefreshIntervalMinutes)) return;
-        _fetching = true;
-        _ = Task.Run(FetchAsync);
+        StartFetch(force: false);
     }
 
     public void ForceRefresh()
     {
-        if (_fetching) return;
-        _fetching = true;
+        StartFetch(force: true);
+    }
+
+    private void StartFetch(bool force)
+    {
+        lock (_gate)
+        {
+            if (_fetching) return;
+            var now = DateTime.UtcNow;
+            if (!force && (now - _lastFetchUtc < TimeSpan.FromMinutes(RefreshIntervalMinutes) ||
+                           now - _lastAttemptUtc < TimeSpan.FromMinutes(5))) return;
+            _lastAttemptUtc = now;
+            _fetching = true;
+        }
         _ = Task.Run(FetchAsync);
     }
 
@@ -205,20 +219,17 @@ public sealed class PriceBook
         finally { _fetching = false; }
     }
 
-    /// <summary>Resolve the league to price against. Precedence: (1) a manual override from settings;
-    /// (2) the league read from game memory (<see cref="SetDetectedLeague"/>) — validated against
-    /// poe2scout's /Leagues so we use its canonical Value casing, but used as-is if the list is
-    /// unreachable, since the in-game string already matches poe.ninja verbatim; (3) fallback to the
-    /// current softcore league from /Leagues. poe2scout's Value strings are exactly what poe.ninja expects.</summary>
+    /// <summary>Resolve the configured or detected league to an economy ID. If the game has
+    /// supplied neither, poe.ninja lists the active challenge league first.</summary>
     private async Task<string> ResolveLeagueAsync()
     {
         if (_leagueOverride != null) return _leagueOverride;
         var detected = _detectedLeague;
-        List<ScoutLeague> leagues;
+        List<NinjaLeague> leagues;
         try
         {
-            var json = await Http.GetStringAsync("https://poe2scout.com/api/poe2/Leagues").ConfigureAwait(false);
-            leagues = JsonSerializer.Deserialize<List<ScoutLeague>>(json, Json) ?? new();
+            var json = await Http.GetStringAsync("https://poe.ninja/poe2/api/economy/leagues").ConfigureAwait(false);
+            leagues = JsonSerializer.Deserialize<List<NinjaLeague>>(json, Json) ?? new();
         }
         catch
         {
@@ -227,14 +238,12 @@ public sealed class PriceBook
 
         if (detected != null)
         {
-            var match = leagues.FirstOrDefault(l => string.Equals(l.Value, detected, StringComparison.OrdinalIgnoreCase));
-            return match?.Value ?? detected; // canonical casing if known, else the raw in-game name
+            var match = leagues.FirstOrDefault(l => string.Equals(l.Id, detected, StringComparison.OrdinalIgnoreCase) ||
+                                                     string.Equals(l.Name, detected, StringComparison.OrdinalIgnoreCase));
+            return match?.Id ?? detected;
         }
 
-        var pick = leagues.FirstOrDefault(l => l.IsCurrent && !l.Value.StartsWith("HC", StringComparison.OrdinalIgnoreCase))
-                   ?? leagues.FirstOrDefault(l => l.IsCurrent)
-                   ?? leagues.FirstOrDefault();
-        return pick?.Value ?? "";
+        return leagues.FirstOrDefault()?.Id ?? "";
     }
 
     // Convert poe.ninja core.rates → our Exalted-per-Divine / Exalted-per-Chaos. rates are "units per
@@ -391,11 +400,10 @@ public sealed class PriceBook
 
     // ── DTOs ─────────────────────────────────────────────────────────────────────
 
-    // poe2scout /Leagues — used only to discover the current league name.
-    private sealed class ScoutLeague
+    private sealed class NinjaLeague
     {
-        public string Value { get; set; } = "";
-        public bool IsCurrent { get; set; }
+        public string Id { get; set; } = "";
+        public string Name { get; set; } = "";
     }
 
     // poe.ninja overview (both exchange + stash item share this shape).

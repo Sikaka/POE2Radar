@@ -10,7 +10,7 @@ namespace POE2Radar.Core.Game;
 /// <see cref="TryResolve"/> at the start of each tick; everything else takes the resolved
 /// AreaInstance / InGameState.</para>
 /// </summary>
-public sealed class Poe2Live
+public sealed partial class Poe2Live
 {
     private readonly MemoryReader _reader;
     private readonly nint _gameStateSlot;
@@ -108,7 +108,7 @@ public sealed class Poe2Live
         if (gameState == 0) return false;
 
         // InGameState = first element of the CurrentStatePtr StdVector; fall back to States[].
-        var candidates = new List<nint>(13);
+        var candidates = new List<nint>(Poe2.GameState.StateSlotCount + 1);
         var vecFirst = Ptr(gameState + Poe2.GameState.CurrentStatePtr);
         if (vecFirst != 0) candidates.Add(Ptr(vecFirst));
         for (var i = 0; i < Poe2.GameState.StateSlotCount; i++)
@@ -119,26 +119,45 @@ public sealed class Poe2Live
             if (igs == 0) continue;
             var ai = Ptr(igs + Poe2.InGameState.AreaInstanceData);
             if (ai == 0) continue;
-            var lp = Ptr(ai + Poe2.AreaInstance.LocalPlayer);
+            var lp = ResolveLocalPlayer(ai);
             if (lp == 0) continue;
-            if (!ReadMetadata(lp).StartsWith("Metadata/", StringComparison.Ordinal)) continue;
             inGameState = igs; areaInstance = ai; localPlayer = lp;
             return true;
         }
         return false;
     }
 
-    /// <summary>Per-area instance hash. (Caches key on the AreaInstance address; this is for display/ID.)</summary>
+    private nint ResolveLocalPlayer(nint area)
+    {
+        if (!_reader.TryReadStruct<StdVector>(area + Poe2.AreaInstance.LocalPlayers, out var players) ||
+            players.First == 0 || players.End < players.Last)
+            return 0;
+        var bytes = (long)players.Last - (long)players.First;
+        if (bytes is < 8 or > 32 || bytes % 8 != 0) return 0;
+        for (var address = players.First; address < players.Last; address += 8)
+        {
+            var player = Ptr(address);
+            if (player != 0 && ReadMetadata(player).StartsWith("Metadata/Characters/", StringComparison.Ordinal))
+                return player;
+        }
+        return 0;
+    }
+
+    /// <summary>
+    /// Session-local area identity for snapshot and route state. The API retains its areaHash field
+    /// name while the 1.0 server-side hash is being qualified.
+    /// </summary>
     public uint AreaHash(nint areaInstance)
     {
-        _reader.TryReadStruct<uint>(areaInstance + Poe2.AreaInstance.CurrentAreaHash, out var h);
-        return h;
+        return _reader.TryReadStruct<ulong>(areaInstance + Poe2.AreaInstance.InstanceSequence, out var sequence)
+            ? unchecked((uint)sequence + 1)
+            : 0;
     }
 
     /// <summary>Monster/area level (validated live: 27, 32).</summary>
     public int AreaLevel(nint areaInstance)
     {
-        _reader.TryReadStruct<int>(areaInstance + Poe2.AreaInstance.CurrentAreaLevel, out var l);
+        _reader.TryReadStruct<byte>(areaInstance + Poe2.AreaInstance.CurrentAreaLevel, out var l);
         return l;
     }
 
@@ -170,15 +189,13 @@ public sealed class Poe2Live
 
     private string _league = ""; private nint _leagueFor = -1;
 
-    /// <summary>Current league name as the game stores it (ServerData @ AreaInstance+0x580 → std::wstring
-    /// +0x21E0). Matches poe.ninja/poe2scout's league Value verbatim, including the "HC " prefix — so it
-    /// disambiguates the two IsCurrent leagues (softcore vs hardcore) for price auto-detect. Cached per area.</summary>
+    /// <summary>Current league name from ServerData, cached after a successful read in each area.</summary>
     public string LeagueName(nint areaInstance)
     {
         if (areaInstance == _leagueFor) return _league;
-        _leagueFor = areaInstance;
         var serverData = Ptr(areaInstance + Poe2.AreaInstance.ServerDataPtr);
         _league = serverData == 0 ? "" : ReadStdWString(serverData + Poe2.ServerData.League);
+        if (_league.Length != 0) _leagueFor = areaInstance;
         return _league;
     }
 
@@ -340,7 +357,7 @@ public sealed class Poe2Live
     /// decorations (id ≥ 0x40000000) are skipped. Render addresses + categories are cached per
     /// entity for the area's lifetime; the per-tick cost is then ~1 pointer read per entity.
     /// </summary>
-    public List<EntityDot> Entities(nint areaInstance)
+    public List<EntityDot> Entities(nint areaInstance, nint localPlayer = 0)
     {
         if (areaInstance != _entCacheKey)
         {
@@ -350,8 +367,9 @@ public sealed class Poe2Live
         }
 
         var dots = new List<EntityDot>(256);
-        var head = Ptr(areaInstance + Poe2.AreaInstance.AwakeEntities);
-        _reader.TryReadStruct<int>(areaInstance + Poe2.AreaInstance.AwakeEntities + 8, out var size);
+        var map = areaInstance + ResolveAwakeOffset(areaInstance, localPlayer);
+        var head = Ptr(map);
+        _reader.TryReadStruct<int>(map + 8, out var size);
         if (head == 0 || size <= 0 || size > 100000) return dots;
 
         var root = Ptr(head + Poe2.StdMapNode.Parent);
@@ -727,22 +745,28 @@ public sealed class Poe2Live
     /// </summary>
     public IReadOnlyList<string> TilePaths(nint areaInstance)
     {
+        var terrain = areaInstance + ResolveTerrainOffset(areaInstance);
         if (areaInstance == _tilePathsKey && _tilePaths is not null) return _tilePaths;
+        if (!TryTileTable(terrain, out _, out var first, out var count)) return Array.Empty<string>();
+        _tilePaths = ScanTilePaths(first, count);
         _tilePathsKey = areaInstance;
-        _tilePaths = ScanTilePaths(areaInstance);
         return _tilePaths;
     }
 
-    private List<string> ScanTilePaths(nint areaInstance)
+    private bool TryTileTable(nint terrain, out long tilesX, out nint first, out long count)
     {
-        var result = new List<string>();
-        var terrain = areaInstance + Poe2.AreaInstance.TerrainMetadata;
-        if (!_reader.TryReadStruct<long>(terrain + Poe2.Terrain.TotalTiles, out var tilesX) || tilesX <= 0) return result;
-        var first = Ptr(terrain + Poe2.Terrain.TileDetailsPtr);
-        if (!_reader.TryReadStruct<nint>(terrain + Poe2.Terrain.TileDetailsPtr + 8, out var last) || first == 0) return result;
-        var count = ((long)last - (long)first) / Poe2.TileStructureSize;
-        if (count is <= 0 or > 1_000_000) return result;
+        count = 0;
+        first = Ptr(terrain + Poe2.Terrain.TileDetailsPtr);
+        if (!_reader.TryReadStruct<long>(terrain + Poe2.Terrain.TotalTiles, out tilesX) || tilesX <= 0 ||
+            first == 0 || !_reader.TryReadStruct<nint>(terrain + Poe2.Terrain.TileDetailsPtr + 8, out var last))
+            return false;
+        var bytes = (long)last - (long)first;
+        count = bytes / Poe2.TileStructureSize;
+        return bytes % Poe2.TileStructureSize == 0 && count is > 0 and <= 1_000_000;
+    }
 
+    private List<string> ScanTilePaths(nint first, long count)
+    {
         // Distinct by TgtFilePtr (one read per tile type — dozens, not per tile), collect the paths.
         var seenPtr = new HashSet<nint>();
         var paths = new HashSet<string>(StringComparer.Ordinal);
@@ -753,7 +777,7 @@ public sealed class Poe2Live
             var p = ReadStdWString(tgt + Poe2.TgtFileStruct.TgtPath);
             if (!string.IsNullOrEmpty(p)) paths.Add(p);
         }
-        result.AddRange(paths);
+        var result = paths.ToList();
         result.Sort(StringComparer.Ordinal);
         return result;
     }
@@ -766,22 +790,17 @@ public sealed class Poe2Live
     /// </summary>
     public IReadOnlyList<Landmark> Landmarks(nint areaInstance)
     {
+        var terrain = areaInstance + ResolveTerrainOffset(areaInstance);
         if (areaInstance == _landmarksKey && _landmarks is not null) return _landmarks;
+        if (!TryTileTable(terrain, out var tilesX, out var first, out var count)) return Array.Empty<Landmark>();
+        _landmarks = ScanLandmarks(AreaCode(areaInstance), tilesX, first, count);
         _landmarksKey = areaInstance;
-        _landmarks = ScanLandmarks(areaInstance);
         return _landmarks;
     }
 
-    private List<Landmark> ScanLandmarks(nint areaInstance)
+    private List<Landmark> ScanLandmarks(string areaCode, long tilesX, nint first, long count)
     {
         var result = new List<Landmark>();
-        var areaCode = AreaCode(areaInstance);
-        var terrain = areaInstance + Poe2.AreaInstance.TerrainMetadata;
-        if (!_reader.TryReadStruct<long>(terrain + Poe2.Terrain.TotalTiles, out var tilesX) || tilesX <= 0) return result;
-        var first = Ptr(terrain + Poe2.Terrain.TileDetailsPtr);
-        if (!_reader.TryReadStruct<nint>(terrain + Poe2.Terrain.TileDetailsPtr + 8, out var last) || first == 0) return result;
-        var count = ((long)last - (long)first) / Poe2.TileStructureSize;
-        if (count is <= 0 or > 1_000_000) return result;
 
         // Collect each kept path's tile cells (in tile-index space) so we can CLUSTER them spatially
         // rather than average every instance into one centroid. A reusable tile (e.g. a "stairs up"
@@ -881,12 +900,12 @@ public sealed class Poe2Live
     /// <summary>Read the packed walkable grid (one nibble per cell, 2 cells/byte) into a flat 0/1 array.</summary>
     public TerrainData? Terrain(nint areaInstance)
     {
-        var terrain = areaInstance + Poe2.AreaInstance.TerrainMetadata;
+        var terrain = areaInstance + ResolveTerrainOffset(areaInstance);
         var first = Ptr(terrain + Poe2.Terrain.GridWalkableData);
         if (!_reader.TryReadStruct<nint>(terrain + Poe2.Terrain.GridWalkableData + 8, out var last) || last == 0) return null;
         if (!_reader.TryReadStruct<int>(terrain + Poe2.Terrain.BytesPerRow, out var bytesPerRow) || bytesPerRow <= 0 || bytesPerRow > 65536) return null;
         var totalBytes = (long)last - (long)first;
-        if (first == 0 || totalBytes <= 0 || totalBytes > 64 * 1024 * 1024) return null;
+        if (first == 0 || totalBytes <= 0 || totalBytes > 64 * 1024 * 1024 || totalBytes % bytesPerRow != 0) return null;
 
         var rows = (int)(totalBytes / bytesPerRow);
         var width = bytesPerRow * 2;
@@ -926,12 +945,17 @@ public sealed class Poe2Live
     /// </summary>
     public MapUi ReadMap(nint inGameState, nint areaInstance)
     {
-        if (areaInstance != _mapCacheKey || _mapEls.Count == 0)
+        if (areaInstance != _mapCacheKey)
         {
             _mapCacheKey = areaInstance;
             _mapEls.Clear();
             _everHidden.Clear();
             _everVisible.Clear();
+            _retryMapRootsAt = 0;
+        }
+        if (_mapEls.Count == 0 && Environment.TickCount64 >= _retryMapRootsAt)
+        {
+            _retryMapRootsAt = Environment.TickCount64 + 2000;
             DiscoverMapElements(inGameState);
         }
 
@@ -952,7 +976,13 @@ public sealed class Poe2Live
                 if (vis || !haveTogglerUi) { togglerUi = new MapUi(vis, sx, sy, zoom); haveTogglerUi = true; }
             }
         }
-        if (!any) return default;
+        if (!any)
+        {
+            _mapEls.Clear();
+            _everHidden.Clear();
+            _everVisible.Clear();
+            return default;
+        }
 
         if (sawToggler)
             return new MapUi(togglerVisible, togglerUi.ShiftX, togglerUi.ShiftY, togglerUi.Zoom);
@@ -964,12 +994,34 @@ public sealed class Poe2Live
 
     private void DiscoverMapElements(nint inGameState)
     {
-        var uiRoot = Ptr(inGameState + Poe2.InGameState.UiRoot);
+        MapRootOffset = Poe2.InGameState.UiRoot;
+        ScanMapTree(Ptr(inGameState + MapRootOffset), 30000);
+        if (_mapEls.Count != 0) return;
+
+        // Nearby in-game UI interfaces. A self pointer plus two map elements in
+        // the same subtree guards against mistaking unrelated UI for the map.
+        for (var offset = 0x2C0; offset <= 0x360; offset += 8)
+        {
+            if (offset == Poe2.InGameState.UiRoot) continue;
+            var root = Ptr(inGameState + offset);
+            if (root == 0 || Ptr(root + Poe2.UiElement.Self) != root) continue;
+            ScanMapTree(root, 3000);
+            if (_mapEls.Count >= 2)
+            {
+                MapRootOffset = offset;
+                return;
+            }
+            _mapEls.Clear();
+        }
+    }
+
+    private void ScanMapTree(nint uiRoot, int limit)
+    {
         if (uiRoot == 0) return;
         var queue = new Queue<nint>(); queue.Enqueue(uiRoot);
         var visited = new HashSet<nint>();
         var body = new byte[Poe2.MapUiElement.Zoom + 8];
-        while (queue.Count > 0 && visited.Count < 30000)
+        while (queue.Count > 0 && visited.Count < limit)
         {
             var el = queue.Dequeue();
             if (el == 0 || !visited.Add(el)) continue;
@@ -986,7 +1038,7 @@ public sealed class Poe2Live
             if (BitConverter.ToSingle(body, Poe2.MapUiElement.DefaultShift) != 0f) continue;
             if (BitConverter.ToSingle(body, Poe2.MapUiElement.DefaultShift + 4) != -20f) continue;
             var zoom = BitConverter.ToSingle(body, Poe2.MapUiElement.Zoom);
-            if (zoom is <= 0.05f or >= 8f) continue;
+            if (!float.IsFinite(zoom) || zoom is <= 0.05f or >= 8f) continue;
             _mapEls.Add(el);
         }
     }
@@ -1424,7 +1476,7 @@ public sealed class Poe2Live
         return _reader.TryReadStruct<byte>(c + Poe2.ChestComponent.OpenState, out var b) && b != 0;
     }
 
-    /// <summary>WorldToScreen matrix (16 floats, row-major) from Camera@InGameState+0x378. Null if unavailable.</summary>
+    /// <summary>WorldToScreen matrix (16 floats, row-major). Null if unavailable.</summary>
     public float[]? CameraMatrix(nint inGameState)
     {
         var cam = Ptr(inGameState + Poe2.InGameState.Camera);

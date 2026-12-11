@@ -6,7 +6,7 @@ namespace POE2Radar.Research;
 /// <summary>
 /// Stage 3 of post-patch recovery: once <c>--recover</c> has the chain walking again, re-locate the
 /// remaining scalar/pointer fields that do NOT move with the AreaInstance player block — the
-/// AreaInfo pointer, the area level/hash scalars, and the InGameState UiRoot/Camera pointers.
+/// AreaInfo pointer, the level and instance identity, and the InGameState UiRoot/Camera pointers.
 /// Each is found by shape (an ASCII area code, a plausible level, a self-referencing UiElement,
 /// a camera with a 1.0 zoom float) rather than by assuming a uniform shift.
 /// </summary>
@@ -26,6 +26,61 @@ internal static class RecoveryVerify
     private static bool Printable(string s)
         => s.Length is >= 4 and <= 48 && s.All(c => c is >= ' ' and <= '~');
 
+    public static int Smoke(ProcessHandle process, MemoryReader reader, bool coreOnly)
+    {
+        var slot = ResolveSlot(process, reader);
+        var live = new Poe2Live(reader, slot);
+        if (slot == 0 || !live.TryResolve(out _, out _, out _))
+        {
+            Console.WriteLine("No loaded-area chain. Enter a zone, or run --recover to investigate the chain.");
+            return 1;
+        }
+
+        return ReportArea(live, coreOnly);
+    }
+
+    public static int ReportArea(Poe2Live live, bool coreOnly)
+    {
+        if (!live.TryResolve(out var inGameState, out var area, out var player)) return 1;
+        var code = live.AreaCode(area);
+        var level = live.AreaLevel(area);
+        var areaId = live.AreaHash(area);
+        var terrain = live.Terrain(area);
+        var playerGrid = live.PlayerGrid(player);
+        var tilePaths = live.TilePaths(area);
+        var entities = live.Entities(area, player);
+        var map = live.ReadMap(inGameState, area);
+
+        var areaOk = AsciiCode(code) && level is >= 1 and <= 100 && areaId != 0;
+        var playerOk = playerGrid is { } grid && float.IsFinite(grid.X) && float.IsFinite(grid.Y) &&
+                       grid.X >= 0 && grid.Y >= 0;
+        var playerInTerrain = playerOk && terrain != null &&
+                              playerGrid!.Value.X < terrain.Width && playerGrid.Value.Y < terrain.Height;
+        var entitiesOk = entities.Any(entity => entity.Address == player);
+        var mapOk = float.IsFinite(map.Zoom) && map.Zoom is > 0.05f and < 8f;
+
+        if (!live.TryResolve(out var endState, out var endArea, out var endPlayer) ||
+            endState != inGameState || endArea != area || endPlayer != player || live.AreaHash(endArea) != areaId)
+        {
+            Console.WriteLine("Area changed during the sample. Run --smoke again once the zone has loaded.");
+            return 1;
+        }
+
+        Report("Area", areaOk, $"{code} / {live.AreaName(area)}; level {level}; client instance {areaId}");
+        Report("Walkable terrain", playerInTerrain,
+            terrain is null ? "unreadable" : $"{terrain.Width} × {terrain.Height} cells at area+0x{live.TerrainOffset:X}");
+        Report("Tile paths", tilePaths.Count > 0, $"{tilePaths.Count} distinct paths");
+        Report("Player grid", playerOk, playerGrid?.ToString() ?? "unreadable");
+        Report("Entities", entitiesOk,
+            $"{entities.Count} entities, {entities.Count(entity => entity.Poi)} POIs from area+0x{live.AwakeOffset:X}");
+        Report("Map projection", mapOk, $"visible={map.IsVisible}, zoom={map.Zoom}, state+0x{live.MapRootOffset:X}");
+        if (!playerOk || !entitiesOk || !mapOk) return 1;
+        return coreOnly || (areaOk && playerInTerrain && tilePaths.Count > 0 && map.IsVisible) ? 0 : 1;
+
+        static void Report(string field, bool ok, string detail) =>
+            Console.WriteLine($"  {(ok ? "PASS" : "CHECK")} {field,-17} {detail}");
+    }
+
     public static int Run(ProcessHandle process, MemoryReader reader)
     {
         var slot = ResolveSlot(process, reader);
@@ -38,7 +93,7 @@ internal static class RecoveryVerify
         Console.WriteLine("\n=== STAGE 3: field re-validation ===\n");
         Console.WriteLine($"InGameState 0x{igs:X}  AreaInstance 0x{ai:X}  LocalPlayer 0x{lp:X}\n");
 
-        // ── AreaInfo: AreaInstance+off -> AreaInfo, whose +0x00 -> UTF-16 "Code\0Name\0" ──
+        // AreaInfo: the row has separate pointers to the code and display name.
         Console.WriteLine("--- AreaInfoPtr candidates (ASCII area code only) ---");
         var areaHits = new List<int>();
         for (var off = 0; off <= 0x400; off += 8)
@@ -49,8 +104,7 @@ internal static class RecoveryVerify
             if (str == 0) continue;
             var code = reader.ReadStringUtf16(str, 40);
             if (!AsciiCode(code)) continue;
-            // Name follows the code's NUL terminator.
-            var name = reader.ReadStringUtf16(str + (code.Length + 1) * 2, 60);
+            var name = reader.ReadStringUtf16(Ptr(reader, info + Poe2.AreaInfo.Name), 60);
             areaHits.Add(off);
             var mark = off == Poe2.AreaInstance.AreaInfoPtr ? "   <= committed" : "";
             Console.WriteLine($"  +0x{off:X3} -> Code='{code}'  Name='{name}'{mark}");
@@ -70,10 +124,7 @@ internal static class RecoveryVerify
                 if (str == 0) continue;
                 var code = reader.ReadStringUtf16(str, 48);
                 if (!Printable(code)) continue;
-                // A WorldAreas row stores Code then Name back to back, NUL-separated.
-                var name = reader.ReadStringUtf16(str + (code.Length + 1) * 2, 60);
-                var nameTxt = Printable(name) ? name : "";
-                Console.WriteLine($"  AreaInstance+0x{off:X3} -> +0x{inner:X2} -> '{code}'{(nameTxt.Length > 0 ? $"  /  '{nameTxt}'" : "")}");
+                Console.WriteLine($"  AreaInstance+0x{off:X3} -> +0x{inner:X2} -> '{code}'");
             }
         }
 
@@ -90,18 +141,16 @@ internal static class RecoveryVerify
             Console.WriteLine(line);
         }
 
-        // ── Area level / hash scalars near the header ──
-        Console.WriteLine("\n--- AreaLevel candidates (int in 1..100, offsets 0x80..0x180) ---");
-        for (var off = 0x80; off <= 0x180; off += 4)
+        Console.WriteLine("\n--- AreaLevel candidates (byte in 1..100, offsets 0xB8..0xD8) ---");
+        for (var off = 0xB8; off <= 0xD8; off++)
         {
-            if (!reader.TryReadStruct<int>(ai + off, out var v)) continue;
+            if (!reader.TryReadStruct<byte>(ai + off, out var v)) continue;
             if (v is < 1 or > 100) continue;
             var mark = off == Poe2.AreaInstance.CurrentAreaLevel ? "   <= committed" : "";
             Console.WriteLine($"  +0x{off:X3} = {v}{mark}");
         }
-        Console.WriteLine("\n--- AreaHash (committed offset readback; must be stable in-zone, change on zone) ---");
-        reader.TryReadStruct<uint>(ai + Poe2.AreaInstance.CurrentAreaHash, out var hash);
-        Console.WriteLine($"  +0x{Poe2.AreaInstance.CurrentAreaHash:X3} = 0x{hash:X8}  (plausible: {(hash != 0 && hash != 0xFFFFFFFF ? "yes" : "NO")})");
+        Console.WriteLine("\n--- Client instance identity (check across area transitions) ---");
+        Console.WriteLine($"  +0x{Poe2.AreaInstance.InstanceSequence:X3} -> areaHash={live.AreaHash(ai)}");
 
         // ── Entity StdMaps: {Head ptr, int Size}. A real map's head node reaches entities whose
         //    Details+Name resolves to a Metadata/ path, which no unrelated {ptr,int} pair will. ──
@@ -182,14 +231,13 @@ internal static class RecoveryVerify
             Console.WriteLine($"  +0x{off:X3} -> 0x{ui:X}  (self-ref){mark}");
         }
 
-        // ── InGameState.Camera: object carrying a 1.0 zoom float at +0x528 ──
-        Console.WriteLine("\n--- Camera candidates (float 1.0 at +0x528) ---");
+        Console.WriteLine($"\n--- Camera candidates (float 1.0 at +0x{Poe2.Camera.Zoom:X}) ---");
         for (var off = 0x200; off <= 0x500; off += 8)
         {
             var cam = Ptr(reader, igs + off);
             if (cam == 0) continue;
             if (!reader.TryReadStruct<float>(cam + Poe2.Camera.Zoom, out var z)) continue;
-            if (Math.Abs(z - 1.0f) > 0.001f) continue;
+            if (!float.IsFinite(z) || Math.Abs(z - 1.0f) > 0.001f) continue;
             var mark = off == Poe2.InGameState.Camera ? "   <= committed" : "";
             Console.WriteLine($"  +0x{off:X3} -> 0x{cam:X}  Zoom={z}{mark}");
         }
@@ -232,10 +280,9 @@ internal static class RecoveryVerify
 
     private static nint ResolveSlot(ProcessHandle process, MemoryReader reader)
     {
-        foreach (var pat in AobPatterns.GameStateRefs)
-            foreach (var s in AobScanner.ScanForResolvedAddresses(process, reader, pat).Distinct())
-                if (new Poe2Live(reader, s).TryResolve(out _, out _, out _))
-                    return s;
+        foreach (var slot in AobScanner.FindGameStateSlots(process, reader))
+            if (new Poe2Live(reader, slot).TryResolve(out _, out _, out _))
+                return slot;
         return 0;
     }
 }

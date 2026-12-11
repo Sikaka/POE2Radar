@@ -20,20 +20,31 @@ internal static class MapWatch
     public static int Run(ProcessHandle process, MemoryReader reader, int seconds)
     {
         nint gsSlot = 0;
-        foreach (var pat in AobPatterns.GameStateRefs)
-            foreach (var s in AobScanner.ScanForResolvedAddresses(process, reader, pat).Distinct())
-                if (new Poe2Live(reader, s).TryResolve(out _, out _, out _)) { gsSlot = s; break; }
+        foreach (var slot in AobScanner.FindGameStateSlots(process, reader))
+            if (new Poe2Live(reader, slot).TryResolve(out _, out _, out _)) { gsSlot = slot; break; }
         if (gsSlot == 0) { Console.WriteLine("Chain not resolved."); return 1; }
 
         var live = new Poe2Live(reader, gsSlot);
-        live.TryResolve(out var igs, out _, out _);
-        var uiRoot = Ptr(reader, igs + Poe2.InGameState.UiRoot);
+        if (!live.TryResolve(out var igs, out var area, out _)) return 1;
+        var projection = live.ReadMap(igs, area);
+        var uiRoot = Ptr(reader, igs + live.MapRootOffset);
         if (uiRoot == 0) { Console.WriteLine("UiRoot null."); return 1; }
 
         var maps = FindMapElements(reader, uiRoot);
-        Console.WriteLine($"\nMap elements (DefaultShift@+0x{Poe2.MapUiElement.DefaultShift:X} == (0,-20)): {maps.Count}");
-        foreach (var m in maps) Console.WriteLine($"  0x{m:X}");
+        Console.WriteLine($"\nUI root at state+0x{live.MapRootOffset:X}; projected map visible={projection.IsVisible}, zoom={projection.Zoom:F3}");
+        Console.WriteLine($"Map elements (DefaultShift@+0x{Poe2.MapUiElement.DefaultShift:X} == (0,-20)): {maps.Count}");
+        foreach (var m in maps)
+        {
+            reader.TryReadStruct<uint>(m + Poe2.UiElement.Flags, out var flags);
+            reader.TryReadStruct<float>(m + Poe2.UiElement.SizeW, out var width);
+            reader.TryReadStruct<float>(m + Poe2.UiElement.SizeH, out var height);
+            reader.TryReadStruct<float>(m + Poe2.MapUiElement.Shift, out var x);
+            reader.TryReadStruct<float>(m + Poe2.MapUiElement.Shift + 4, out var y);
+            reader.TryReadStruct<float>(m + Poe2.MapUiElement.Zoom, out var zoom);
+            Console.WriteLine($"  0x{m:X} flags=0x{flags:X8}, size={width:F1}×{height:F1}, shift=({x:F1},{y:F1}), zoom={zoom:F3}");
+        }
         if (maps.Count == 0) return 1;
+        if (seconds <= 0) return 0;
 
         Console.WriteLine($"\nToggle the in-game map (Tab) a few times over the next {seconds}s...\n");
 

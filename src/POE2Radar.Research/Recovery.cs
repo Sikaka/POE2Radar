@@ -4,11 +4,8 @@ using POE2Radar.Core.Game;
 namespace POE2Radar.Research;
 
 /// <summary>
-/// Post-patch chain recovery. The committed "Game States" AOB pins a jnz displacement
-/// (<c>0F 85 16 01 00 00</c>) that shifts whenever nearby code changes, so a league patch can
-/// kill the scan outright. This probe re-scans with only the <c>cmp [rip+rel32], rbp</c> shape,
-/// structurally validates each resolved slot as a GameState, then either confirms the committed
-/// offsets still work or brute-forces the InGameState-&gt;AreaInstance-&gt;LocalPlayer hops.
+/// Finds the GameState root without requiring a character in an area, then optionally
+/// recovers the AreaInstance and LocalPlayer hops after entering a zone.
 /// </summary>
 internal static class Recovery
 {
@@ -24,22 +21,30 @@ internal static class Recovery
     private static nint Ptr(MemoryReader reader, nint addr)
         => reader.TryReadStruct<nint>(addr, out var p) && Plausible(p) ? p : 0;
 
-    public static int Run(ProcessHandle process, MemoryReader reader, bool deep)
+    public static int Run(ProcessHandle process, MemoryReader reader, bool deep, bool rootOnly)
     {
         Console.WriteLine("\n=== CHAIN RECOVERY ===\n");
 
         var sections = AobScanner.ReadExecutableSections(process, reader);
+        var committedSlots = new HashSet<nint>();
+        foreach (var (sectionBase, bytes) in sections)
+            foreach (var pattern in AobPatterns.GameStateRefs)
+                foreach (var off in AobScanner.FindPattern(bytes, pattern.Bytes))
+                    committedSlots.Add(AobScanner.ResolveRipRelative(sectionBase, off, pattern.DispOffset, pattern.InstrLen, bytes));
+
         var slots = new List<nint>();
         foreach (var (secBase, bytes) in sections)
             foreach (var off in AobScanner.FindPattern(bytes, CmpRipRbp))
             {
                 var slot = AobScanner.ResolveRipRelative(secBase, off, 3, 7, bytes);
-                if (Plausible(slot)) slots.Add(slot);
+                if (slot >= process.MainModuleBase && slot < process.MainModuleBase + (nint)process.MainModuleSize)
+                    slots.Add(slot);
             }
         slots = slots.Distinct().ToList();
         Console.WriteLine($"Relaxed 'cmp [rip+rel32], rbp' matches: {slots.Count} distinct slots");
 
-        // Structural GameState filter: States[] at +0x48 should hold ~12 distinct heap pointers.
+        // State objects carry a vtable in the executable image. Checking the first virtual
+        // method filters integers and unrelated heap pointers, even on the login screen.
         var roots = new List<(nint Slot, nint Gs, int Valid)>();
         foreach (var slot in slots)
         {
@@ -49,22 +54,30 @@ internal static class Recovery
             for (var i = 0; i < Poe2.GameState.StateSlotCount; i++)
             {
                 var p = Ptr(reader, gs + Poe2.GameState.States + i * Poe2.GameState.StateSlotStride);
-                if (Plausible(p)) seen.Add(p);
+                var vtable = p == 0 ? 0 : Ptr(reader, p);
+                if (vtable < process.MainModuleBase || vtable >= process.MainModuleBase + (nint)process.MainModuleSize)
+                    continue;
+                var method = Ptr(reader, vtable);
+                if (sections.Any(section => method >= section.Address && method < section.Address + section.Bytes.Length))
+                    seen.Add(p);
             }
             if (seen.Count >= 6) roots.Add((slot, gs, seen.Count));
         }
         Console.WriteLine($"Slots passing GameState structural check: {roots.Count}");
         foreach (var r in roots)
-            Console.WriteLine($"  slot 0x{r.Slot:X16} -> GameState 0x{r.Gs:X16}  ({r.Valid} live states)");
+            Console.WriteLine($"  module+0x{r.Slot - process.MainModuleBase:X} -> GameState 0x{r.Gs:X16}  " +
+                              $"({r.Valid} state objects; overlay signature: {(committedSlots.Contains(r.Slot) ? "match" : "miss")})");
 
         if (roots.Count == 0)
         {
-            Console.WriteLine("\nNo GameState-shaped root found. Are you loaded into a zone?");
+            Console.WriteLine("\nNo GameState-shaped root found. Check the signature and GameState state-list layout.");
             return 1;
         }
+        if (rootOnly) return roots.Count == 1 ? 0 : 1;
 
         // Stage 1 — do the COMMITTED offsets still work from any of these slots?
         Console.WriteLine("\n--- Stage 1: committed offsets ---");
+        var committedResolved = false;
         foreach (var r in roots)
         {
             var live = new Poe2Live(reader, r.Slot);
@@ -76,11 +89,15 @@ internal static class Recovery
                 Console.WriteLine($"    AreaInstance  0x{ai:X16}");
                 Console.WriteLine($"    LocalPlayer   0x{lp:X16}");
                 Console.WriteLine($"    AreaCode      {live.AreaCode(ai)}   Level {live.AreaLevel(ai)}  Hash 0x{live.AreaHash(ai):X8}");
-                Console.WriteLine("\n  => Only the AOB pattern drifted. Relax AobPatterns.GameStateRefs; offsets are intact.");
+                Console.WriteLine(committedSlots.Contains(r.Slot)
+                    ? "  Overlay signature and configured chain agree. Check the remaining fields with --verify-fields."
+                    : "  The configured chain works. The overlay signature missed this slot.");
+                committedResolved = true;
                 if (!deep) return 0;
             }
         }
-        Console.WriteLine("  committed offsets did NOT resolve.");
+        if (!committedResolved)
+            Console.WriteLine("  Configured chain did not resolve. A loaded character is required.");
 
         // Stage 2 — brute-force the three hops.
         Console.WriteLine("\n--- Stage 2: brute-force InGameState -> AreaInstance -> LocalPlayer ---");
@@ -102,17 +119,17 @@ internal static class Recovery
             foreach (var (src, igs) in igsList.DistinctBy(x => x.Ptr))
             {
                 var igsBlock = new byte[0x800];
-                if (reader.TryReadBytes(igs, igsBlock) <= 0) continue;
+                var igsRead = reader.TryReadBytes(igs, igsBlock);
 
-                for (var aiOff = 0; aiOff + 8 <= igsBlock.Length; aiOff += 8)
+                for (var aiOff = 0; aiOff + 8 <= igsRead; aiOff += 8)
                 {
                     var ai = (nint)BitConverter.ToInt64(igsBlock, aiOff);
                     if (!Plausible(ai)) continue;
 
-                    var aiBlock = new byte[0xA00];
-                    if (reader.TryReadBytes(ai, aiBlock) <= 0) continue;
+                    var aiBlock = new byte[0xB00];
+                    var areaRead = reader.TryReadBytes(ai, aiBlock);
 
-                    for (var lpOff = 0; lpOff + 8 <= aiBlock.Length; lpOff += 8)
+                    for (var lpOff = 0; lpOff + 8 <= areaRead; lpOff += 8)
                     {
                         var lp = (nint)BitConverter.ToInt64(aiBlock, lpOff);
                         if (!Plausible(lp)) continue;
@@ -126,10 +143,10 @@ internal static class Recovery
 
                         Console.WriteLine($"  HIT  slot 0x{r.Slot:X16}  via {src}");
                         Console.WriteLine($"      InGameState.AreaInstanceData = 0x{aiOff:X3}   (committed 0x{Poe2.InGameState.AreaInstanceData:X3})");
-                        Console.WriteLine($"      AreaInstance.LocalPlayer     = 0x{lpOff:X3}   (committed 0x{Poe2.AreaInstance.LocalPlayer:X3})");
+                        Console.WriteLine($"      AreaInstance+0x{lpOff:X3} contains a character entity; check for a vector header before the inline buffer.");
                         Console.WriteLine($"      InGameState 0x{igs:X16}  AreaInstance 0x{ai:X16}  LocalPlayer 0x{lp:X16}");
                         Console.WriteLine($"      metadata: {meta}");
-                        DumpAreaInstanceCandidates(reader, aiBlock, lpOff);
+                        DumpAreaInstanceCandidates(reader, aiBlock);
                         return 0;
                     }
                 }
@@ -137,23 +154,14 @@ internal static class Recovery
         }
 
         Console.WriteLine("  no LocalPlayer-shaped entity found under any candidate.");
-        return 1;
+        return committedResolved ? 0 : 1;
     }
 
     /// <summary>
-    /// Once LocalPlayer is located, the rest of the AreaInstance block moves with it (it has
-    /// shifted as one unit in every prior patch). Print the shift plus the re-based neighbours.
+    /// Print independent area-header candidates.
     /// </summary>
-    private static void DumpAreaInstanceCandidates(MemoryReader reader, byte[] aiBlock, int lpOff)
+    private static void DumpAreaInstanceCandidates(MemoryReader reader, byte[] aiBlock)
     {
-        var shift = lpOff - Poe2.AreaInstance.LocalPlayer;
-        Console.WriteLine($"\n      block shift vs committed: {(shift >= 0 ? "+" : "-")}0x{Math.Abs(shift):X}");
-        Console.WriteLine("      re-based block offsets (apply shift, then validate):");
-        Console.WriteLine($"        ServerDataPtr    = 0x{Poe2.AreaInstance.ServerDataPtr + shift:X3}");
-        Console.WriteLine($"        AwakeEntities    = 0x{Poe2.AreaInstance.AwakeEntities + shift:X3}");
-        Console.WriteLine($"        SleepingEntities = 0x{Poe2.AreaInstance.SleepingEntities + shift:X3}");
-        Console.WriteLine($"        TerrainMetadata  = 0x{Poe2.AreaInstance.TerrainMetadata + shift:X3}");
-
         // AreaInfoPtr: find the offset whose target's first qword is a UTF-16 area code.
         Console.WriteLine("      AreaInfoPtr candidates (target -> area code string):");
         for (var off = 0; off + 8 <= Math.Min(aiBlock.Length, 0x200); off += 8)

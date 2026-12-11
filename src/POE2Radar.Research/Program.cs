@@ -34,8 +34,20 @@ if (HasFlag(args, "--aob"))
 if (HasFlag(args, "--verify-fields"))
     return POE2Radar.Research.RecoveryVerify.Run(process, reader);
 
+if (HasFlag(args, "--smoke"))
+    return RecoveryVerify.Smoke(process, reader, HasFlag(args, "--core-only"));
+
+if (HasFlag(args, "--wait-area"))
+    return LaunchWatch.Run(process, reader, TryGetIntArg(args, "--secs") ?? 600, monitor: false);
+
+if (HasFlag(args, "--monitor-areas"))
+    return LaunchWatch.Run(process, reader, TryGetIntArg(args, "--secs") ?? 900, monitor: true);
+
 if (HasFlag(args, "--map-watch"))
     return POE2Radar.Research.MapWatch.Run(process, reader, TryGetIntArg(args, "--secs") ?? 20);
+
+if (HasFlag(args, "--map-probe"))
+    return MapWatch.Run(process, reader, 0);
 
 if (HasFlag(args, "--ui-textscan"))
     return POE2Radar.Research.UiTextDump.Scan(process, reader, (int)(TryGetHexArg(args, "--lo") ?? 0x200), (int)(TryGetHexArg(args, "--hi") ?? 0x500));
@@ -59,7 +71,7 @@ if (HasFlag(args, "--ui-text"))
     return POE2Radar.Research.UiTextDump.Run(process, reader, TryGetStrArg(args, "--text"), TryGetIntArg(args, "--max") ?? 14);
 
 if (HasFlag(args, "--recover"))
-    return POE2Radar.Research.Recovery.Run(process, reader, HasFlag(args, "--deep"));
+    return Recovery.Run(process, reader, HasFlag(args, "--deep"), HasFlag(args, "--root-only"));
 
 if (HasFlag(args, "--chain"))
     return RunChainProbe(process, reader);
@@ -448,7 +460,11 @@ Console.WriteLine("  --presence [--diff]        baseline (then --diff) player co
 Console.WriteLine("  --devtree [--port N]       browser-based live memory/UI/entity explorer (default port 7778)");
 Console.WriteLine("  --serverdata               dump ServerData (AreaInstance+0x580): strings + StdVector quest-list candidates");
 Console.WriteLine("  --league [--needle <str>]  find the league-name string (HC/SC) in ServerData for price auto-detect");
-Console.WriteLine("  --recover [--deep]         post-patch chain recovery (relaxed AOB + offset rediscovery)");
+Console.WriteLine("  --recover [--deep | --root-only]  search for the game state and recover the in-zone chain");
+Console.WriteLine("  --smoke [--core-only]      check radar data; core-only gates on player, entities and map projection");
+Console.WriteLine("  --wait-area [--secs N]     wait for the local-player chain in this game process");
+Console.WriteLine("  --monitor-areas [--secs N] log core checks on area changes while playing");
+Console.WriteLine("  --map-probe                report the map candidates, geometry, and projection");
 Console.WriteLine("  --aob                      scan for IngameState via AOB patterns");
 return 0;
 
@@ -720,12 +736,11 @@ static int RunServerDataDiff(ProcessHandle process, MemoryReader reader)
 // Self-validates the most drift-prone hops (PlayerInventories vec, ItemList vec) with brute fallbacks.
 static int RunInventory(ProcessHandle process, MemoryReader reader, int onlyInv, bool dumpMods)
 {
-    var (_, _, ai, _) = ResolveChain(process, reader);
+    var (_, _, ai, localPlayer) = ResolveChain(process, reader);
     if (ai == 0) { Console.Error.WriteLine("Could not resolve chain (in game?)."); return 1; }
 
     var serverData = SafePtr(reader, ai + Poe2.AreaInstance.ServerDataPtr);
-    var localPlayer = SafePtr(reader, ai + Poe2.AreaInstance.LocalPlayer);
-    Console.WriteLine($"AreaInstance 0x{ai:X}  ServerData(+0x580) 0x{serverData:X}  LocalPlayer(+0x5A0) 0x{localPlayer:X}");
+    Console.WriteLine($"AreaInstance 0x{ai:X}  ServerData(+0x{Poe2.AreaInstance.ServerDataPtr:X}) 0x{serverData:X}  LocalPlayer 0x{localPlayer:X}");
     if (serverData == 0) { Console.Error.WriteLine("ServerData null."); return 1; }
 
     // Step 1 — PlayerServerData vector @ ServerData+0x48; element [0] = the player's ServerDataStructure.
@@ -1533,9 +1548,9 @@ static int RunInfo(ProcessHandle process, MemoryReader reader)
     var namePtr = SafePtr(reader, areaInfo + Poe2.AreaInfo.Name);
     var name = namePtr == 0 ? "" : reader.ReadStringUtf16(namePtr, 64);
     Console.WriteLine($"AreaInfo 0x{areaInfo:X}  Code='{code}'  Name='{name}'");
-    reader.TryReadStruct<int>(ai + Poe2.AreaInstance.CurrentAreaLevel, out var areaLvl);
-    reader.TryReadStruct<uint>(ai + Poe2.AreaInstance.CurrentAreaHash, out var areaHash);
-    Console.WriteLine($"AreaLevel@0x{Poe2.AreaInstance.CurrentAreaLevel:X} = {areaLvl}   AreaHash@0x{Poe2.AreaInstance.CurrentAreaHash:X} = 0x{areaHash:X8}");
+    reader.TryReadStruct<byte>(ai + Poe2.AreaInstance.CurrentAreaLevel, out var areaLvl);
+    reader.TryReadStruct<ulong>(ai + Poe2.AreaInstance.InstanceSequence, out var areaSequence);
+    Console.WriteLine($"AreaLevel@0x{Poe2.AreaInstance.CurrentAreaLevel:X} = {areaLvl}   InstanceSequence@0x{Poe2.AreaInstance.InstanceSequence:X} = {areaSequence}");
 
     // Character: try the Player component, then a 'Character' component if present.
     foreach (var compName in new[] { "Player", "Character", "PlayerClass" })
@@ -8340,36 +8355,15 @@ static int RunFindMap(ProcessHandle process, MemoryReader reader)
     return 0;
 }
 
-// ── PoE2 top-level chain resolver ───────────────────────────────────────────
-// AOB "Game States" → GameState → CurrentStatePtr StdVector @+0x08; its first element is the
-// active InGameState. InGameState+0x290 → AreaInstance. AreaInstance+0x5A0 → LocalPlayer.
-// Validated live (resolved LocalPlayer == the value-scanned player entity). Falls back to
-// scanning the 12 States[] slots if the current-state vector doesn't validate.
+// Use the same chain validation as the overlay before running a live research probe.
 static (nint gameState, nint inGameState, nint areaInstance, nint localPlayer) ResolveChain(
     ProcessHandle process, MemoryReader reader)
 {
-    foreach (var pattern in AobPatterns.GameStateRefs)
-    foreach (var slot in AobScanner.ScanForResolvedAddresses(process, reader, pattern).Distinct())
+    foreach (var slot in AobScanner.FindGameStateSlots(process, reader))
     {
         var gameState = SafePtr(reader, slot);
-        if (gameState == 0) continue;
-
-        var candidates = new List<nint>();
-        var vecFirst = SafePtr(reader, gameState + Poe2.GameState.CurrentStatePtr);
-        if (vecFirst != 0) candidates.Add(SafePtr(reader, vecFirst));
-        for (var i = 0; i < Poe2.GameState.StateSlotCount; i++)
-            candidates.Add(SafePtr(reader, gameState + Poe2.GameState.States + (nint)(i * Poe2.GameState.StateSlotStride)));
-
-        foreach (var inGameState in candidates)
-        {
-            if (inGameState == 0) continue;
-            var areaInstance = SafePtr(reader, inGameState + Poe2.InGameState.AreaInstanceData);
-            if (areaInstance == 0) continue;
-            var localPlayer = SafePtr(reader, areaInstance + Poe2.AreaInstance.LocalPlayer);
-            if (localPlayer == 0) continue;
-            if (!ReadEntityMetadata(reader, localPlayer).StartsWith("Metadata/", StringComparison.Ordinal)) continue;
+        if (gameState != 0 && new Poe2Live(reader, slot).TryResolve(out var inGameState, out var areaInstance, out var localPlayer))
             return (gameState, inGameState, areaInstance, localPlayer);
-        }
     }
     return (0, 0, 0, 0);
 }
