@@ -458,15 +458,13 @@ public static class Poe2
     }
 
     /// <summary>
-    /// MapUiElement (large map + minimap share this class/vtable). ✓ validated live: exactly two
-    /// elements carry DefaultShift=(0,-20) with Zoom=0.5. Struct shape matches GH2 (shifted +0x70):
-    /// Shift→DefaultShift = 8, DefaultShift→Zoom = 0x38.
+    /// Large and corner map elements carry the same DefaultShift signature (0,-20).
     /// </summary>
     public static class MapUiElement
     {
         public const int Shift        = 0x350; // ✓ StdTuple2D<float>. 2026-09-05 league patch shifted -0x18 (was 0x368).
         public const int DefaultShift = 0x358; // ✓ StdTuple2D<float> (0,-20). 2026-09-05 league patch shifted -0x18 (was 0x370).
-        public const int Zoom         = 0x390; // ✓ float (0.5 live). 2026-09-05 league patch shifted -0x18 (was 0x3A8).
+        public const int Zoom         = 0x394; // Steam 1.0: tracks the Map Zoom slider (0.5 to 1.5).
     }
 
     /// <summary>UiElement base — ✓ validated live (GH2's offsets drifted: Self 0x30→0x8, Flags 0x1B8→0x180).

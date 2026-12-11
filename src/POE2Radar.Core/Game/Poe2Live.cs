@@ -934,14 +934,9 @@ public sealed partial class Poe2Live
     private nint _mapCacheKey = -1;
 
     /// <summary>
-    /// Map UI state. The MapUiElements (DefaultShift=(0,-20), Zoom=0.5) are discovered once per area
-    /// and cached — per frame we only read their flags/shift/zoom (cheap). The game exposes several:
-    /// some are always-on, some always-off, and one is the minimap viewport whose visible bit Tab
-    /// toggles. We gate "map open" on a *genuine toggler* — an element observed BOTH visible and
-    /// hidden — so a permanently-hidden element can't masquerade as the toggle signal (the bug that
-    /// pinned this to "closed" once the UI began exposing 4 elements instead of 2). Projection
-    /// params (shift/zoom) come from a currently-visible toggler. Until the first toggle is observed
-    /// this area, fall back to "more than the always-on baseline visible" (&gt;=2).
+    /// The map elements are discovered once per area. The map is open when an element that has been
+    /// observed both visible and hidden is currently visible. Read its live projection fields, or
+    /// use the first map element and visible-element count until a toggle has been observed.
     /// </summary>
     public MapUi ReadMap(nint inGameState, nint areaInstance)
     {
@@ -965,15 +960,16 @@ public sealed partial class Poe2Live
         foreach (var el in _mapEls)
         {
             if (!TryReadMapElement(el, out var vis, out var sx, out var sy, out var zoom)) continue;
+            var ui = new MapUi(vis, sx, sy, zoom);
             if (vis) { _everVisible.Add(el); visibleCount++; } else _everHidden.Add(el);
-            if (!any) { any = true; anyUi = new MapUi(vis, sx, sy, zoom); }
+            if (!any) { any = true; anyUi = ui; }
 
             // A genuine toggler has been seen in BOTH states; permanently-on/off elements never qualify.
             if (_everVisible.Contains(el) && _everHidden.Contains(el))
             {
                 sawToggler = true;
                 if (vis) togglerVisible = true;
-                if (vis || !haveTogglerUi) { togglerUi = new MapUi(vis, sx, sy, zoom); haveTogglerUi = true; }
+                if (vis || !haveTogglerUi) { togglerUi = ui; haveTogglerUi = true; }
             }
         }
         if (!any)
@@ -984,12 +980,10 @@ public sealed partial class Poe2Live
             return default;
         }
 
-        if (sawToggler)
-            return new MapUi(togglerVisible, togglerUi.ShiftX, togglerUi.ShiftY, togglerUi.Zoom);
-
         // No toggle observed yet this area: the open minimap lights up one element beyond the
         // always-on baseline, so >=2 visible ≈ open. Superseded as soon as a real toggle is seen.
-        return new MapUi(visibleCount >= 2, anyUi.ShiftX, anyUi.ShiftY, anyUi.Zoom);
+        var projection = haveTogglerUi ? togglerUi : anyUi;
+        return projection with { IsVisible = sawToggler ? togglerVisible : visibleCount >= 2 };
     }
 
     private void DiscoverMapElements(nint inGameState)
@@ -1049,7 +1043,8 @@ public sealed partial class Poe2Live
         if (!_reader.TryReadStruct<float>(el + Poe2.MapUiElement.DefaultShift + 4, out var dsy) || dsy != -20f) return false;
         _reader.TryReadStruct<float>(el + Poe2.MapUiElement.Shift, out shiftX);
         _reader.TryReadStruct<float>(el + Poe2.MapUiElement.Shift + 4, out shiftY);
-        _reader.TryReadStruct<float>(el + Poe2.MapUiElement.Zoom, out zoom);
+        if (!_reader.TryReadStruct<float>(el + Poe2.MapUiElement.Zoom, out zoom)
+            || !float.IsFinite(zoom) || zoom is <= 0.05f or >= 8f) return false;
         visible = IsVisible(el);
         return true;
     }
