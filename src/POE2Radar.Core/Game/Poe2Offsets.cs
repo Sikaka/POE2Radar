@@ -485,9 +485,7 @@ public static class Poe2
         public const int FlagVisibleBit = 0x0B;  // ✓ visible bit (set when shown)
         public const int FlagModifyPosBit = 0x0A; // when set, PositionModifier (+0x108) is added to the parent pos
         public const int ScaleIndex     = 0x172; // byte; selects which axis scale(s) apply (1=v1,2=v2,3=v1×v2). root=3. 2026-09-05 league patch: -0x18 (was 0x18A).
-        public const int Text           = 0x360; // ✓ std::wstring of the element's displayed text. 2026-09-05 league patch: -0x30 (was 0x390) — note this is NOT the -0x18 the rest of the class moved, so derive it with --ui-textscan (offset histogram over visible elements) rather than by applying the class shift.
-                                                  // Validated live 2026-06-14: every text element (loot tags, skill
-                                                  // rows, runeforge rows) holds its UTF-16 string here.
+        public const int Text           = 0x358; // ✓ Steam 1.0: std::wstring verified on quest, HUD and ground-loot elements
         public const int SizeW          = 0x270; // ✓ float unscaled width  (atlas node = 40). 2026-09-05 league patch: -0x18 (was 0x288).
         public const int SizeH          = 0x274; // ✓ float unscaled height (atlas node = 40). 2026-09-05 league patch: -0x18 (was 0x28C).
         // Full visibility is hierarchical: an element is shown iff its own bit 0x0B AND every
@@ -593,24 +591,22 @@ public static class Poe2
     /// <c>POE2Radar.Research --atlas-probe</c> (Atlas map open) — it re-locates the class + canvas,
     /// validates every offset, and prints the derived projection. Only the node-class vtable drifts.
     /// See resources/atlas-research-notes.md "FULLY SOLVED".</para></summary>
-    /// <summary>The EndgameMaps row a node points at (node <see cref="AtlasNode.MapNodeId"/> +0x300 → row).
-    /// Its +0x00 → the WorldAreas row, whose +0x00 is the Id ("MapXxx") and +0x08 is the LOCALIZED display
-    /// name ("Savannah"/"Digsite"/"Precursor Tower"). ✓ validated live 2026-06-16 (Research --atlas-mapname);
-    /// reading +0x08 fixed web-UI filters where Prettify(code) mismatched the in-game name.</summary>
+    /// <summary>Fields on the WorldAreas row referenced directly by a live Atlas node.</summary>
     public static class AtlasMapRow
     {
-        public const int WorldAreaName = 0x32; // ✓ live 2026-09-05 — packed ptr → localized name ("[DNT] District B"). 2026-09-05: was 0x08, which now holds an art path (*.dds), not the name.
+        public const int WorldAreaId = 0x00;
+        public const int WorldAreaName = 0x08;
     }
 
     public static class AtlasNode
     {
-        public const int MapNodeId   = 0x300; // ✓ u32 — distinct per node
-        public const int Content     = 0x310; // ⚠ 2026-09-05: this slot is now GridPos, NOT a content-row ptr. Rolled content lives on the +0x300 row at +0x38. Do not read as content.
-        public const int State       = 0x32C; // (community) u8 state (seen =1 on loaded nodes)
-        public const int Biome       = 0x32E; // ⚠ 2026-09-05: NO LONGER a 0..12 biome index (byte scatter 0..255). Independently confirmed by --atlas-nodescan finding no biome-shaped field anywhere on the node or its data struct. Unresolved — do not rely on it.
-        public const int Flags       = 0x32F; // (community) u8: bit0 unlocked, bit1 visited
-        public const int GridPos     = 0x310;  // ✓ live 2026-09-05 StdTuple2D<int> X[-48..31] Y[16..127] — the node-graph key. 2026-09-05: was 0x320. // ✓ live 2026-06-08 — StdTuple2D<int> atlas grid coord (X,Y); 1:1 with node, range small (e.g. X[-16..31] Y[0..47]). The key for node-graph pathfinding. (GameHelper2-sourced)
-        public const int Completion  = 0x339; // (community) u8 per-node completion id
+        public const int WorldArea   = 0x320; // WorldAreas row pointer
+        public const int Content     = 0x338; // optional EndgameMapAtlas row pointer
+        public const int GridPos     = 0x348; // signed (X,Y), verified against all 584 live graph edges
+        public const int State       = 0x357; // low nibble, verified against the Atlas map preview
+        public const int Biome       = 0x356;
+        public const int MapNodeId   = 0x358; // node index, which can repeat across regions
+        public const int Current     = 0x35C; // set on the Atlas node showing the player marker
         public const int ContentVec  = 0x350; // (community) StdVector begin (content list); End @ +0x358
 
         /// <summary>Alternate node-DATA model (GameHelper2): <c>*(*(node+0x10)+0x20)</c> → a struct with
@@ -639,7 +635,7 @@ public static class Poe2
     /// Re-discover after a patch with <c>POE2Radar.Research --atlas-graph</c>.</summary>
     public static class AtlasGraph
     {
-        public const int ConnectionsVec = 0x590; // ✓ live 2026-09-05 canvas StdVector<edge>; End @ +0x598. 2026-09-05: was 0x5A8 (-0x18). // on the node canvas: StdVector<edge> begin; End @ +0x5B0
+        public const int ConnectionsVec = 0x5E8; // Steam 1.0 canvas StdVector<edge>; end at +0x5F0
         public const int EdgeStride     = 20;
         public const int EdgeSourceOff  = 0x04;  // StdTuple2D<int>
         public const int EdgeTargetOff  = 0x0C;  // StdTuple2D<int>
@@ -653,20 +649,14 @@ public static class Poe2
         public const int CurrentMarkerNodePtr = 0x2E8; // ✓ live 2026-09-05. 2026-09-05: was 0x300.
     }
 
-    /// <summary>Atlas screen panel — a PERSISTENT direct child of UiRoot (the element at
-    /// <c>InGameState+0x300</c>, walked via its Children StdVector <c>+0x10</c>) at <see cref="UiRootChildIndex"/>.
-    /// Present from a cold launch even when the atlas has NEVER been opened (✓ live 2026-06-08); its
-    /// UiElement visible bit (Flags <c>+0x180</c> bit <c>0x0B</c>) is the only thing that toggles when the
-    /// atlas opens/closes (closed flags 0x5626F5 → open 0x562EF5). This is the cheap atlas open-gate:
-    /// reading this one element's visible bit is ~4 reads, versus BFS-walking the ~50k-element UI tree to
-    /// (re)detect the node class — which while the atlas is closed can never succeed and so would burn that
-    /// BFS every retry. <b>If a patch shifts UiRoot's children this index drifts</b> — re-discover by
-    /// diffing the DevTree <c>/api/ui-flat</c> tree closed-vs-open (the element whose visible bit flips at
-    /// the shallowest stable path). <see cref="ExpectedChildCount"/> is a secondary signature (18 children).</summary>
+    /// <summary>The World screen, including the Endgame tab, is a persistent UiRoot child.
+    /// Its visibility gates Atlas reads. Validate with <c>--atlas-gates</c> while opening and closing the screen.</summary>
     public static class AtlasPanel
     {
-        public const int UiRootChildIndex  = 22; // ✓ live 2026-06-08 — stable across a cold restart
-        public const int ExpectedChildCount = 18; // ✓ signature (panel had 18 children closed + open)
+        public const int UiRootChildIndex = 23; // ✓ Steam 1.0: World title at child path 23.3.1
+        public const int ExpectedChildCount = 21; // Steam 1.0, World panel open
+        public const int MapViewChildIndex = 0;
+        public const int EndgameCanvasChildIndex = 6; // World child path 0.6, hidden on campaign tabs
     }
 
     /// <summary>World hover tracker (community, 2026-06-07): <c>*(UiRoot+0x7D8)+0x630</c>; hovered entity

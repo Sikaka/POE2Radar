@@ -44,10 +44,10 @@ internal static class SendInputNative
     private static extern uint MapVirtualKey(uint uCode, uint uMapType);
 
     /// <summary>Press and release a virtual key (e.g. 0x31 = '1') as a scancode keystroke.</summary>
-    public static void Tap(ushort vk)
+    public static bool TryTap(ushort vk)
     {
         var scan = (ushort)MapVirtualKey(vk, MAPVK_VK_TO_VSC);
-        if (scan == 0) return;
+        if (scan == 0) return false;
 
         var inputs = new INPUT[2];
         inputs[0].type = INPUT_KEYBOARD;
@@ -55,6 +55,9 @@ internal static class SendInputNative
         inputs[1].type = INPUT_KEYBOARD;
         inputs[1].U.ki = new KEYBDINPUT { wScan = scan, dwFlags = KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP };
 
-        SendInput(2, inputs, Marshal.SizeOf<INPUT>());
+        var size = Marshal.SizeOf<INPUT>();
+        var sent = SendInput(2, inputs, size);
+        if (sent == 1) SendInput(1, [inputs[1]], size);
+        return sent == 2;
     }
 }

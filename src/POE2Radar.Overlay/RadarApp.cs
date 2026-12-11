@@ -72,6 +72,7 @@ public sealed class RadarApp : IDisposable
     private sealed record AtlasRender(bool Open, IReadOnlyList<AtlasMark> Marks, AtlasPoint? Start, AtlasPoint? End, IReadOnlyList<AtlasPoint>? Route, AtlasPoint? Current, IReadOnlyList<AtlasAutoSpec> AutoRoutes)
     {
         public static readonly AtlasRender Closed = new(false, Array.Empty<AtlasMark>(), null, null, null, null, Array.Empty<AtlasAutoSpec>());
+        public static readonly AtlasRender OpenWithoutNodes = Closed with { Open = true };
     }
     private volatile AtlasRender _atlasRender = AtlasRender.Closed;
     private readonly List<AtlasMark> _atlasMarkFrame = new();   // render-thread scratch: marks with per-frame-fresh relPos
@@ -1706,6 +1707,7 @@ public sealed class RadarApp : IDisposable
         _hpPct = v.HpPct; _manaPct = v.ManaPct; _esPct = v.EsPct;
 
         if (!_autoFlask) { _flaskNote = _inputEnabled ? "OFF (F8)" : "OFF (research mode)"; return; }
+        if (v.HpCur <= 0) { _flaskNote = "paused (character dead)"; return; }
         if (GetForegroundWindow() != _gameHwnd) { _flaskNote = "paused (PoE2 not focused)"; return; }
         _flaskNote = "armed";
 
@@ -1723,12 +1725,14 @@ public sealed class RadarApp : IDisposable
         var now = DateTime.UtcNow;
         if (lifeTrigger && now - _lifeFiredAt >= TimeSpan.FromMilliseconds(_settings.LifeCooldownMs))
         {
-            SendInputNative.Tap((ushort)_settings.LifeKey); _lifeFiredAt = now; _flaskNote = lifeReason;
+            _flaskNote = SendInputNative.TryTap((ushort)_settings.LifeKey) ? lifeReason : "life input failed";
+            _lifeFiredAt = now;
         }
         if (v.ManaPct < _settings.ManaThresholdPct &&
             now - _manaFiredAt >= TimeSpan.FromMilliseconds(_settings.ManaCooldownMs))
         {
-            SendInputNative.Tap((ushort)_settings.ManaKey); _manaFiredAt = now; _flaskNote = $"mana@{v.ManaPct:F0}%";
+            _flaskNote = SendInputNative.TryTap((ushort)_settings.ManaKey) ? $"mana@{v.ManaPct:F0}%" : "mana input failed";
+            _manaFiredAt = now;
         }
     }
 
@@ -1836,12 +1840,13 @@ public sealed class RadarApp : IDisposable
     /// screen = relPos × (UIscale×zoom), UIscale = winH/1600. Pure uniform scale, NO offset — relPos
     /// already has pan baked in and the canvas origin sits at screen (0,0) (the long-proven 1080p default
     /// was scale≈0.572 / offset 0). This is what lines up at any resolution with no hand-calibration.
-    /// Returned in the 8-coeff homography layout (shear + perspective + offset = 0).</summary>
+    /// The node position is the upper-left of a standard 40×40 icon. Center the overlay on that icon.</summary>
     private double[] AtlasProjection()
     {
         float uiScale = _window.Height > 0 ? _window.Height / 1600f : 1080f / 1600f;
         float scale = uiScale * (_atlasZoom > 0.01f ? _atlasZoom : 0.85f);
-        return new double[] { scale, 0, 0, 0, scale, 0, 0, 0 };
+        float center = 20f * scale;
+        return new double[] { scale, 0, center, 0, scale, center, 0, 0 };
     }
 
     // ── Unified navigation-target selection (draw-only guidance, multi-select). ──────────────
@@ -2499,10 +2504,12 @@ public sealed class RadarApp : IDisposable
             // flicker) so the route doesn't blink out. Treat the atlas as CLOSED only when the panel's visible
             // bit reads closed AND we've had no good read for a short grace — that absorbs both the node-read
             // miss and a racy visible-bit read, while still clearing promptly on a real close.
-            var stillOpen = _atlas.IsAtlasOpen(inGameState) || (DateTime.UtcNow - _atlasGoodAt).TotalSeconds < 0.4;
-            if (_atlasRender.Open && stillOpen) return;      // keep last marks/route — no flicker
+            var worldOpen = _atlas.IsWorldOpen(inGameState);
+            var atlasOpen = worldOpen && _atlas.IsAtlasOpen(inGameState);
+            var grace = !worldOpen && (DateTime.UtcNow - _atlasGoodAt).TotalSeconds < 0.4;
+            if (_atlasRender.Open && (atlasOpen || grace)) return;
             _builtAtlasOnce = false; _lastAtlasSig = 0;      // force a rebuild on reopen
-            if (!ReferenceEquals(_atlasRender, AtlasRender.Closed)) _atlasRender = AtlasRender.Closed;
+            _atlasRender = worldOpen ? AtlasRender.OpenWithoutNodes : AtlasRender.Closed;
             return;                                          // (manual START/END grids persist)
         }
         _atlasGoodAt = DateTime.UtcNow;

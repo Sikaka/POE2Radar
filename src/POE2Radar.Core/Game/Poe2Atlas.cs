@@ -283,12 +283,9 @@ public sealed class Poe2Atlas
         /// <summary>The node's atlas grid coordinate (<see cref="Poe2Offsets.AtlasNode.GridPos"/>) — the
         /// key into the connection graph for routing (unique per node; stable while the atlas is open).</summary>
         public (int X, int Y) Grid => (GridX, GridY);
-        public bool Unlocked => (Flags & 0x01) != 0;
-        public bool Visited => (Flags & 0x02) != 0;
-        public bool HasContent => Content != 0;   // +0x310 (atlas-row ptr) non-null ⇒ has rolled content
-        // Accessible/Completed are decoded from the deeper node-data status byte (the GameHelper-validated
-        // source — *(node+0x10)+0x20 +0x2CF, bit0 accessible / bit1 completed). Accessible ("you can run
-        // this now") is the route SOURCE frontier; the element-flag Unlocked/Visited bits are kept separate.
+        public bool Unlocked => Accessible || Completed;
+        public bool Visited => Completed;
+        public bool HasContent => Content != 0 || Tags.Count > 0;
     }
 
     private readonly object _nodeLock = new(); // ReadNodes is called from both the tick + API threads
@@ -296,31 +293,27 @@ public sealed class Poe2Atlas
     private nint _nodeCanvas;    // cached parent container holding the node elements
     private int _nodeRetry;      // throttle re-detection when not located
     private int _hiddenTicks;    // counts ticks the cached canvas read as hidden (self-heal a stale cache)
-    // Per-element resolved content tags (display names). Content is read via the +0x310 EndgameMapAtlas
-    // row (validated live 2026-06-07): the headline content @ row+0x38 → contentRow+0x30 name, plus the
-    // league mechanics from the stats list @ row+0x50 (stat ids "map_atlas_node_has_<mechanic>"). Cached
-    // (content is stable while the atlas is open) and resolved at a bounded rate to avoid a tick hitch.
+    // Map names and content tags are cached per element and resolved in batches.
     private readonly Dictionary<nint, (string code, string map, string[] content, AtlasMapData.MapMeta meta)> _tagCache = new();
     private static readonly string[] NoTags = Array.Empty<string>();
 
-    // Atlas CONNECTION GRAPH (grid coord → neighbour grid coords), read from the canvas's edge vector
-    // (Poe2.AtlasGraph.ConnectionsVec). Static while the atlas is open, so it's read once per canvas and
-    // cached (rebuilt on Invalidate / canvas change). This is what enables node-to-node routing.
+    // Atlas adjacency is cached until the canvas's edge vector changes bounds.
     private readonly Dictionary<(int, int), List<(int, int)>> _graph = new();
-    private nint _graphCanvas;   // canvas the cached _graph was built from (0 = not built)
-    // The current-location ("player icon") marker: the lone non-node element whose +0x300 → a node. Located
-    // during DetectNodeClass (vtable-independent — see Poe2.AtlasGraph.CurrentMarkerNodePtr). *(marker+0x300)
-    // is the node the player is currently in (the route's true start).
-    private nint _currentMarker;
+    private nint _graphBegin;
+    private nint _graphEnd;
+    private (int X, int Y)? _currentNodeGrid;
 
-    /// <summary>Cheap "is the Atlas screen open?" check (the persistent panel's visible bit, ~4 reads) —
-    /// the same gate <see cref="ReadNodes"/> uses internally, exposed so callers can tell a TRANSIENT empty
-    /// read (atlas open, a node read just hiccupped) from the atlas genuinely being closed. Lets the overlay
-    /// hold its last marks through a read miss instead of blanking (the off-screen-arrow flicker).</summary>
+    /// <summary>Whether the Endgame canvas is visible, as opposed to another World tab.</summary>
     public bool IsAtlasOpen(nint inGameState)
     {
-        var uiRoot = Ptr(inGameState + Poe2.InGameState.UiRoot);
-        return uiRoot != 0 && AtlasPanelOpen(uiRoot);
+        var canvas = EndgameCanvas(Ptr(inGameState + Poe2.InGameState.UiRoot));
+        return canvas != 0 && HierarchicallyVisible(canvas);
+    }
+
+    public bool IsWorldOpen(nint inGameState)
+    {
+        var panel = ChildAt(Ptr(inGameState + Poe2.InGameState.UiRoot), Poe2.AtlasPanel.UiRootChildIndex);
+        return panel != 0 && HierarchicallyVisible(panel);
     }
 
     /// <summary>Read the live atlas node list. Atlas nodes are all children of one canvas container; we
@@ -347,6 +340,7 @@ public sealed class Poe2Atlas
                 }
                 else
                 {
+                    _currentNodeGrid = null;
                     // Canvas hidden = atlas closed → normally a cheap return (no node read). BUT the game
                     // RECREATES the atlas panel on close/reopen, so the cached pointer can go stale and
                     // never recover (the old "restart the overlay to fix detection" bug). Guard against
@@ -358,19 +352,12 @@ public sealed class Poe2Atlas
                 }
             }
 
-            // Cheap open-gate (the key cost saver). We only reach here with NO cached canvas — i.e. the
-            // atlas has never been opened this session, or the cache self-healed. DetectNodeClass below
-            // BFS-walks the entire (~50k-element) UI tree, and while the atlas is CLOSED it can never
-            // succeed (the node elements aren't instantiated until first open), so without this gate it
-            // would burn that whole-tree BFS on every retry — the entire time you're mapping. Instead,
-            // gate on the atlas panel's visible bit (a persistent UiRoot child; ~4 reads). Closed → bail
-            // cheaply. Fail-safe: any read failure reads as closed, so a drifted index degrades to
-            // feature-off, never back to a per-tick BFS.
-            if (!AtlasPanelOpen(uiRoot)) return nodes;
+            var canvas = EndgameCanvas(uiRoot);
+            if (canvas == 0 || !HierarchicallyVisible(canvas)) return nodes;
 
-            // (Re)detect — throttled so even with the gate open we don't BFS 50k elements every tick.
+            // Limit discovery retries while the panel is loading.
             if (_nodeRetry++ % 30 != 0) return nodes;
-            if (!DetectNodeClass(uiRoot)) return nodes;
+            if (!DetectNodeClass(canvas)) return nodes;
             if (HierarchicallyVisible(_nodeCanvas)) ReadCanvasNodes(_nodeCanvas, nodes);
             return nodes;
         }
@@ -386,6 +373,7 @@ public sealed class Poe2Atlas
         if (count is <= 0 or > 20000) { Invalidate(); return false; }
 
         var matched = 0;
+        _currentNodeGrid = null;
         var resolveBudget = 80;  // cap new content resolves per call → spread the first-read cost
         var allCached = true;    // false if any node was left unresolved this pass (budget spent)
         for (long i = 0; i < count; i++)
@@ -394,39 +382,24 @@ public sealed class Poe2Atlas
             if (el == 0 || Ptr(el) != _nodeVtable) continue;     // vtable == node class
             matched++;
             _reader.TryReadStruct<uint>(el + Poe2.AtlasNode.MapNodeId, out var id);
-            _reader.TryReadStruct<uint>(el + Poe2.AtlasNode.Content, out var content);
-            _reader.TryReadStruct<byte>(el + Poe2.AtlasNode.State, out var state);
+            var content = Ptr(el + Poe2.AtlasNode.Content) != 0 ? 1u : 0u;
+            _reader.TryReadStruct<byte>(el + Poe2.AtlasNode.State, out var flags);
+            var state = (byte)(flags & 0x0F);
             _reader.TryReadStruct<byte>(el + Poe2.AtlasNode.Biome, out var biome);
-            _reader.TryReadStruct<byte>(el + Poe2.AtlasNode.Flags, out var flags);
-            _reader.TryReadStruct<byte>(el + Poe2.AtlasNode.Completion, out var compl);
             _reader.TryReadStruct<float>(el + Poe2.UiElement.RelativePos, out var x);
             _reader.TryReadStruct<float>(el + Poe2.UiElement.RelativePos + 4, out var y);
             _reader.TryReadStruct<float>(el + Poe2.UiElement.SizeW, out var w);
             _reader.TryReadStruct<float>(el + Poe2.UiElement.SizeH, out var h);
             _reader.TryReadStruct<float>(el + Poe2.UiElement.LocalScaleMul, out var scale);
-            _reader.TryReadStruct<int>(el + Poe2.AtlasNode.GridPos, out var gridX);     // StdTuple2D<int> atlas grid coord
-            _reader.TryReadStruct<int>(el + Poe2.AtlasNode.GridPos + 4, out var gridY); // → the routing graph key
+            if (!_reader.TryReadStruct<int>(el + Poe2.AtlasNode.GridPos, out var gridX) ||
+                !_reader.TryReadStruct<int>(el + Poe2.AtlasNode.GridPos + 4, out var gridY)) continue;
+            if (_reader.TryReadStruct<byte>(el + Poe2.AtlasNode.Current, out var current) && current == 1)
+                _currentNodeGrid = (gridX, gridY);
             _reader.TryReadStruct<uint>(el + Poe2.UiElement.Flags, out var uiFlags);
             var visible = ((uiFlags >> Poe2.UiElement.FlagVisibleBit) & 1) != 0;
-            // Content/icon TYPE: DISABLED for the 2026-09-05 build. The slot this walk reads
-            // (AtlasNode.Content = +0x310) now holds GridPos, so a node at GridX 23 would report
-            // iconType 23 — a fabricated icon rather than a missing one. Reading a repurposed field
-            // is worse than reading nothing, so emit 0 until the real content field is re-discovered.
-            // (The fork's table marks this unresolved too; --atlas-gridscan finds no content vector on
-            // either the +0x300 row or the nodeData struct.)
-            var iconType = 0;
-            // Accessible/completed status: the GameHelper-validated deeper model
-            // *(node+DataStorage)+DataModel → status byte +0x2CF (bit0 accessible, bit1 completed). This is
-            // the route SOURCE frontier ("maps you can run right now"). Cheap (2 derefs + 1 byte).
-            bool accessible = false, completed = false;
-            var storage = Ptr(el + Poe2.AtlasNode.DataStorage);
-            if (storage != 0)
-            {
-                var model = Ptr(storage + Poe2.AtlasNode.DataModel);
-                if (model != 0 && _reader.TryReadStruct<byte>(model + Poe2.AtlasNode.DataStatus, out var stb))
-                { accessible = (stb & 1) != 0; completed = (stb & 2) != 0; }
-            }
-            // Resolved (cached): map name (all nodes) + rolled content tags (nodes with a +0x310 row).
+            var accessible = state is 1 or 2;
+            var completed = state == 3;
+            // Resolved (cached): map names and rolled content tags.
             // Budget-limited per call so the first read doesn't hitch the tick; fills in over a few calls.
             if (!_tagCache.TryGetValue(el, out var resolved))
             {
@@ -435,7 +408,7 @@ public sealed class Poe2Atlas
             }
             var kind = Classify(resolved.code);   // map-archetype class (Citadel/Boss/Tower/Unique/Merchant/Normal) — first-class track target
             var meta = resolved.meta;             // offline maps.json classification (type/group/tags); default when unmapped
-            outNodes.Add(new AtlasNodeLive(el, id, content, state, biome, flags, compl, x, y, w, h, scale, visible, iconType, gridX, gridY, resolved.map, resolved.code, resolved.content, accessible, completed, kind,
+            outNodes.Add(new AtlasNodeLive(el, id, content, state, biome, flags, 0, x, y, w, h, scale, visible, 0, gridX, gridY, resolved.map, resolved.code, resolved.content, accessible, completed, kind,
                 meta.Type ?? "", meta.Group ?? "", meta.Tags ?? NoTags));
         }
         if (matched < 8) { Invalidate(); return false; }          // canvas no longer the node container
@@ -449,44 +422,52 @@ public sealed class Poe2Atlas
     /// defaults only when the full map/content set is available.</summary>
     public bool AllTagsResolved { get; private set; }
 
-    private void Invalidate() { _nodeCanvas = 0; _nodeVtable = 0; _hiddenTicks = 0; _tagCache.Clear(); _graph.Clear(); _graphCanvas = 0; _currentMarker = 0; }
+    private void Invalidate()
+    {
+        _nodeCanvas = 0;
+        _nodeVtable = 0;
+        _hiddenTicks = 0;
+        _tagCache.Clear();
+        ClearGraph();
+        _currentNodeGrid = null;
+    }
 
-    /// <summary>The player's CURRENT atlas node grid coord (the "player icon" tile), via the marker element
-    /// (<see cref="Poe2Offsets.AtlasGraph.CurrentMarkerNodePtr"/>): <c>*(marker+0x300)</c> → current node →
-    /// its <see cref="Poe2Offsets.AtlasNode.GridPos"/>. Returns null when the marker isn't located or has
-    /// gone stale (caller keeps its last-known start). Thread-safe; read each tick — it tracks the player as
-    /// they run maps. The marker is found during <see cref="DetectNodeClass"/>.</summary>
+    private void ClearGraph()
+    {
+        _graph.Clear();
+        _graphBegin = 0;
+        _graphEnd = 0;
+    }
+
+    /// <summary>Grid coordinate of the Atlas node with the player marker on the last read.</summary>
     public (int X, int Y)? CurrentNodeGrid()
     {
-        lock (_nodeLock)
-        {
-            var m = _currentMarker;
-            if (m == 0 || Ptr(m + Poe2.UiElement.Self) != m) return null;   // not located / stale
-            var node = Ptr(m + Poe2.AtlasGraph.CurrentMarkerNodePtr);
-            if (node == 0) return null;
-            if (!_reader.TryReadStruct<int>(node + Poe2.AtlasNode.GridPos, out var gx)) return null;
-            if (!_reader.TryReadStruct<int>(node + Poe2.AtlasNode.GridPos + 4, out var gy)) return null;
-            return (gx, gy);
-        }
+        lock (_nodeLock) return _currentNodeGrid;
     }
 
     /// <summary>Read the canvas's connection-edge <see cref="StdVector"/> (<see cref="Poe2Offsets.AtlasGraph"/>)
-    /// once per canvas and build the bidirectional adjacency by grid coord. Each 20-byte edge is
+    /// when its bounds change and build the bidirectional adjacency by grid coord. Each 20-byte edge is
     /// <c>{ int unknown; StdTuple2D&lt;int&gt; source@+0x04; StdTuple2D&lt;int&gt; target@+0x0C }</c>. Bulk-reads
     /// the whole vector in one pass (cheap, ~300 edges). No-op when already built for this canvas. Caller
     /// holds <see cref="_nodeLock"/>.</summary>
     private void EnsureGraph()
     {
-        if (_nodeCanvas == 0 || _graphCanvas == _nodeCanvas) return;
-        _graph.Clear(); _graphCanvas = _nodeCanvas;
         var begin = Ptr(_nodeCanvas + Poe2.AtlasGraph.ConnectionsVec);
-        if (begin == 0 || !_reader.TryReadStruct<nint>(_nodeCanvas + Poe2.AtlasGraph.ConnectionsVec + 8, out var end)) return;
+        if (begin == 0 || !_reader.TryReadStruct<nint>(_nodeCanvas + Poe2.AtlasGraph.ConnectionsVec + 8, out var end))
+        {
+            ClearGraph();
+            return;
+        }
+        if (begin == _graphBegin && end == _graphEnd) return;
+        ClearGraph();
         var bytes = (long)end - (long)begin;
         if (bytes <= 0 || bytes % Poe2.AtlasGraph.EdgeStride != 0) return;
         var count = (int)(bytes / Poe2.AtlasGraph.EdgeStride);
         if (count is <= 0 or > 200000) return;
         var buf = new byte[count * Poe2.AtlasGraph.EdgeStride];
         if (_reader.TryReadBytes(begin, buf) < buf.Length) return;
+        _graphBegin = begin;
+        _graphEnd = end;
         for (var i = 0; i < count; i++)
         {
             var o = i * Poe2.AtlasGraph.EdgeStride;
@@ -724,66 +705,16 @@ public sealed class Poe2Atlas
     /// the headline content (row+0x38 → content row +0x30 name, e.g. "Powerful Map Boss") plus the league
     /// mechanics harvested from the stats sub-struct (row+0x50): stat ids "map_atlas_node_has_&lt;x&gt;"
     /// → "X" (Breach, Delirium, …). Validated live 2026-06-07; re-confirm offsets via Research --atlas-resolve.</summary>
-    /// <summary>
-    /// Read a node's ROLLED map code ("MapSinkhole") from the node-DATA struct.
-    /// <para>The value sits behind a short pointer chain whose depth varies per node, so walk up to a
-    /// few hops and stop at the first readable UTF-16 "Map…" string. ✓ live 2026-09-05: 400/400 nodes
-    /// resolved, 92 distinct maps (Research <c>--atlas-gridscan</c>).</para>
-    /// </summary>
-    private string ReadRolledMapCode(nint el)
-    {
-        var storage = Ptr(el + Poe2.AtlasNode.DataStorage);
-        if (storage == 0) return "";
-        var nodeData = Ptr(storage + Poe2.AtlasNode.DataModel);
-        if (nodeData == 0) return "";
-
-        var cur = nodeData + Poe2.AtlasNode.DataMapId;
-        for (var hop = 0; hop < 4 && cur != 0; hop++)
-        {
-            var txt = _reader.ReadStringUtf16(cur, 64);
-            if (txt.StartsWith("Map", StringComparison.Ordinal)) return txt;
-            cur = Ptr(cur);
-        }
-        return "";
-    }
-
     private (string code, string map, string[] content, AtlasMapData.MapMeta meta) ResolveTags(nint el)
     {
-        // Map NAME: node +0x300 → EndgameMaps row; its +0x00 → the WorldAreas row, which holds
-        // {+0x00 → Id "MapXxx",  +0x08 → the LOCALIZED display name}. We now read +0x08 (the game's real
-        // name, e.g. "Savannah"/"Digsite"/"Precursor Tower") instead of Prettify()-guessing the code —
-        // Prettify mismatched the in-game name for some maps, which broke web-UI filters. Validated live
-        // 2026-06-16 (Research --atlas-mapname). Prettify(code) stays only as a fallback. The raw code is
-        // returned too (stable, never localized) so the F10 inspector / dashboard can show it.
         string code = "", name = "";
-
-        // PRIMARY (✓ live 2026-09-05): the ROLLED map code comes from the node-DATA struct,
-        // *(*(node+DataStorage)+DataModel) + DataMapId, behind a short pointer chain ending in a
-        // UTF-16 "MapXxx". Verified across 400 nodes / 92 distinct maps (MapSinkhole, MapVaalFactory,
-        // MapRugosa, …). The old el+0x300 path is NOT a row on the real node class in this build, so
-        // it silently produced no code — which is what left every node unclassified.
-        code = ReadRolledMapCode(el);
-
-        if (code.Length == 0)
+        var worldArea = Ptr(el + Poe2.AtlasNode.WorldArea);
+        if (worldArea != 0)
         {
-            // LEGACY fallback: el+0x300 → EndgameMaps row → WorldAreas row {Id, localized name}.
-            var mapRow = Ptr(el + Poe2.AtlasNode.MapNodeId);
-            if (mapRow != 0)
-            {
-                var w = Ptr(mapRow);
-                var direct = w != 0 ? _reader.ReadStringUtf16(w, 64) : "";
-                if (direct.StartsWith("Map", StringComparison.Ordinal))
-                {
-                    code = direct;
-                }
-                else if (w != 0)
-                {
-                    var idP = Ptr(w);
-                    code = idP != 0 ? _reader.ReadStringUtf16(idP, 64) : "";
-                    var nmP = Ptr(w + Poe2.AtlasMapRow.WorldAreaName);
-                    name = nmP != 0 ? _reader.ReadStringUtf16(nmP, 64) : "";
-                }
-            }
+            var id = Ptr(worldArea + Poe2.AtlasMapRow.WorldAreaId);
+            var label = Ptr(worldArea + Poe2.AtlasMapRow.WorldAreaName);
+            if (id != 0) code = _reader.ReadStringUtf16(id, 64);
+            if (label != 0) name = _reader.ReadStringUtf16(label, 64);
         }
         // Offline classification layer (atlas_maps.json): type/group/tags keyed by the internal MapId. Adds
         // unique/lineage/arbiter signal Classify() can't derive, and a curated display name as a fallback.
@@ -795,9 +726,9 @@ public sealed class Poe2Atlas
 
         var tags = new List<string>(4);
 
-        // Rolled content lives on the EndgameMapAtlas row at +0x310 (null ⇒ no headline/mechanic content,
+        // A null EndgameMapAtlas row means no headline/mechanic content,
         // but the node may still carry CONTENT BADGES — read below regardless).
-        var row = Ptr(el + 0x310);
+        var row = Ptr(el + Poe2.AtlasNode.Content);
         if (row != 0)
         {
             // Headline content: row+0x38 → content row; +0x30 is a pointer to the (NUL-terminated UTF-16)
@@ -862,20 +793,23 @@ public sealed class Poe2Atlas
         return string.Join(' ', parts);
     }
 
-    /// <summary>Cheap "is the Atlas screen open?" gate used to avoid the whole-tree node-class BFS while
-    /// the atlas is closed. The atlas panel is a persistent UiRoot child at a fixed index
-    /// (<see cref="Poe2.AtlasPanel.UiRootChildIndex"/>) whose visible bit toggles with the panel — so this
-    /// is ~4 reads. Validates the indexed element is a real UiElement (Self==self) first; returns false on
-    /// any read failure (fail-safe: a drifted index degrades to feature-off, not a per-tick BFS).</summary>
-    private bool AtlasPanelOpen(nint uiRoot)
+    private nint EndgameCanvas(nint uiRoot)
     {
-        if (uiRoot == 0) return false;
-        var first = Ptr(uiRoot + Poe2.UiElement.Children);
-        if (first == 0) return false;
-        var panel = Ptr(first + (nint)(Poe2.AtlasPanel.UiRootChildIndex * 8));
-        if (panel == 0 || Ptr(panel + Poe2.UiElement.Self) != panel) return false;   // not a UiElement
-        if (!_reader.TryReadStruct<uint>(panel + Poe2.UiElement.Flags, out var fl)) return false;
-        return ((fl >> Poe2.UiElement.FlagVisibleBit) & 1) != 0;
+        var world = ChildAt(uiRoot, Poe2.AtlasPanel.UiRootChildIndex);
+        var mapView = ChildAt(world, Poe2.AtlasPanel.MapViewChildIndex);
+        return ChildAt(mapView, Poe2.AtlasPanel.EndgameCanvasChildIndex);
+    }
+
+    private nint ChildAt(nint element, int index)
+    {
+        if (element == 0) return 0;
+        var first = Ptr(element + Poe2.UiElement.Children);
+        if (first == 0) return 0;
+        var slot = first + index * IntPtr.Size;
+        if (!_reader.TryReadStruct<nint>(element + Poe2.UiElement.ChildrenEnd, out var end) || slot >= end)
+            return 0;
+        var panel = Ptr(slot);
+        return panel != 0 && Ptr(panel + Poe2.UiElement.Self) == panel ? panel : 0;
     }
 
     /// <summary>True iff the element and all ancestors (via Parent +0xB8) have the local visible bit set
@@ -894,13 +828,10 @@ public sealed class Poe2Atlas
         return true;
     }
 
-    /// <summary>BFS the UI tree; the atlas-node class is the vtable whose instances spread across many
-    /// distinct biome values (0..12) — generic elements are all biome 0. Cache that vtable + the nodes'
-    /// common parent (the canvas container).</summary>
-    private bool DetectNodeClass(nint uiRoot)
+    /// <summary>Find the Atlas node class in the Endgame canvas by its distinct signed grid coordinates.</summary>
+    private bool DetectNodeClass(nint atlasCanvas)
     {
-        var root = Ptr(uiRoot + Poe2.UiElement.Parent) is var tr && tr != 0 ? tr : uiRoot;
-        var queue = new Queue<nint>(); queue.Enqueue(root);
+        var queue = new Queue<nint>(); queue.Enqueue(atlasCanvas);
         var visited = new HashSet<nint>();
         var byVtable = new Dictionary<nint, List<nint>>();
         while (queue.Count > 0 && visited.Count < 200000)
@@ -938,11 +869,11 @@ public sealed class Poe2Atlas
             {
                 if (!_reader.TryReadStruct<int>(el + Poe2.AtlasNode.GridPos, out var gx)) continue;
                 if (!_reader.TryReadStruct<int>(el + Poe2.AtlasNode.GridPos + 4, out var gy)) continue;
-                if (gx is < -64 or > 64 || gy is < 0 or > 192) continue;
+                if (gx is < -512 or > 512 || gy is < -512 or > 512) continue;
                 inRange++; coords.Add((gx, gy));
             }
             // Require the coords to be genuinely per-node, not a handful of repeated values.
-            if (inRange < list.Count * 0.5 || coords.Count < 20) continue;
+            if (inRange < list.Count * 0.5 || coords.Count < 20 || coords.Count < inRange * 0.5) continue;
             if (coords.Count > bestDistinct) { bestDistinct = coords.Count; bestVt = vt; }
         }
         if (bestVt == 0) return false;
@@ -958,18 +889,6 @@ public sealed class Poe2Atlas
         }
         if (parentCount.Count == 0) return false;
         _nodeCanvas = parentCount.OrderByDescending(k => k.Value).First().Key;
-
-        // Current-location marker: the lone NON-node element whose +0x300 points at a node-class element
-        // (*(marker+0x300) = the node the player is currently in). Structural, so no vtable to drift. The BFS
-        // above already visited every element (grouped in byVtable); scan them once.
-        _currentMarker = 0;
-        var nodeSet = new HashSet<nint>(byVtable[bestVt]);
-        foreach (var el in byVtable.Values.SelectMany(v => v))
-        {
-            if (nodeSet.Contains(el)) continue;
-            var p = Ptr(el + Poe2.AtlasGraph.CurrentMarkerNodePtr);
-            if (p != 0 && nodeSet.Contains(p)) { _currentMarker = el; break; }
-        }
 
         return _nodeCanvas != 0;
     }

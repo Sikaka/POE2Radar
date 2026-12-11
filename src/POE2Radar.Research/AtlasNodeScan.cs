@@ -318,7 +318,7 @@ internal static class AtlasGridScan
     /// Identifies the atlas node class by GRID POSITION rather than by biome.
     /// Biome is dead in the 2026-09-05 build, and every shipped detector keys off it, so they all
     /// fall back to a wrong class. GridPos is live, and its value range is a strong signature:
-    /// a real atlas node holds an (int,int) pair in roughly X[-64..64] Y[0..192], distinct per node.
+    /// a real Atlas node holds a small, signed (int,int) pair that is distinct per node.
     /// Scores every vtable on that and prints the winner plus its coordinate span.
     /// </summary>
     public static int Run(ProcessHandle process, MemoryReader reader, int gridOff)
@@ -362,17 +362,17 @@ internal static class AtlasGridScan
             {
                 if (!reader.TryReadStruct<int>(el + gridOff, out var x)) continue;
                 if (!reader.TryReadStruct<int>(el + gridOff + 4, out var y)) continue;
-                if (x is < -64 or > 64 || y is < 0 or > 192) continue;
+                if (x is < -512 or > 512 || y is < -512 or > 512) continue;
                 inRange++; pairs.Add((x, y));
                 minX = Math.Min(minX, x); maxX = Math.Max(maxX, x);
                 minY = Math.Min(minY, y); maxY = Math.Max(maxY, y);
             }
-            if (inRange < els.Count * 0.5 || pairs.Count < 20) continue;
+            if (inRange < els.Count * 0.5 || pairs.Count < 20 || pairs.Count < inRange * 0.5) continue;
             results.Add((vt, els.Count, inRange, pairs.Count, minX, maxX, minY, maxY));
         }
         foreach (var r in results.OrderByDescending(r => r.Distinct).Take(8))
             Console.WriteLine($"  vtable 0x{r.Vt:X}  {r.Count} instances, {r.InRange} in-range, {r.Distinct} distinct coords" +
-                              $"  X[{r.MinX}..{r.MaxX}] Y[{r.MinY}..{r.MaxY}]  (module +0x{(long)r.Vt - 0x7FF682040000:X})");
+                              $"  X[{r.MinX}..{r.MaxX}] Y[{r.MinY}..{r.MaxY}]  (module +0x{r.Vt - process.MainModuleBase:X})");
         if (results.Count == 0)
         {
             Console.WriteLine("  no class matched — GridPos offset likely wrong for this build, or the Atlas is not loaded.");
@@ -385,39 +385,30 @@ internal static class AtlasGridScan
         var grid = new HashSet<(int, int)>();
         foreach (var el in nodes)
             if (reader.TryReadStruct<int>(el + gridOff, out var x) && reader.TryReadStruct<int>(el + gridOff + 4, out var y)
-                && x is >= -64 and <= 64 && y is >= 0 and <= 192) grid.Add((x, y));
+                && x is >= -512 and <= 512 && y is >= -512 and <= 512) grid.Add((x, y));
 
         Console.WriteLine($"\n=== VERIFYING remaining fields on vtable 0x{win.Vt:X} ===");
 
-        // Rolled map id: *(*(node+DataStorage)+DataModel) + DataMapId -> ptr chain -> UTF-16 "MapXxx".
         var mapNames = new List<string>();
         foreach (var el in nodes.Take(400))
         {
-            var st = Ptr(reader, el + Poe2.AtlasNode.DataStorage);
-            var nd = st == 0 ? 0 : Ptr(reader, st + Poe2.AtlasNode.DataModel);
-            if (nd == 0) continue;
-            var cur = nd + Poe2.AtlasNode.DataMapId;
-            for (var hop = 0; hop < 4; hop++)
-            {
-                var txt = reader.ReadStringUtf16(cur, 40);
-                if (txt.Length >= 3 && txt.All(c => c is >= ' ' and <= '~')) { mapNames.Add(txt); break; }
-                cur = Ptr(reader, cur);
-                if (cur == 0) break;
-            }
+            var worldArea = Ptr(reader, el + Poe2.AtlasNode.WorldArea);
+            var id = worldArea != 0 ? Ptr(reader, worldArea + Poe2.AtlasMapRow.WorldAreaId) : 0;
+            if (id == 0) continue;
+            var code = reader.ReadStringUtf16(id, 64);
+            if (code.Length >= 3 && code.All(c => c is >= ' ' and <= '~')) mapNames.Add(code);
         }
-        Console.WriteLine($"  DataMapId +0x{Poe2.AtlasNode.DataMapId:X3}: {mapNames.Count} readable, " +
+        Console.WriteLine($"  WorldArea +0x{Poe2.AtlasNode.WorldArea:X3}: {mapNames.Count} readable map IDs, " +
                           $"{mapNames.Distinct().Count()} distinct  e.g. {string.Join(" | ", mapNames.Distinct().Take(5))}");
 
-        // Localized name: sweep the +0x300 row for ANY offset yielding readable text, rather than
-        // trusting a single committed offset — the row layout moved and 0x32 reads nothing here.
-        Console.WriteLine("  row-name sweep (element+0x300 row, offsets 0x00..0x80):");
+        Console.WriteLine("  WorldAreas row-name sweep (offsets 0x00..0x80):");
         var nameHits = new List<(int Off, int Count, int Distinct, string Sample)>();
         for (var off = 0; off <= 0x80; off++)
         {
             var vals = new List<string>();
             foreach (var el in nodes.Take(300))
             {
-                var row = Ptr(reader, el + Poe2.AtlasNode.MapNodeId);
+                var row = Ptr(reader, el + Poe2.AtlasNode.WorldArea);
                 if (row == 0) continue;
                 var np = Ptr(reader, row + off);
                 if (np == 0) continue;
@@ -432,10 +423,7 @@ internal static class AtlasGridScan
                               (h.Off == Poe2.AtlasMapRow.WorldAreaName ? "   <= committed" : ""));
         if (nameHits.Count == 0) Console.WriteLine("    (none — the name may not hang off this row)");
 
-        // Rolled CONTENT sweep: treat each offset on the +0x300 row as a StdVector of row pointers,
-        // and look for readable names behind them. Single-deref found nothing, so content is a
-        // vector-of-rows, not an inline string.
-        Console.WriteLine("  content-vector sweep (element+0x300 row, offsets 0x00..0x80 as StdVector):");
+        Console.WriteLine("  EndgameMapAtlas content-vector sweep (offsets 0x00..0x80 as StdVector):");
         var contentHits = new List<(int Off, int Nodes, int Distinct, string Sample)>();
         for (var off = 0; off <= 0x80; off += 8)
         {
@@ -443,7 +431,7 @@ internal static class AtlasGridScan
             var withAny = 0;
             foreach (var el in nodes.Take(300))
             {
-                var row = Ptr(reader, el + Poe2.AtlasNode.MapNodeId);
+                var row = Ptr(reader, el + Poe2.AtlasNode.Content);
                 if (row == 0) continue;
                 var vb = Ptr(reader, row + off);
                 var ve = Ptr(reader, row + off + 8);
@@ -640,16 +628,34 @@ internal static class AtlasGates
         var atlas = new Poe2Atlas(reader);
         var nodes = atlas.ReadNodes(igs);
         Console.WriteLine($"\nGATE2/3 Poe2Atlas.ReadNodes -> {nodes.Count} nodes");
+        if (nodes.Count == 0)
+        {
+            var open = atlas.IsAtlasOpen(igs);
+            Console.WriteLine(open ? "      Endgame tab visible; Atlas nodes were not resolved." : "      Endgame tab hidden.");
+            return open ? 1 : 0;
+        }
+        for (var retry = 0; retry < 9 && !atlas.AllTagsResolved; retry++)
+        {
+            var refreshed = atlas.ReadNodes(igs);
+            if (refreshed.Count > 0) nodes = refreshed;
+        }
         var vis = nodes.Where(x => x.Visible).ToList();
         var named = nodes.Count(x => !string.IsNullOrEmpty(x.MapCode));
         Console.WriteLine($"      visible={vis.Count}/{nodes.Count}   with MapCode={named}/{nodes.Count}");
+        Console.WriteLine($"      graph vertices={atlas.GraphNodeCount}, accessible={nodes.Count(x => x.Accessible)}, completed={nodes.Count(x => x.Completed)}");
+        if (atlas.CurrentNodeGrid() is { } current)
+        {
+            var currentNode = nodes.Find(n => n.Grid == current);
+            Console.WriteLine($"      current node={current} '{currentNode.MapName}'");
+            var sample = nodes.FirstOrDefault(n => n.Accessible && n.Grid != current && atlas.GraphHas(n.Grid));
+            if (sample.Element != 0 && atlas.FindPath(current, sample.Grid) is { } route)
+                Console.WriteLine($"      sample route to '{sample.MapName}' includes {route.Count} nodes");
+        }
         Console.WriteLine($"      relPos span: X[{nodes.Min(x => x.X):0}..{nodes.Max(x => x.X):0}] Y[{nodes.Min(x => x.Y):0}..{nodes.Max(x => x.Y):0}]");
         foreach (var v in vis.Take(6))
             Console.WriteLine($"      VIS grid=({v.GridX},{v.GridY}) rel=({v.X:0.#},{v.Y:0.#}) scale={v.Scale} size={v.W}x{v.H} '{v.MapName}' [{v.MapCode}]");
         if (vis.Count == 0)
             Console.WriteLine("      NO node has its own visible bit set — the renderer will draw none.");
-        if (nodes.Count == 0)
-            Console.WriteLine("      (0 nodes — if GATE1 shows the committed index is not a visible panel, that is the blocker)");
         return 0;
     }
 }
