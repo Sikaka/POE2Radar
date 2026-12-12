@@ -221,4 +221,72 @@ public sealed class RadarTargetCatalogTests
             "Boss Room",
             RadarTargetCatalog.Shared.TryMatchRoom("G2_4_2", "Metadata/Terrain/Act2/Rooms/Unique/bossroom_01.arm"));
     }
+
+    [Fact]
+    public void SharedCatalog_ParsesExpectedCountAndAlternativeMetadata()
+    {
+        var doorRule = RadarTargetCatalog.Shared.TryMatchTileRule("G3_2_2", "Metadata/Terrain/Any.tdt", tileName: "door");
+        Assert.NotNull(doorRule);
+        Assert.Equal(1, doorRule!.ExpectedCount);
+        Assert.False(doorRule.IsAlternative);
+
+        var genRule = RadarTargetCatalog.Shared.TryMatchTileRule("G3_6_2", "Metadata/Terrain/Jungle/VaalInterior/VaalGenerator/VaalGenerator.tdt");
+        Assert.NotNull(genRule);
+        Assert.Equal(2, genRule!.ExpectedCount);
+
+        var altCamp = RadarTargetCatalog.Shared.TryMatchTileRule(
+            "G3_3",
+            "Metadata/Terrain/Jungle/JungleExterior/RuinedThinwall/JungleDepths_Cv_FootwallEnd_01.tdt");
+        var roomCamp = RadarTargetCatalog.Shared.TryMatchRoomRule("G3_3", "Metadata/Terrain/Gallows/Act3/3_3/Rooms/landmark_01.arm");
+        Assert.NotNull(altCamp);
+        Assert.NotNull(roomCamp);
+        Assert.True(altCamp!.IsAlternative);
+        Assert.Equal(roomCamp!.Value.EntryIndex, altCamp.EntryIndex);
+    }
+
+    [Fact]
+    public void LandmarkRuleFilter_DropsOverCountPropClustersAndMatchedRoomAlternatives()
+    {
+        var doorRule = RadarTargetCatalog.Shared.TryMatchTileRule("G3_2_2", "Metadata/Terrain/Jungle/JungleExterior/Waterway/Jungle_Waterway_Ramp_01.tdt", "door")!;
+        var leverRule = RadarTargetCatalog.Shared.TryMatchTileRule("G3_2_2", "Metadata/Terrain/Jungle/JungleExterior/Feature/Jungle_WaterwaysLever_01.tdt");
+        var genRule = RadarTargetCatalog.Shared.TryMatchTileRule("G3_6_2", "Metadata/Terrain/Jungle/VaalInterior/VaalGenerator/VaalGenerator.tdt")!;
+        var altCampRule = RadarTargetCatalog.Shared.TryMatchTileRule("G3_3", "Metadata/Terrain/Jungle/JungleExterior/RuinedThinwall/JungleDepths_Cv_FootwallEnd_01.tdt")!;
+
+        // 3 ramp paths matching "door" (ExpectedCount=1) totaling 3 clusters -> all 3 must drop;
+        // single lever (ExpectedCount=1, count=1) and 2 generators (ExpectedCount=2, count=2) must survive;
+        // alternative camp whose EntryIndex matched a room must drop.
+        var candidates = new List<(string Label, RadarTargetCatalog.TileRule? Rule)>
+        {
+            ("Waypoint / The Matlan Waterways", doorRule),
+            ("Waypoint / The Matlan Waterways", doorRule),
+            ("Waypoint / The Matlan Waterways", doorRule),
+            ("Waterways Lever", leverRule),
+        };
+        var kept = RoomLandmarkMerger.FilterExceededOrShadowedTileRules(candidates, matchedRoomEntryIndices: new HashSet<int>());
+        Assert.Equal(["Waterways Lever"], kept.ToArray());
+
+        var g362 = new List<(string Label, RadarTargetCatalog.TileRule? Rule)>
+        {
+            ("Generator", genRule),
+            ("Generator", genRule),
+        };
+        Assert.Equal(2, RoomLandmarkMerger.FilterExceededOrShadowedTileRules(g362, new HashSet<int>()).Count);
+
+        var g33 = new List<(string Label, RadarTargetCatalog.TileRule? Rule)>
+        {
+            ("Troubled Camp (Armour Vendor) + Rare Gloves", altCampRule),
+        };
+        var matchedRooms = new HashSet<int> { altCampRule.EntryIndex };
+        Assert.Empty(RoomLandmarkMerger.FilterExceededOrShadowedTileRules(g33, matchedRooms));
+
+        // Global "*" rules (e.g. stairsup with ExpectedCount=1) must NOT drop when a multi-floor area has 2 stairs.
+        var stairsGlobal = RadarTargetCatalog.Shared.TryMatchTileRule("MapRandom", "Metadata/Any.tdt", tileName: "stairsup")!;
+        Assert.True(stairsGlobal.IsGlobal);
+        var multiStairs = new List<(string Label, RadarTargetCatalog.TileRule? Rule)>
+        {
+            ("Stairs Up", stairsGlobal),
+            ("Stairs Up", stairsGlobal),
+        };
+        Assert.Equal(2, RoomLandmarkMerger.FilterExceededOrShadowedTileRules(multiStairs, new HashSet<int>()).Count);
+    }
 }

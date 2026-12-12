@@ -887,10 +887,10 @@ public sealed partial class Poe2Live
         var result = new List<Landmark>();
 
         // Collect each kept path's tile cells (in tile-index space) so we can CLUSTER them spatially
-        // rather than average every instance into one centroid. Cache resolved path + curated label by
-        // TgtFilePtr so we read each distinct tile type's TgtPath and TgtDetailStruct.Name once.
-        var pathCache = new Dictionary<nint, (string? Path, string? Curated)>();
-        var cellsByKey = new Dictionary<(string Path, string? Curated), List<(int tx, int ty)>>();
+        // rather than average every instance into one centroid. Cache resolved path, curated label, and
+        // owning RadarTargetCatalog rule by TgtFilePtr so we enforce ExpectedCount and room precedence.
+        var pathCache = new Dictionary<nint, (string? Path, string? Curated, RadarTargetCatalog.TileRule? Rule)>();
+        var cellsByKey = new Dictionary<(string Path, string? Curated, RadarTargetCatalog.TileRule? Rule), List<(int tx, int ty)>>();
 
         for (long i = 0; i < count; i++)
         {
@@ -907,11 +907,17 @@ public sealed partial class Poe2Live
                 var curatedLabel = Curated(areaCode, p, detailName);
                 var customLabel = curatedLabel is null ? CustomLandmarkMatch?.Invoke(p) : null;
                 var keep = curatedLabel is not null || customLabel is not null;
-                entry = keep ? (p, curatedLabel ?? NonEmpty(customLabel)) : (null, null);
+                var catalogRule = curatedLabel is not null
+                    ? RadarTargetCatalog.Shared.TryMatchTileRule(areaCode, p, detailName)
+                    : null;
+                // Only apply catalog ExpectedCount/Alternative suppression when no custom/user rename changed the label.
+                if (catalogRule is not null && !string.Equals(curatedLabel, catalogRule.Label, StringComparison.OrdinalIgnoreCase))
+                    catalogRule = null;
+                entry = keep ? (p, curatedLabel ?? NonEmpty(customLabel), catalogRule) : (null, null, null);
                 pathCache[tgtFile] = entry;
             }
             if (entry.Path is null) continue;
-            var key = (entry.Path, entry.Curated);
+            var key = (entry.Path, entry.Curated, entry.Rule);
             if (!cellsByKey.TryGetValue(key, out var cells))
             {
                 cells = new();
@@ -921,19 +927,32 @@ public sealed partial class Poe2Live
         }
 
         var cell = Poe2.Terrain.TileGridCells;
-        foreach (var ((path, curated), cells) in cellsByKey)
+        var primaryCandidates = new List<(Landmark Item, RadarTargetCatalog.TileRule? Rule)>();
+        var alternativeCandidates = new List<(Landmark Item, RadarTargetCatalog.TileRule? Rule)>();
+        foreach (var ((path, curated, rule), cells) in cellsByKey)
         {
             var name = LandmarkName(path);
             foreach (var cluster in ClusterTiles(cells, Math.Clamp(LandmarkClusterGap, 0, 64)))
             {
-                var center = LandmarkSnapper.ComputeClusterCenter(cluster, cell, terrain);
-                result.Add(new Landmark(name, path, center, cluster.Count, curated));
+                var lm = new Landmark(name, path, LandmarkSnapper.ComputeClusterCenter(cluster, cell, terrain), cluster.Count, curated);
+                if (rule is { IsAlternative: true })
+                    alternativeCandidates.Add((lm, rule));
+                else
+                    primaryCandidates.Add((lm, rule));
             }
         }
 
-        // Supplement tile landmarks with full-map room-graph landmarks (entrances, exits, boss rooms, etc.),
-        // skipping rooms already covered by a curated tile landmark and honoring user room suppressions.
-        RoomLandmarkMerger.AppendRoomLandmarks(result, areaCode, AreaRooms(areaInstance), cell, terrain, roomLabelLookup: RoomLookup);
+        // First add primary/custom tile landmarks (filtering out reused props exceeding ExpectedCount).
+        // Hold Alternative fallback tiles out until after AppendRoomLandmarks so they never hide their
+        // own primary room inside IsBoxCovered and both vanish.
+        var matchedRoomEntries = new HashSet<int>();
+        result.AddRange(RoomLandmarkMerger.FilterExceededOrShadowedTileRules(primaryCandidates, matchedRoomEntries));
+        RoomLandmarkMerger.AppendRoomLandmarks(
+            result, areaCode, AreaRooms(areaInstance), cell, terrain,
+            roomLabelLookup: RoomLookup, matchedEntryIndices: matchedRoomEntries);
+        if (alternativeCandidates.Count > 0)
+            result.AddRange(RoomLandmarkMerger.FilterExceededOrShadowedTileRules(alternativeCandidates, matchedRoomEntries));
+
         return result;
     }
 

@@ -252,11 +252,11 @@ public sealed class DisplayRules
     public static IEnumerable<DisplayRule> BuiltInTileRules() => new[]
     {
         // Incursion Vaal-Ruins waygate device (Metadata/Terrain/Leagues/Incursion/Tiles/Features/Waygates/
-        // WaygateDevice). A yellow "Eye" so it stands out; navigable so the auto-router paths to it.
+        // WaygateDevice). Shown as a yellow "Eye" map marker without forcing automatic path lines.
         new DisplayRule
         {
             Name = "WaygateDevice", Categories = new() { "Tile" }, Match = new() { "WaygateDevice" },
-            Shape = "Eye", Color = "#F2E55A", Opacity = 1f, Size = 5f, Label = "WaygateDevice", Navigable = true,
+            Shape = "Eye", Color = "#F2E55A", Opacity = 1f, Size = 5f, Label = "WaygateDevice", Navigable = false,
         },
     };
 

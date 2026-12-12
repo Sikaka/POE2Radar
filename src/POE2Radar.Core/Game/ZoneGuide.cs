@@ -19,6 +19,7 @@ public sealed class ZoneGuide
     public readonly record struct ZoneArea(string Name, int Act, int Level, bool Waypoint, bool Town);
 
     private readonly Dictionary<string, ZoneArea> _areas = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _areaNames = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _zoneNotes = new(StringComparer.OrdinalIgnoreCase); // code → notes
     private readonly Dictionary<string, string> _actNotes = new(StringComparer.OrdinalIgnoreCase);  // "Act N" → notes
 
@@ -41,12 +42,18 @@ public sealed class ZoneGuide
                     foreach (var prop in doc.RootElement.EnumerateObject())
                     {
                         var v = prop.Value;
+                        var name = v.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
+                        var act = v.TryGetProperty("act", out var a) && a.TryGetInt32(out var ai) ? ai : 0;
+                        var level = v.TryGetProperty("level", out var l) && l.TryGetInt32(out var li) ? li : 0;
+                        var waypoint = v.TryGetProperty("waypoint", out var w) && w.ValueKind == JsonValueKind.True;
+                        var town = v.TryGetProperty("town", out var t) && t.ValueKind == JsonValueKind.True;
+                        if (!string.IsNullOrWhiteSpace(name)
+                            && (town || waypoint || (act is > 0 and < 10
+                                && !prop.Name.StartsWith("Map", StringComparison.OrdinalIgnoreCase)
+                                && !prop.Name.StartsWith("Hideout", StringComparison.OrdinalIgnoreCase))))
+                            guide._areaNames.Add(name.Trim());
                         guide._areas[prop.Name] = new ZoneArea(
-                            Name: v.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "",
-                            Act: v.TryGetProperty("act", out var a) && a.TryGetInt32(out var ai) ? ai : 0,
-                            Level: v.TryGetProperty("level", out var l) && l.TryGetInt32(out var li) ? li : 0,
-                            Waypoint: v.TryGetProperty("waypoint", out var w) && w.ValueKind == JsonValueKind.True,
-                            Town: v.TryGetProperty("town", out var t) && t.ValueKind == JsonValueKind.True);
+                            Name: name, Act: act, Level: level, Waypoint: waypoint, Town: town);
                     }
                 }
 
@@ -92,6 +99,10 @@ public sealed class ZoneGuide
     /// <summary>Friendly area name (e.g. "The Riverbank"), falling back to the raw code when unknown.</summary>
     public string FriendlyName(string areaCode)
         => Area(areaCode) is { Name.Length: > 0 } a ? a.Name : areaCode;
+
+    /// <summary>True when <paramref name="name"/> matches an official PoE2 zone display name.</summary>
+    public bool IsKnownAreaName(string? name)
+        => !string.IsNullOrWhiteSpace(name) && _areaNames.Contains(name.Trim());
 
     /// <summary>"Act N" string for an area, or "" when the act is unknown.</summary>
     public string ActLabel(string areaCode)

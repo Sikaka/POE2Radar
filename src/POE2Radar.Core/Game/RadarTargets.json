@@ -1066,11 +1066,6 @@
       "Name": "Metadata/Terrain/Dungeon/NextFeatures/dungeon_door_thin_boss.tdt",
       "ExpectedCount": 1,
       "DisplayName": "The Oubliette (10% Fire Resistance)"
-    },
-    {
-      "Name": "Metadata/Terrain/Dungeon/NextStairs/dungeon_stairs_straight_v01_01.tdt",
-      "ExpectedCount": 1,
-      "DisplayName": "Stair Place"
     }
   ],
   "G3_6_2": [

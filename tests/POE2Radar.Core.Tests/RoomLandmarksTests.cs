@@ -169,4 +169,50 @@ public sealed class RoomLandmarksTests
 
         Assert.DoesNotContain(landmarks, l => l.CuratedName == "Boss Room");
     }
+
+    [Fact]
+    public void RoomLandmarkMerger_RecordsMatchedEntryIndicesForSpecificAreaRooms()
+    {
+        var landmarks = new List<Poe2Live.Landmark>();
+        var matchedEntries = new HashSet<int>();
+        var rooms = new List<Poe2Live.AreaRoom>
+        {
+            new("Metadata/Terrain/Gallows/Act3/3_3/Rooms/landmark_01.arm", 4, 4, 8, 8),
+        };
+
+        RoomLandmarkMerger.AppendRoomLandmarks(landmarks, "G3_3", rooms, tileGridCells: 23, terrain: null, matchedEntryIndices: matchedEntries);
+
+        var lm = Assert.Single(landmarks);
+        Assert.Contains("Troubled Camp", lm.CuratedName);
+        Assert.NotEmpty(matchedEntries);
+    }
+
+    [Fact]
+    public void RoomLandmarkMerger_PrimaryRoomNotShadowedByItsOwnAlternativeTileWhenFilteredInTwoPhases()
+    {
+        var altCampRule = RadarTargetCatalog.Shared.TryMatchTileRule(
+            "G3_3",
+            "Metadata/Terrain/Jungle/JungleExterior/RuinedThinwall/JungleDepths_Cv_FootwallEnd_01.tdt")!;
+        var primaryLm = new Poe2Live.Landmark("The Venom Crypts", "Metadata/Terrain/Jungle/JungleExterior/AreaTransitions/JungleDepths_to_SnakePit.tdt",
+            new NumVec2(1326f, 1532f), 36, "The Venom Crypts");
+        var altLm = new Poe2Live.Landmark("JungleDepths_Cv_FootwallEnd_01", "Metadata/Terrain/Jungle/JungleExterior/RuinedThinwall/JungleDepths_Cv_FootwallEnd_01.tdt",
+            new NumVec2(140f, 140f), 9, "Troubled Camp (Armour Vendor) + Rare Gloves");
+
+        var primary = new List<(Poe2Live.Landmark Item, RadarTargetCatalog.TileRule? Rule)> { (primaryLm, null) };
+        var alternatives = new List<(Poe2Live.Landmark Item, RadarTargetCatalog.TileRule? Rule)> { (altLm, altCampRule) };
+        var rooms = new List<Poe2Live.AreaRoom>
+        {
+            new("Metadata/Terrain/Gallows/Act3/3_3/Rooms/landmark_01.arm", 4, 4, 8, 8),
+        };
+
+        var matchedRooms = new HashSet<int>();
+        var result = new List<Poe2Live.Landmark>();
+        result.AddRange(RoomLandmarkMerger.FilterExceededOrShadowedTileRules(primary, matchedRooms));
+        RoomLandmarkMerger.AppendRoomLandmarks(result, "G3_3", rooms, tileGridCells: 23, terrain: null, matchedEntryIndices: matchedRooms);
+        result.AddRange(RoomLandmarkMerger.FilterExceededOrShadowedTileRules(alternatives, matchedRooms));
+
+        Assert.Equal(2, result.Count);
+        Assert.Contains(result, l => l.CuratedName == "The Venom Crypts");
+        Assert.Contains(result, l => l.CuratedName != null && l.CuratedName.Contains("Troubled Camp") && l.Path.Contains("landmark_01.arm"));
+    }
 }

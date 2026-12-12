@@ -260,6 +260,7 @@ public sealed class RadarApp : IDisposable
     private readonly List<string> _selectedIds = new();                  // selected target ids (order drives the color slot)
     private readonly HashSet<string> _autoSelectedIds = new();           // subset of _selectedIds added by Auto-Radar
     private readonly HashSet<string> _autoDismissedIds = new();          // ids manually unchecked/cleared in the current zone
+    private readonly Dictionary<string, string> _shadowedTileToEntity = new(); // shadowed t: id -> shadowing e: id
     private readonly Dictionary<uint, HashSet<string>> _zoneDismissed = new(); // per-areaHash dismissed ids (remembered zones)
     private bool _autoRadarSnapInit;
     private (bool En, bool Tr, bool Bo, bool Wp, bool Cp, bool Me) _lastAutoRadarSnap;
@@ -576,6 +577,19 @@ public sealed class RadarApp : IDisposable
             if (n > 0) _displayRules.Replace(rules);
             _settings.IconSizesV1 = true; _settings.Save();
             Console.WriteLine($"Display rules: bumped {n} monster icon size(s) for glyph legibility.");
+        }
+        if (!_settings.WaygateNoAutoPathV1)
+        {
+            var rules = _displayRules.All.ToList();
+            var changed = false;
+            foreach (var r in rules)
+            {
+                if (string.Equals(r.Name, "WaygateDevice", StringComparison.OrdinalIgnoreCase) && r.Navigable)
+                { r.Navigable = false; changed = true; }
+            }
+            if (changed) _displayRules.Replace(rules);
+            _settings.WaygateNoAutoPathV1 = true;
+            _settings.Save();
         }
         _displayRulesGen = _displayRules.Generation;
         // User-editable overlay on the baked curated landmark table (the "Landmarks" tab). Inject its
@@ -1963,14 +1977,41 @@ public sealed class RadarApp : IDisposable
                         || (x.e.Category == Poe2Live.EntityCategory.Monster && x.e.Rarity == Poe2Live.Rarity.Unique)
                         || x.nav)
             .OrderBy(x => NumVec2.DistanceSquared(x.e.Grid, player));
-        foreach (var (e, nav, entityTargetLabel) in pois)
+        var poisList = pois.ToList();
+        // Multi-statue bosses (e.g. Zicoatl idols) share one arena and name: deterministically keep
+        // only the lowest entity ID within a 100-unit cluster so walking around never swaps IDs.
+        var supressedBossIds = new HashSet<uint>();
+        for (var i = 0; i < poisList.Count; i++)
         {
+            var (ei, _, labelI) = poisList[i];
+            if (labelI is not null || ei.Category != Poe2Live.EntityCategory.Monster || ei.Rarity != Poe2Live.Rarity.Unique)
+                continue;
+            var resolvedLabel = EntityLabel(ei.Metadata);
+            for (var j = 0; j < poisList.Count; j++)
+            {
+                if (i == j) continue;
+                var (ej, _, labelJ) = poisList[j];
+                if (labelJ is not null || ej.Category != Poe2Live.EntityCategory.Monster || ej.Rarity != Poe2Live.Rarity.Unique)
+                    continue;
+                if (ej.Id < ei.Id
+                    && string.Equals(resolvedLabel, EntityLabel(ej.Metadata), StringComparison.OrdinalIgnoreCase)
+                    && NumVec2.DistanceSquared(ei.Grid, ej.Grid) <= 100f * 100f)
+                {
+                    supressedBossIds.Add(ei.Id);
+                    break;
+                }
+            }
+        }
+        foreach (var (e, nav, entityTargetLabel) in poisList)
+        {
+            if (supressedBossIds.Contains(e.Id)) continue;
             var id = "e:" + e.Id;
             if (!seen.Add(id)) continue;
             var label = entityTargetLabel ?? EntityLabel(e.Metadata);
+            var isUniqueBoss = e.Category == Poe2Live.EntityCategory.Monster && e.Rarity == Poe2Live.Rarity.Unique;
             targets.Add(new NavTarget(
                 id, label, e.Grid, e.Metadata, IsEntity: true, AutoPath: nav,
-                IsUniqueBoss: e.Category == Poe2Live.EntityCategory.Monster && e.Rarity == Poe2Live.Rarity.Unique,
+                IsUniqueBoss: isUniqueBoss,
                 IsTransitionEntity: e.Category == Poe2Live.EntityCategory.Transition));
         }
 
@@ -1996,6 +2037,7 @@ public sealed class RadarApp : IDisposable
             _selectedIds.Clear();
             _autoSelectedIds.Clear();
             _autoDismissedIds.Clear();
+            _shadowedTileToEntity.Clear();
             _selectionCapWarned = false;
             _selectionAreaHash = areaHash;
 
@@ -2027,7 +2069,9 @@ public sealed class RadarApp : IDisposable
                 foreach (var t in _navTargets)
                 {
                     if (_selectedIds.Count >= MaxSelectedTargets) break;
-                    var byAutoRadar = AutoRadarMatcher.ShouldAutoSelect(t, ar);
+                    var shadowId = AutoRadarMatcher.TryGetShadowingEntityId(t, _navTargets);
+                    if (shadowId is not null) _shadowedTileToEntity[t.Id] = shadowId;
+                    var byAutoRadar = AutoRadarMatcher.ShouldAutoSelect(t, ar) && shadowId is null;
                     if ((t.AutoPath || byAutoRadar) && !_selectedIds.Contains(t.Id))
                     {
                         _selectedIds.Add(t.Id);
@@ -2056,15 +2100,67 @@ public sealed class RadarApp : IDisposable
     {
         lock (_navLock)
         {
+            List<Poe2Live.EntityDot>? completedEnts = null;
+            HashSet<string>? completedEntityIds = null;
+            foreach (var e in _entities)
+            {
+                var done = e.IconComplete
+                           || !e.IsAlive
+                           || (e.Category == Poe2Live.EntityCategory.Chest && e.Opened);
+                if (!done) continue;
+                completedEnts ??= new List<Poe2Live.EntityDot>();
+                completedEnts.Add(e);
+                completedEntityIds ??= new HashSet<string>(StringComparer.Ordinal);
+                completedEntityIds.Add("e:" + e.Id);
+            }
+            if (completedEntityIds is null || completedEnts is null) return;
+
+            // Any static tile shadowed by a now-completed/dead entity must also stay dismissed
+            // so removing the completed entity never resurrects its tile landmark next tick.
+            if (_shadowedTileToEntity.Count > 0)
+            {
+                var doneTiles = new List<string>();
+                foreach (var (tileId, entId) in _shadowedTileToEntity)
+                    if (completedEntityIds.Contains(entId)) doneTiles.Add(tileId);
+                foreach (var tileId in doneTiles)
+                {
+                    _autoDismissedIds.Add(tileId);
+                    _shadowedTileToEntity.Remove(tileId);
+                }
+            }
+
             if (_selectedIds.Count == 0) return;
+
             _selectedIds.RemoveAll(id =>
             {
-                if (!id.StartsWith("e:", StringComparison.Ordinal) || !uint.TryParse(id.AsSpan(2), out var eid))
-                    return false;
-                foreach (var e in _entities)
-                    if (e.Id == eid) return e.IconComplete; // present → prune iff completed; else keep
-                return false; // absent (out of range) → keep; it may return
+                if (completedEntityIds.Contains(id))
+                    return true;
+
+                if (id.StartsWith("t:", StringComparison.Ordinal) && _autoSelectedIds.Contains(id))
+                {
+                    var key = id[2..];
+                    foreach (var lm in _landmarks)
+                    {
+                        if (lm.Key != key) continue;
+                        var tileLabel = LandmarkLabel(lm);
+                        for (var c = 0; c < completedEnts.Count; c++)
+                        {
+                            var ce = completedEnts[c];
+                            if (NumVec2.DistanceSquared(lm.Center, ce.Grid) <= 50f * 50f
+                                && AutoRadarMatcher.DoesEntityMatchTileCompletion(
+                                    ce.Category, ce.Rarity, ce.Metadata, tileLabel, lm.Path))
+                            {
+                                _autoDismissedIds.Add(id);
+                                return true;
+                            }
+                        }
+                        break;
+                    }
+                }
+
+                return false;
             });
+            _autoSelectedIds.IntersectWith(_selectedIds);
         }
     }
 
@@ -2178,10 +2274,15 @@ public sealed class RadarApp : IDisposable
                 if (ar.Enabled)
                 {
                     _autoDismissedIds.Clear();
+                    _shadowedTileToEntity.Clear();
                     foreach (var t in _navTargets)
                     {
                         if (_selectedIds.Count >= MaxSelectedTargets) break;
-                        if (AutoRadarMatcher.ShouldAutoSelect(t, ar) && !_selectedIds.Contains(t.Id))
+                        var shadowId = AutoRadarMatcher.TryGetShadowingEntityId(t, _navTargets);
+                        if (shadowId is not null) _shadowedTileToEntity[t.Id] = shadowId;
+                        if (AutoRadarMatcher.ShouldAutoSelect(t, ar)
+                            && shadowId is null
+                            && !_selectedIds.Contains(t.Id))
                         {
                             _selectedIds.Add(t.Id);
                             if (!t.AutoPath) _autoSelectedIds.Add(t.Id);
@@ -2193,10 +2294,33 @@ public sealed class RadarApp : IDisposable
 
             if (!ar.Enabled) return;
 
+            // If a live entity target entered range beside an auto-selected static tile (e.g. Waypoint),
+            // drop the duplicate tile so the live entity takes over cleanly without holding two slots.
+            _selectedIds.RemoveAll(id =>
+            {
+                if (!_autoSelectedIds.Contains(id) || !id.StartsWith("t:", StringComparison.Ordinal)) return false;
+                foreach (var t in _navTargets)
+                {
+                    if (t.Id != id) continue;
+                    var shadowId = AutoRadarMatcher.TryGetShadowingEntityId(t, _navTargets);
+                    if (shadowId is null) return false;
+                    _shadowedTileToEntity[t.Id] = shadowId;
+                    return true;
+                }
+                return false;
+            });
+            _autoSelectedIds.IntersectWith(_selectedIds);
+
             foreach (var t in _navTargets)
             {
                 if (_selectedIds.Count >= MaxSelectedTargets) break;
                 if (_autoDismissedIds.Contains(t.Id) || _selectedIds.Contains(t.Id)) continue;
+                var shadowId = AutoRadarMatcher.TryGetShadowingEntityId(t, _navTargets);
+                if (shadowId is not null)
+                {
+                    _shadowedTileToEntity[t.Id] = shadowId;
+                    continue;
+                }
                 if (AutoRadarMatcher.ShouldAutoSelect(t, ar))
                 {
                     _selectedIds.Add(t.Id);

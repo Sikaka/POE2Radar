@@ -15,7 +15,15 @@ namespace POE2Radar.Core.Game;
 /// </summary>
 public sealed class RadarTargetCatalog
 {
-    public sealed record TileRule(string Pattern, bool IsPathPattern, string Label, string[]? Rooms)
+    public sealed record TileRule(
+        string Pattern,
+        bool IsPathPattern,
+        string Label,
+        string[]? Rooms,
+        int ExpectedCount = 0,
+        int EntryIndex = -1,
+        bool IsAlternative = false,
+        bool IsGlobal = false)
     {
         public bool HasRooms => Rooms is { Length: > 0 };
     }
@@ -62,6 +70,7 @@ public sealed class RadarTargetCatalog
         if (doc.RootElement.ValueKind != JsonValueKind.Object)
             return new RadarTargetCatalog(exact, wildcards, global, exactEntities, wildcardEntities, globalEntities);
 
+        var nextEntryIndex = 0;
         foreach (var areaProp in doc.RootElement.EnumerateObject())
         {
             if (areaProp.Value.ValueKind != JsonValueKind.Array) continue;
@@ -71,6 +80,7 @@ public sealed class RadarTargetCatalog
             foreach (var item in areaProp.Value.EnumerateArray())
             {
                 if (item.ValueKind != JsonValueKind.Object) continue;
+                var entryIndex = nextEntryIndex++;
 
                 var displayName = item.TryGetProperty("DisplayName", out var dnProp) ? dnProp.GetString() : null;
                 var primaryName = item.TryGetProperty("Name", out var nProp) ? nProp.GetString() : null;
@@ -85,14 +95,16 @@ public sealed class RadarTargetCatalog
                     continue;
                 }
 
-                AddCandidate(rules, item, label);
+                var isGlobalArea = string.Equals(areaProp.Name, "*", StringComparison.Ordinal);
+                var parentExpected = ReadExpectedCount(item, 0);
+                AddCandidate(rules, item, label, entryIndex, isAlternative: false, fallbackExpected: parentExpected, isGlobal: isGlobalArea);
 
                 if (item.TryGetProperty("Alternatives", out var altsProp) && altsProp.ValueKind == JsonValueKind.Array)
                 {
                     foreach (var alt in altsProp.EnumerateArray())
                     {
                         if (alt.ValueKind != JsonValueKind.Object) continue;
-                        AddCandidate(rules, alt, label);
+                        AddCandidate(rules, alt, label, entryIndex, isAlternative: true, fallbackExpected: parentExpected, isGlobal: isGlobalArea);
                     }
                 }
             }
@@ -149,7 +161,21 @@ public sealed class RadarTargetCatalog
         rules.Add(new EntityRule(rawName.Trim(), label));
     }
 
-    private static void AddCandidate(List<TileRule> rules, JsonElement elem, string label)
+    private static int ReadExpectedCount(JsonElement elem, int fallback) =>
+        elem.TryGetProperty("ExpectedCount", out var ecProp)
+        && ecProp.ValueKind == JsonValueKind.Number
+        && ecProp.TryGetInt32(out var ec)
+            ? ec
+            : fallback;
+
+    private static void AddCandidate(
+        List<TileRule> rules,
+        JsonElement elem,
+        string label,
+        int entryIndex,
+        bool isAlternative,
+        int fallbackExpected,
+        bool isGlobal)
     {
         if (elem.TryGetProperty("TargetType", out var ttProp) &&
             string.Equals(ttProp.GetString(), "Entity", StringComparison.OrdinalIgnoreCase))
@@ -180,14 +206,19 @@ public sealed class RadarTargetCatalog
         var isPathPattern = normalized.IndexOf('/') >= 0
                             || normalized.EndsWith(".tdt", StringComparison.OrdinalIgnoreCase);
 
-        rules.Add(new TileRule(normalized, isPathPattern, label, rooms));
+        var expectedCount = ReadExpectedCount(elem, fallbackExpected);
+        rules.Add(new TileRule(normalized, isPathPattern, label, rooms, expectedCount, entryIndex, isAlternative, isGlobal));
     }
 
     /// <summary>
     /// Resolve a terrain tile's friendly label for <paramref name="areaCode"/>.
     /// Checks exact area rules, then wildcard area rules, then global <c>*</c> rules.
     /// </summary>
-    public string? TryMatchTile(string areaCode, string tilePath, string? tileName = null)
+    public string? TryMatchTile(string areaCode, string tilePath, string? tileName = null) =>
+        TryMatchTileRule(areaCode, tilePath, tileName)?.Label;
+
+    /// <summary>Resolve a terrain tile to its matching <see cref="TileRule"/> metadata.</summary>
+    public TileRule? TryMatchTileRule(string areaCode, string tilePath, string? tileName = null)
     {
         var normalizedPath = WildcardMatcher.NormalizeTilePath(tilePath);
         if (string.IsNullOrEmpty(normalizedPath) && string.IsNullOrWhiteSpace(tileName))
@@ -196,19 +227,19 @@ public sealed class RadarTargetCatalog
         if (!string.IsNullOrEmpty(areaCode))
         {
             if (_exactAreas.TryGetValue(areaCode, out var exactRules) &&
-                TryMatchRules(exactRules, normalizedPath, tileName, out var exactLabel))
-                return exactLabel;
+                TryMatchRules(exactRules, normalizedPath, tileName, out var exactRule))
+                return exactRule;
 
             foreach (var (areaPattern, wcRules) in _wildcardAreas)
             {
                 if (WildcardMatcher.MatchesArea(areaCode, areaPattern) &&
-                    TryMatchRules(wcRules, normalizedPath, tileName, out var wcLabel))
-                    return wcLabel;
+                    TryMatchRules(wcRules, normalizedPath, tileName, out var wcRule))
+                    return wcRule;
             }
         }
 
-        if (TryMatchRules(_globalRules, normalizedPath, tileName, out var globalLabel))
-            return globalLabel;
+        if (TryMatchRules(_globalRules, normalizedPath, tileName, out var globalRule))
+            return globalRule;
 
         return null;
     }
@@ -218,34 +249,38 @@ public sealed class RadarTargetCatalog
     /// <c>Metadata/Terrain/.../Rooms/Unique/exit_1.arm</c>). Checks room-gated rules in exact area,
     /// wildcard areas, and global <c>*</c>, then falls back to universal unique entrance/exit rooms.
     /// </summary>
-    public string? TryMatchRoom(string areaCode, string roomName)
+    public string? TryMatchRoom(string areaCode, string roomName) =>
+        TryMatchRoomRule(areaCode, roomName)?.Label;
+
+    /// <summary>Resolve a room path to its friendly label and owning catalog <c>EntryIndex</c> (<c>-1</c> for universal fallback).</summary>
+    public (string Label, int EntryIndex)? TryMatchRoomRule(string areaCode, string roomName)
     {
         if (string.IsNullOrWhiteSpace(roomName)) return null;
 
         if (!string.IsNullOrEmpty(areaCode))
         {
             if (_exactAreas.TryGetValue(areaCode, out var exactRules) &&
-                TryMatchRoomRules(exactRules, roomName, out var exactLabel))
-                return exactLabel;
+                TryMatchRoomRules(exactRules, roomName, out var exactRule))
+                return (exactRule!.Label, exactRule.EntryIndex);
 
             foreach (var (areaPattern, wcRules) in _wildcardAreas)
             {
                 if (WildcardMatcher.MatchesArea(areaCode, areaPattern) &&
-                    TryMatchRoomRules(wcRules, roomName, out var wcLabel))
-                    return wcLabel;
+                    TryMatchRoomRules(wcRules, roomName, out var wcRule))
+                    return (wcRule!.Label, wcRule.EntryIndex);
             }
         }
 
-        if (TryMatchRoomRules(_globalRules, roomName, out var globalLabel))
-            return globalLabel;
+        if (TryMatchRoomRules(_globalRules, roomName, out var globalRule))
+            return (globalRule!.Label, globalRule.EntryIndex);
 
         // Universal fallback for PoE2's standard unique entrance/exit and checkpoint rooms across any zone.
         if (WildcardMatcher.IsLikeMatch(roomName, "*/Rooms/Unique/entrance*.arm"))
-            return "Entrance";
+            return ("Entrance", -1);
         if (WildcardMatcher.IsLikeMatch(roomName, "*/Rooms/Unique/exit*.arm"))
-            return "Exit";
+            return ("Exit", -1);
         if (WildcardMatcher.IsLikeMatch(roomName, "*checkpoint*.arm"))
-            return "Checkpoint";
+            return ("Checkpoint", -1);
 
         return null;
     }
@@ -295,7 +330,7 @@ public sealed class RadarTargetCatalog
         return false;
     }
 
-    private static bool TryMatchRoomRules(List<TileRule> rules, string roomName, out string? label)
+    private static bool TryMatchRoomRules(List<TileRule> rules, string roomName, out TileRule? matchedRule)
     {
         foreach (var rule in rules)
         {
@@ -307,12 +342,12 @@ public sealed class RadarTargetCatalog
             {
                 if (WildcardMatcher.IsLikeMatch(roomName, roomPattern))
                 {
-                    label = rule.Label;
+                    matchedRule = rule;
                     return true;
                 }
             }
         }
-        label = null;
+        matchedRule = null;
         return false;
     }
 
@@ -332,7 +367,7 @@ public sealed class RadarTargetCatalog
     }
 
     private static bool TryMatchRules(
-        List<TileRule> rules, string normalizedPath, string? tileName, out string? label)
+        List<TileRule> rules, string normalizedPath, string? tileName, out TileRule? matchedRule)
     {
         foreach (var rule in rules)
         {
@@ -345,7 +380,7 @@ public sealed class RadarTargetCatalog
                 var matched = WildcardMatcher.HasWildcard(rule.Pattern)
                     ? WildcardMatcher.IsLikeMatch(normalizedPath, rule.Pattern)
                     : normalizedPath.Contains(rule.Pattern, StringComparison.OrdinalIgnoreCase);
-                if (matched) { label = rule.Label; return true; }
+                if (matched) { matchedRule = rule; return true; }
             }
             else if (!string.IsNullOrWhiteSpace(tileName))
             {
@@ -354,11 +389,11 @@ public sealed class RadarTargetCatalog
                 var matched = WildcardMatcher.HasWildcard(rule.Pattern)
                     ? WildcardMatcher.IsLikeMatch(tileName, rule.Pattern)
                     : string.Equals(tileName, rule.Pattern, StringComparison.OrdinalIgnoreCase);
-                if (matched) { label = rule.Label; return true; }
+                if (matched) { matchedRule = rule; return true; }
             }
         }
 
-        label = null;
+        matchedRule = null;
         return false;
     }
 

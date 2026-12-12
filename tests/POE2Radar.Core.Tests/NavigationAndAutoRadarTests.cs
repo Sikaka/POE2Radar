@@ -156,4 +156,86 @@ public sealed class NavigationAndAutoRadarTests
         // Standing still right after empty result → must NOT thrash immediately
         Assert.False(tracker.ShouldReplan(player, goal));
     }
+
+    [Fact]
+    public void AutoRadarMatcher_TransitionsOnlySelectsRealExitsAndNeverNonExitLandmarksOrWaygates()
+    {
+        var onlyExits = new AutoRadarSettings { Enabled = true, Transitions = true, Bosses = false, Waypoints = false, Checkpoints = false, Mechanics = false };
+
+        Assert.True(AutoRadarMatcher.ShouldAutoSelect(
+            new NavTarget("t:ven", "The Venom Crypts", NumVec2.Zero, "Metadata/Terrain/Jungle/JungleExterior/AreaTransitions/JungleDepths_to_SnakePit.tdt", IsEntity: false), onlyExits));
+        Assert.True(AutoRadarMatcher.ShouldAutoSelect(
+            new NavTarget("t:barrens", "Infested Barrens", NumVec2.Zero, "Metadata/Terrain/Jungle/JungleExterior/AreaTransitions/JungleToWaterways_01_reverse.tdt", IsEntity: false), onlyExits));
+        Assert.True(AutoRadarMatcher.ShouldAutoSelect(
+            new NavTarget("t:nest", "Deadly Nest", NumVec2.Zero, "Metadata/Terrain/Jungle/JungleExterior/AreaTransitions/Observatory_Entrance_01.tdt", IsEntity: false), onlyExits));
+
+        // Non-exit curated landmarks and waygates must NOT be pulled by Exit-only Auto-Radar
+        Assert.False(AutoRadarMatcher.ShouldAutoSelect(
+            new NavTarget("t:camp", "Troubled Camp (Armour Vendor) + Rare Gloves", NumVec2.Zero, "Metadata/Terrain/Gallows/Act3/3_3/Rooms/landmark_01.arm", IsEntity: false), onlyExits));
+        Assert.False(AutoRadarMatcher.ShouldAutoSelect(
+            new NavTarget("t:waygate", "WaygateDevice", NumVec2.Zero, "Metadata/Terrain/Leagues/Incursion/Tiles/Features/Waygates/WaygateDeviceJungleDepths.tdt", IsEntity: false), onlyExits));
+        Assert.False(AutoRadarMatcher.ShouldAutoSelect(
+            new NavTarget("t:gateway", "GatewayDevice", NumVec2.Zero, "Metadata/Terrain/Leagues/Incursion/Tiles/Features/GatewayDevice.tdt", IsEntity: false), onlyExits));
+        Assert.False(AutoRadarMatcher.ShouldAutoSelect(
+            new NavTarget("t:lever", "Waterways Lever", NumVec2.Zero, "Metadata/Terrain/Jungle/JungleExterior/Feature/Jungle_WaterwaysLever_01.tdt", IsEntity: false), onlyExits));
+        Assert.False(AutoRadarMatcher.ShouldAutoSelect(
+            new NavTarget("t:altar", "Corruption Altar", NumVec2.Zero, "Metadata/Terrain/Dungeon/NextFeatures/VaalCorruptionAltar.tdt", IsEntity: false), onlyExits));
+        Assert.False(AutoRadarMatcher.ShouldAutoSelect(
+            new NavTarget("t:gen", "Generator", NumVec2.Zero, "Metadata/Terrain/Jungle/VaalInterior/VaalGenerator/VaalGenerator.tdt", IsEntity: false), onlyExits));
+        Assert.False(AutoRadarMatcher.ShouldAutoSelect(
+            new NavTarget("t:hut", "Narag's Hut", NumVec2.Zero, "Metadata/Terrain/Jungle/JungleExterior/CvWW_01.tdt", IsEntity: false), onlyExits));
+
+        // Real exits with "shrine", "boss", or "arena" in path/name must STILL classify as Transition
+        Assert.True(AutoRadarMatcher.ShouldAutoSelect(
+            new NavTarget("t:buried", "Buried Shrines", NumVec2.Zero, "Metadata/Terrain/Desert/Maraketh/Features/Thickwall_StairsDown_01.tdt", IsEntity: false), onlyExits));
+        Assert.True(AutoRadarMatcher.ShouldAutoSelect(
+            new NavTarget("t:keth", "The Heart of Keth", NumVec2.Zero, "Metadata/Terrain/Desert/Maraketh/Floor/Thickwall_BossTransition_01.tdt", IsEntity: false), onlyExits));
+        Assert.True(AutoRadarMatcher.ShouldAutoSelect(
+            new NavTarget("t:hotd", "Hall of the Dead", NumVec2.Zero, "Metadata/Terrain/Islands/Tiles/CoralDungeon/Features/Spiral_Eighths/Sinkhole.tdt", IsEntity: false), onlyExits));
+        Assert.True(AutoRadarMatcher.ShouldAutoSelect(
+            new NavTarget("t:dread", "Dreadnought Vanguard", NumVec2.Zero, "Metadata/Terrain/Desert/FarudinCarts/cart_walkway_02.tdt", IsEntity: false), onlyExits));
+        Assert.True(AutoRadarMatcher.ShouldAutoSelect(
+            new NavTarget("t:ent", "Entrance", NumVec2.Zero, "Metadata/Terrain/Woods/VillageArena_02_courtyard_side.tdt", IsEntity: false), onlyExits));
+
+        // Atlas map name "MapForge" ("Forge") must NOT falsely turn P2_1 non-exit Forge into a Transition
+        Assert.False(AutoRadarMatcher.ShouldAutoSelect(
+            new NavTarget("t:forge", "Forge", NumVec2.Zero, "Metadata/Terrain/Interlude/Part2/P2_1/Titan_Forge.tdt", IsEntity: false), onlyExits));
+    }
+
+    [Fact]
+    public void AutoRadarMatcher_DoesEntityMatchTileCompletion_PreventsUnrelatedChestsFromDismissingExits()
+    {
+        Assert.False(AutoRadarMatcher.DoesEntityMatchTileCompletion(
+            Poe2Live.EntityCategory.Chest, Poe2Live.Rarity.Normal, "Metadata/Chests/VaalStoneChest02",
+            "Ziggurat Encampment", "Metadata/Terrain/Jungle/AreaTransitions/JungleDepths_to_Town.tdt"));
+
+        Assert.True(AutoRadarMatcher.DoesEntityMatchTileCompletion(
+            Poe2Live.EntityCategory.Other, Poe2Live.Rarity.NonMonster, "Metadata/MiscellaneousObjects/Waypoint",
+            "Waypoint", "Metadata/Terrain/Dungeon/Machinarium/waypoint_machinarium.tdt"));
+
+        Assert.True(AutoRadarMatcher.DoesEntityMatchTileCompletion(
+            Poe2Live.EntityCategory.Monster, Poe2Live.Rarity.Unique, "Metadata/Monsters/VaalBossStatue/VaalStatueBoss",
+            "Boss", "Metadata/Terrain/Dungeon/Machinarium/BossWall01.tdt"));
+    }
+
+    [Fact]
+    public void BuiltInWaygateRule_IsNotForcedNavigableByDefault()
+    {
+        var waygate = Assert.Single(DisplayRules.BuiltInTileRules(), r => r.Name == "WaygateDevice");
+        Assert.False(waygate.Navigable);
+    }
+
+    [Fact]
+    public void AutoRadarMatcher_SuppressesDuplicateCoLocatedTileWhenEntityTargetExists()
+    {
+        var wpEntity = new NavTarget("e:1742", "Waypoint", new NumVec2(402.5f, 632.5f), "Metadata/MiscellaneousObjects/Waypoint", IsEntity: true);
+        var wpTile = new NavTarget("t:waypoint_machinarium", "Waypoint", new NumVec2(402f, 632f), "Metadata/Terrain/Dungeon/Machinarium/waypoint_machinarium.tdt", IsEntity: false);
+        var genEntity = new NavTarget("e:2306", "Generator", new NumVec2(1138.5f, 1506.5f), "Metadata/Terrain/Gallows/Act3/3_6_2/Objects/MachinariumGeneratorButton", IsEntity: true);
+        var genTile = new NavTarget("t:gen_north", "Generator", new NumVec2(1138f, 402f), "Metadata/Terrain/Jungle/VaalInterior/VaalGenerator/VaalGenerator.tdt", IsEntity: false);
+
+        var targets = new List<NavTarget> { wpTile, genTile, wpEntity, genEntity };
+        Assert.True(AutoRadarMatcher.IsShadowedByEntityTarget(wpTile, targets));
+        Assert.False(AutoRadarMatcher.IsShadowedByEntityTarget(genTile, targets)); // 1104 units away (north vs south generator)
+        Assert.False(AutoRadarMatcher.IsShadowedByEntityTarget(wpEntity, targets));
+    }
 }

@@ -14,7 +14,8 @@ public static class RoomLandmarkMerger
         int tileGridCells,
         Poe2Live.TerrainData? terrain,
         RadarTargetCatalog? catalog = null,
-        Func<string, string, string?>? roomLabelLookup = null)
+        Func<string, string, string?>? roomLabelLookup = null,
+        ISet<int>? matchedEntryIndices = null)
     {
         if (rooms.Count == 0 || tileGridCells <= 0) return;
         var matcher = catalog ?? RadarTargetCatalog.Shared;
@@ -28,10 +29,14 @@ public static class RoomLandmarkMerger
                 room.MinTileX > room.MaxTileX || room.MinTileY > room.MaxTileY)
                 continue;
 
+            var catalogMatch = matcher.TryMatchRoomRule(areaCode, room.Name);
             var label = roomLabelLookup is not null
                 ? roomLabelLookup(areaCode, room.Name)
-                : matcher.TryMatchRoom(areaCode, room.Name);
+                : catalogMatch?.Label;
             if (string.IsNullOrEmpty(label)) continue;
+
+            if (matchedEntryIndices is not null && catalogMatch is { EntryIndex: >= 0 } cm)
+                matchedEntryIndices.Add(cm.EntryIndex);
 
             var minGX = room.MinTileX * tileGridCells;
             var minGY = room.MinTileY * tileGridCells;
@@ -92,5 +97,39 @@ public static class RoomLandmarkMerger
         var slash = roomPath.LastIndexOf('/');
         var name = slash >= 0 ? roomPath[(slash + 1)..] : roomPath;
         return name.EndsWith(".arm", StringComparison.OrdinalIgnoreCase) ? name[..^4] : name;
+    }
+
+    /// <summary>
+    /// Drop area-scoped tile landmark clusters whose rule exceeded its <c>ExpectedCount</c> (reused prop false
+    /// positives such as multiple ramps matching a generic <c>"door"</c> detail name) and skip fallback
+    /// <c>Alternative</c> tiles when the primary <c>Rooms</c> rule already resolved in the area.
+    /// </summary>
+    public static List<T> FilterExceededOrShadowedTileRules<T>(
+        IReadOnlyList<(T Item, RadarTargetCatalog.TileRule? Rule)> candidates,
+        ISet<int> matchedRoomEntryIndices)
+    {
+        var countsByRule = new Dictionary<RadarTargetCatalog.TileRule, int>();
+        for (var i = 0; i < candidates.Count; i++)
+        {
+            var rule = candidates[i].Rule;
+            if (rule is null || rule.IsGlobal || rule.ExpectedCount <= 0) continue;
+            countsByRule.TryGetValue(rule, out var count);
+            countsByRule[rule] = count + 1;
+        }
+
+        var kept = new List<T>(candidates.Count);
+        for (var i = 0; i < candidates.Count; i++)
+        {
+            var (item, rule) = candidates[i];
+            if (rule is not null)
+            {
+                if (rule.IsAlternative && rule.EntryIndex >= 0 && matchedRoomEntryIndices.Contains(rule.EntryIndex))
+                    continue;
+                if (!rule.IsGlobal && rule.ExpectedCount > 0 && countsByRule.TryGetValue(rule, out var count) && count > rule.ExpectedCount)
+                    continue;
+            }
+            kept.Add(item);
+        }
+        return kept;
     }
 }

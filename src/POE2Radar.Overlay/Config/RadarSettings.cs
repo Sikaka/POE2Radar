@@ -158,6 +158,9 @@ public sealed class RadarSettings
     // One-time guard: adds toggleable Chest · Magic and Chest · Normal rules (disabled by default)
     // to existing display_rules.json configs without overwriting user customizations.
     public bool ChestRaritiesSeeded { get; set; }
+    // One-time guard: clears legacy forced Navigable flag on the built-in WaygateDevice tile rule
+    // so Waygate markers stay visible on the map without drawing unrequested path lines.
+    public bool WaygateNoAutoPathV1 { get; set; }
 
     // Master Auto-Radar switch + per-category auto-pathing filters (transitions, bosses, waypoints,
     // checkpoints, mechanics). Persisted and toggleable live from both the overlay widget and dashboard.
