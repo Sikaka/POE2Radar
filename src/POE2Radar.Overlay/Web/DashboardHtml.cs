@@ -228,6 +228,29 @@ internal static class DashboardHtml
   .numin.sz{width:56px}
   .mechrow{border:1px solid var(--line-soft); border-radius:3px; background:var(--panel2); padding:10px 12px; margin-bottom:8px}
   .mechrow .top{display:flex; align-items:center; gap:9px; margin-bottom:8px}
+  .modb{border:1px solid var(--line-soft); border-radius:3px; background:#0c0a07; padding:8px; margin-bottom:8px}
+  .modb-head{display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px; font-size:10px; letter-spacing:.08em; text-transform:uppercase; color:var(--ink-faint)}
+  .modb-groups{display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-bottom:6px}
+  .modg{display:inline-flex; flex-wrap:wrap; align-items:center; gap:4px; padding:3px 6px; border:1px solid var(--line); border-radius:4px; background:var(--panel); cursor:pointer}
+  .modg.active{border-color:var(--gold); box-shadow:0 0 0 1px rgba(200,160,73,.35)}
+  .modchip{display:inline-flex; align-items:center; gap:4px; font-size:11px; color:var(--ink); background:rgba(200,160,73,.14); border:1px solid var(--gold-deep); border-radius:10px; padding:1px 7px}
+  .modchip button{background:none; border:none; color:var(--ink-dim); cursor:pointer; padding:0 2px; font-size:11px; line-height:1}
+  .modchip button:hover{color:var(--blood-bright)}
+  .modop{font-size:10px; font-weight:700; color:var(--gold); padding:0 2px}
+  .modor{font-size:10px; font-weight:700; letter-spacing:.08em; color:var(--ink-dim); padding:0 3px}
+  .modb-pick{position:relative; display:flex; gap:6px; align-items:center}
+  .modb-in{flex:1; font-family:inherit; font-size:12px; color:var(--ink); background:var(--panel); border:1px solid var(--line); border-radius:2px; padding:5px 8px}
+  .modb-in:focus{outline:none; border-color:var(--gold-deep)}
+  .modb-btn{font-size:11px; color:var(--ink); background:var(--panel); border:1px solid var(--line); border-radius:2px; padding:5px 8px; cursor:pointer; white-space:nowrap}
+  .modb-btn:hover{border-color:var(--gold-deep); color:var(--gold-bright)}
+  .moddd{display:none; position:absolute; left:0; right:0; top:100%; margin-top:2px; max-height:220px; overflow-y:auto; background:#14100b; border:1px solid var(--gold-deep); border-radius:3px; z-index:40; box-shadow:0 8px 24px rgba(0,0,0,.65)}
+  .moddd.open{display:block}
+  .modopt{display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 9px; cursor:pointer; border-bottom:1px solid var(--line-soft); font-size:12px}
+  .modopt:last-child{border-bottom:none}
+  .modopt:hover{background:rgba(200,160,73,.14)}
+  .modopt .mlbl{color:var(--ink); font-weight:500}
+  .modopt .mid{color:var(--ink-faint); font-size:10px; font-family:ui-monospace,Consolas,monospace; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .modopt .mseen{font-size:9px; color:var(--good); border:1px solid var(--good); border-radius:8px; padding:0 5px; flex:none}
   .mechrow .top input.mname{flex:1; font-family:inherit; font-size:12px; color:var(--ink); background:#0c0a07; border:1px solid var(--line); border-radius:2px; padding:5px 9px}
   .mechrow .matchin{width:100%; font-family:inherit; font-size:11px; color:var(--ink-dim); background:#0c0a07; border:1px solid var(--line); border-radius:2px; padding:5px 9px; margin-bottom:8px}
   .mechrow .ctl{display:flex; align-items:center; gap:9px; flex-wrap:wrap}
@@ -1060,13 +1083,54 @@ async function loadFilters(){
   try{ const h=await getJSON('/api/hidden'); hidden=h.patterns||[]; }catch(e){ hidden=[]; }
   renderHidden();
 }
-/* The persistent monster-mod catalog feeds the <datalist> the Mods matcher autocompletes against, so
-   you can pick a known aura/buff id instead of recalling it. Refreshed each time the Rules tab loads. */
+/* Monster-mod catalog: English labels + raw ids from /api/mods. Feeds the searchable dropdown and
+   readable summaries so users pick e.g. "Extra Fire Damage" instead of memorizing internal ids. */
+let modEntries=[], modLabelMap=new Map();
 async function loadModVocab(){
-  let mods=[]; try{ const r=await getJSON('/api/mods'); mods=(r&&r.mods)||[]; }catch(_){ mods=[]; }
-  let dl=document.getElementById('modVocab');
-  if(!dl){ dl=document.createElement('datalist'); dl.id='modVocab'; document.body.appendChild(dl); }
-  dl.innerHTML=mods.map(m=>`<option value="${esc(m)}">`).join('');
+  let mods=[], entries=[];
+  try{
+    const r=await getJSON('/api/mods');
+    mods=(r&&r.mods)||[];
+    entries=(r&&r.entries)||[];
+  }catch(_){ mods=[]; entries=[]; }
+  if(!entries.length && mods.length) entries=mods.map(id=>({id,label:id,seen:true}));
+  modEntries=entries;
+  modLabelMap=new Map(entries.map(e=>[e.id.toLowerCase(), e.label]));
+}
+function modLabel(term){
+  const t=(term||'').trim();
+  return modLabelMap.get(t.toLowerCase()) || t;
+}
+function parseModGroups(mods){
+  return (mods||[]).map(c=>String(c||'').split('+').map(s=>s.trim()).filter(Boolean)).filter(g=>g.length>0);
+}
+function serializeModGroups(groups){
+  return groups.filter(g=>g.length>0).map(g=>g.join(' + '));
+}
+function formatModsSummary(mods){
+  const groups=parseModGroups(mods);
+  return groups.map(g=>g.map(modLabel).join(' + ')).join(' OR ');
+}
+function modBuilderHtml(r){
+  const groups=parseModGroups(r.mods);
+  const activeG=typeof r._modGrp==='number' ? Math.max(0, Math.min(r._modGrp, groups.length)) : Math.max(0, groups.length-1);
+  const grpHtml=groups.length
+    ? groups.map((g,gi)=>{
+        const chips=g.map((term,ti)=>`<span class="modchip" title="${esc(term)}">${esc(modLabel(term))}<button type="button" class="mod-rm" data-g="${gi}" data-t="${ti}" title="remove">×</button></span>`).join('<span class="modop">+</span>');
+        return (gi>0?'<span class="modor">OR</span>':'')+`<span class="modg${gi===activeG?' active':''}" data-g="${gi}">${chips}</span>`;
+      }).join('')
+    : '<span class="hint-row">Any monster mods (pick from dropdown below to require specific mod combinations)</span>';
+  return `<div class="modb">
+    <div class="modb-head">
+      <span>Monster mods (<code>+</code> = AND on same mob · <code>OR</code> = alternative combo)</span>
+      <button type="button" class="modb-btn dr-mod-or" title="Add an alternative OR group">+ OR group</button>
+    </div>
+    <div class="modb-groups">${grpHtml}</div>
+    <div class="modb-pick">
+      <input type="text" class="modb-in dr-mod-search" autocomplete="off" placeholder="Search English mod name or ID (e.g. Extra Fire Damage, Mana Siphoner)…">
+      <div class="moddd dr-mod-dd"></div>
+    </div>
+  </div>`;
 }
 
 /* ── Display Rules: the unified ordered ruleset. The page holds the array, edits it, and re-POSTs
@@ -1083,7 +1147,7 @@ function drSummary(r){
   const p=[];
   p.push((r.categories&&r.categories.length)?r.categories.join('/'):'any type');
   if(r.match&&r.match.length) p.push('“'+r.match.join(', ')+'”');
-  if(r.mods&&r.mods.length) p.push('mods: '+r.mods.join(', '));
+  if(r.mods&&r.mods.length) p.push('mods: '+formatModsSummary(r.mods));
   ['rarity','reaction','life','chest','poi','encounter'].forEach(f=>{ if(r[f]) p.push(r[f]); });
   return esc(p.join(' · '));
 }
@@ -1094,7 +1158,7 @@ function drRow(r,i){
   const body=open?`<div class="drbody">
       <div class="top"><input class="mname dr-name" value="${esc(r.name)}" placeholder="rule name"></div>
       <input class="matchin dr-match" placeholder="match: metadata terms, comma-separated (blank = any)" value="${esc((r.match||[]).join(', '))}">
-      <input class="matchin dr-mods" list="modVocab" placeholder="monster mods: aura/buff terms, comma-separated (e.g. Aura, ManaSiphon) — blank = any" value="${esc((r.mods||[]).join(', '))}">
+      ${modBuilderHtml(r)}
       <div class="mcats"><span class="mcats-lbl">Type</span>${DR_CATS.map(c=>
         `<label class="catchip${cats.includes(c)?' on':''}"><input type="checkbox" class="dr-cat" data-cat="${c}"${cats.includes(c)?' checked':''}>${c}</label>`).join('')}</div>
       <div class="drconds">${DR_SELECTS.map(([f,l,o])=>drSel(f,l,o,r[f])).join('')}</div>
@@ -1138,7 +1202,58 @@ function renderDrules(){
     const pk=row.querySelector('.iconpick');
     row.querySelector('.dr-name').onchange=e=>{ r.name=e.target.value; save(); };
     row.querySelector('.dr-match').onchange=e=>{ r.match=e.target.value.split(',').map(s=>s.trim()).filter(Boolean); save(); };
-    row.querySelector('.dr-mods').onchange=e=>{ r.mods=e.target.value.split(',').map(s=>s.trim()).filter(Boolean); save(); };
+    // Interactive English mod combination builder (AND with +, OR across groups)
+    const addModTerm=term=>{
+      const t=(term||'').trim(); if(!t) return;
+      const groups=parseModGroups(r.mods);
+      let gi=typeof r._modGrp==='number'?r._modGrp:Math.max(0,groups.length-1);
+      if(groups.length===0 || gi>=groups.length){ groups.push([]); gi=groups.length-1; }
+      if(!groups[gi].some(x=>x.toLowerCase()===t.toLowerCase())) groups[gi].push(t);
+      r._modGrp=gi; r.mods=serializeModGroups(groups); renderDrules(); save();
+    };
+    row.querySelectorAll('.modg').forEach(gEl=>gEl.onclick=e=>{
+      if(e.target.closest('.mod-rm')) return;
+      r._modGrp=+gEl.dataset.g; renderDrules();
+    });
+    row.querySelectorAll('.mod-rm').forEach(btn=>btn.onclick=e=>{
+      e.stopPropagation();
+      const groups=parseModGroups(r.mods);
+      const gi=+btn.dataset.g, ti=+btn.dataset.t;
+      if(groups[gi]){ groups[gi].splice(ti,1); if(!groups[gi].length) groups.splice(gi,1); }
+      r._modGrp=Math.max(0, Math.min(gi, groups.length-1));
+      r.mods=serializeModGroups(groups); renderDrules(); save();
+    });
+    row.querySelector('.dr-mod-or').onclick=()=>{
+      const groups=parseModGroups(r.mods);
+      r._modGrp=groups.length;
+      row.querySelectorAll('.modg.active').forEach(gEl=>gEl.classList.remove('active'));
+      const inp=row.querySelector('.dr-mod-search'); if(inp){ inp.focus(); inp.dispatchEvent(new Event('input')); }
+    };
+    const mSearch=row.querySelector('.dr-mod-search'), mDd=row.querySelector('.dr-mod-dd');
+    let mBlurTimer=0;
+    const renderModDd=()=>{
+      clearTimeout(mBlurTimer);
+      const rawQ=(mSearch.value||'').trim(), q=rawQ.toLowerCase();
+      const hits=modEntries.filter(e=>!q || e.label.toLowerCase().includes(q) || e.id.toLowerCase().includes(q)).slice(0,40);
+      const hasExactId=hits.some(e=>e.id.toLowerCase()===q);
+      let html=hits.map(e=>`<div class="modopt" data-id="${esc(e.id)}"><span class="mlbl">${esc(e.label)}</span><span class="mid">${esc(e.id)}</span>${e.seen?'<span class="mseen">seen</span>':''}</div>`).join('');
+      if(rawQ && !hasExactId)
+        html+=`<div class="modopt" data-id="${esc(rawQ)}"><span class="mlbl">Use custom term: “${esc(rawQ)}”</span><span class="mid">raw / glob</span></div>`;
+      if(!html) html='<div class="modopt"><span class="mid">No mods loaded yet</span></div>';
+      mDd.innerHTML=html;
+      mDd.classList.add('open');
+      mDd.querySelectorAll('.modopt[data-id]').forEach(opt=>opt.onmousedown=e=>{ e.preventDefault(); addModTerm(opt.dataset.id); });
+    };
+    mSearch.onfocus=renderModDd;
+    mSearch.oninput=renderModDd;
+    mSearch.onblur=()=>{ clearTimeout(mBlurTimer); mBlurTimer=setTimeout(()=>{ if(document.activeElement!==mSearch) mDd.classList.remove('open'); }, 150); };
+    mSearch.onkeydown=e=>{
+      if(e.key==='Enter'){
+        e.preventDefault();
+        const first=mDd.querySelector('.modopt[data-id]');
+        addModTerm(first ? first.dataset.id : mSearch.value.trim());
+      } else if(e.key==='Escape'){ mDd.classList.remove('open'); }
+    };
     row.querySelectorAll('.dr-cat').forEach(cb=>cb.onchange=()=>{ r.categories=[...row.querySelectorAll('.dr-cat:checked')].map(c=>c.dataset.cat); cb.closest('.catchip').classList.toggle('on',cb.checked); save(); });
     row.querySelectorAll('.dr-cond').forEach(sel=>sel.onchange=()=>{ r[sel.dataset.f]=sel.value||null; save(); });
     row.querySelector('.dr-hide').onchange=e=>{ r.hide=e.target.checked; row.classList.toggle('hideon',r.hide); save(); };
