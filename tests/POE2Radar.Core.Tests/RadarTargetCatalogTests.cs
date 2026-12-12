@@ -174,4 +174,51 @@ public sealed class RadarTargetCatalogTests
             "Golden Tomb (Spirit Gem Level 7)",
             RadarTargetCatalog.Shared.TryMatchRoom("G2_4_2", "Metadata/Terrain/Gallows/Act2/2_4_1/Rooms/Unique/landmark.arm"));
     }
+
+    [Fact]
+    public void SharedCatalog_DropsOverlayRoomRuleShadowedByEntityTargetForSameLabel()
+    {
+        // G2_8 has an overlay room rule (*overlay_superman*) and an active Entity rule (SpireCorpseChest)
+        // both labeled "Fallen Dekhara (+2 Passive Skill Points)". Overlay candidates must be skipped so
+        // only the active in-world entity marks the real location.
+        Assert.Null(RadarTargetCatalog.Shared.TryMatchRoom(
+            "G2_8",
+            "Metadata/Terrain/Gallows/Act2/2_8/Rooms/Overlays/overlay_superman.arm"));
+    }
+
+    [Fact]
+    public void SharedCatalog_MatchesEntityTargetForAreaAndWildcardArea()
+    {
+        Assert.Equal(
+            "Fallen Dekhara (+2 Passive Skill Points)",
+            RadarTargetCatalog.Shared.TryMatchEntity("G2_8", "Metadata/Chests/SpireCorpseChest"));
+        Assert.Equal(
+            "Venom Vial (Bonus Choice)",
+            RadarTargetCatalog.Shared.TryMatchEntity("G3_4", "Metadata/Chests/QuestChests/SnakePit/SnakeLadyPotionChest"));
+        Assert.Equal(
+            "Lever",
+            RadarTargetCatalog.Shared.TryMatchEntity("Sanctum_Floor1", "Metadata/Terrain/Gallows/Leagues/Sanctum/Objects/SanctumGenericLever"));
+        Assert.Null(RadarTargetCatalog.Shared.TryMatchEntity("G1_1", "Metadata/Chests/SpireCorpseChest"));
+    }
+
+    [Fact]
+    public void SharedCatalog_GenericBossRoomSkipsEntranceTransitionAndOverlayRooms()
+    {
+        Assert.Null(RadarTargetCatalog.Shared.TryMatchRoom(
+            "G2_4_2",
+            "Metadata/Terrain/Gallows/Act2/2_4_2/Rooms/Unique/bossentrance_side_01.arm"));
+        Assert.Null(RadarTargetCatalog.Shared.TryMatchRoom(
+            "G2_4_2",
+            "Metadata/Terrain/Act2/Rooms/Unique/bosstransition_01.arm"));
+        Assert.Null(RadarTargetCatalog.Shared.TryMatchRoom(
+            "G2_4_2",
+            "Metadata/Terrain/Act2/Rooms/Overlays/overlay_boss_01.arm"));
+
+        Assert.Equal(
+            "Boss Room",
+            RadarTargetCatalog.Shared.TryMatchRoom("G2_4_2", "Metadata/Terrain/Act2/Rooms/Unique/boss_01.arm"));
+        Assert.Equal(
+            "Boss Room",
+            RadarTargetCatalog.Shared.TryMatchRoom("G2_4_2", "Metadata/Terrain/Act2/Rooms/Unique/bossroom_01.arm"));
+    }
 }

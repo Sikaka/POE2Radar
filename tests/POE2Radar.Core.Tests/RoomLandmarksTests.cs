@@ -154,4 +154,19 @@ public sealed class RoomLandmarksTests
 
         Assert.Empty(landmarks);
     }
+
+    [Fact]
+    public void RoomLandmarkMerger_SuppressesAmbiguousRepeatedGenericBossRooms()
+    {
+        var landmarks = new List<Poe2Live.Landmark>();
+        var rooms = new List<Poe2Live.AreaRoom>
+        {
+            new("Metadata/Terrain/Act2/Rooms/Unique/boss_01.arm", 5, 5, 10, 10),
+            new("Metadata/Terrain/Act2/Rooms/Unique/boss_02.arm", 25, 25, 30, 30),
+        };
+
+        RoomLandmarkMerger.AppendRoomLandmarks(landmarks, "G2_99", rooms, tileGridCells: 23, terrain: null);
+
+        Assert.DoesNotContain(landmarks, l => l.CuratedName == "Boss Room");
+    }
 }

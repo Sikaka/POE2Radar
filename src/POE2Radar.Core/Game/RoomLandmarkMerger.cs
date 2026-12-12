@@ -19,6 +19,8 @@ public static class RoomLandmarkMerger
         if (rooms.Count == 0 || tileGridCells <= 0) return;
         var matcher = catalog ?? RadarTargetCatalog.Shared;
 
+        var pendingGenericBoss = new List<Poe2Live.Landmark>();
+
         foreach (var room in rooms)
         {
             if (string.IsNullOrWhiteSpace(room.Name)) continue;
@@ -40,22 +42,13 @@ public static class RoomLandmarkMerger
             // to any curated landmark already inside the room box; specifically named rooms (e.g. "Rare
             // Jewel Beetle", "Golden Tomb") only skip when a landmark with the same label is already inside.
             var isGenericRoomLabel = label is "Entrance" or "Exit" or "Boss Room" or "Checkpoint";
-            var alreadyCovered = false;
-            for (var i = 0; i < landmarks.Count; i++)
-            {
-                var c = landmarks[i].Center;
-                if (c.X < minGX || c.X > maxGX || c.Y < minGY || c.Y > maxGY) continue;
-                var existingLabel = landmarks[i].CuratedName ?? landmarks[i].Name;
-                if (isGenericRoomLabel || string.Equals(existingLabel, label, StringComparison.OrdinalIgnoreCase))
-                {
-                    alreadyCovered = true;
-                    break;
-                }
-            }
+            var alreadyCovered = IsBoxCovered(landmarks, minGX, minGY, maxGX, maxGY, label, isGenericRoomLabel)
+                                 || (string.Equals(label, "Boss Room", StringComparison.OrdinalIgnoreCase)
+                                     && IsBoxCovered(pendingGenericBoss, minGX, minGY, maxGX, maxGY, label, isGenericRoomLabel));
             if (alreadyCovered) continue;
 
             var centerTx = (room.MinTileX + room.MaxTileX) / 2;
-            var centerTy = (room.MinTileY + room.MaxTileY) / 2;
+            var centerTy = (room.MaxTileY + room.MinTileY) / 2;
             var sampleTiles = new List<(int tx, int ty)>(3) { (centerTx, centerTy) };
             if (room.MaxTileX > room.MinTileX || room.MaxTileY > room.MinTileY)
             {
@@ -65,8 +58,33 @@ public static class RoomLandmarkMerger
 
             var center = LandmarkSnapper.ComputeClusterCenter(sampleTiles, tileGridCells, terrain);
             var spanTiles = (room.MaxTileX - room.MinTileX + 1) * (room.MaxTileY - room.MinTileY + 1);
-            landmarks.Add(new Poe2Live.Landmark(ShortRoomName(room.Name), room.Name, center, spanTiles, label));
+            var landmark = new Poe2Live.Landmark(ShortRoomName(room.Name), room.Name, center, spanTiles, label);
+
+            if (string.Equals(label, "Boss Room", StringComparison.OrdinalIgnoreCase))
+                pendingGenericBoss.Add(landmark);
+            else
+                landmarks.Add(landmark);
         }
+
+        // Only emit generic "Boss Room" when a single unambiguous candidate exists in the area.
+        if (pendingGenericBoss.Count == 1)
+            landmarks.Add(pendingGenericBoss[0]);
+    }
+
+    private static bool IsBoxCovered(
+        List<Poe2Live.Landmark> existing,
+        int minGX, int minGY, int maxGX, int maxGY,
+        string label, bool isGenericRoomLabel)
+    {
+        for (var i = 0; i < existing.Count; i++)
+        {
+            var c = existing[i].Center;
+            if (c.X < minGX || c.X > maxGX || c.Y < minGY || c.Y > maxGY) continue;
+            var existingLabel = existing[i].CuratedName ?? existing[i].Name;
+            if (isGenericRoomLabel || string.Equals(existingLabel, label, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
     }
 
     private static string ShortRoomName(string roomPath)

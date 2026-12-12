@@ -1466,7 +1466,7 @@ public sealed class RadarApp : IDisposable
 
 
         // Rebuild the unified navigation-target list (tiles + entity POIs) for this tick.
-        _navTargets = BuildNavTargets(player);
+        _navTargets = BuildNavTargets(player, areaCode);
 
         // On a zone change: drop the (now-stale) selection, then apply the persistent
         // auto-nav patterns against the new zone's targets. Keyed off the AreaInstance
@@ -1934,7 +1934,7 @@ public sealed class RadarApp : IDisposable
         return false;
     }
 
-    private List<NavTarget> BuildNavTargets(NumVec2 player)
+    private List<NavTarget> BuildNavTargets(NumVec2 player, string areaCode)
     {
         var targets = new List<NavTarget>(_landmarks.Count + 16);
         var seen = new HashSet<string>();
@@ -1948,21 +1948,28 @@ public sealed class RadarApp : IDisposable
             targets.Add(new NavTarget(id, LandmarkLabel(lm), lm.Center, lm.Path, IsEntity: false, AutoPath: autoPath));
         }
 
-        // (b) Entity POIs — id "e:<entityId>", nearest-first. Selectable if POI/unique/Auto-path rule;
-        // AutoPath true only when the matched rule's Auto-path flag is set.
+        // (b) Entity POIs — id "e:<entityId>", nearest-first. Selectable if POI/unique/Auto-path rule
+        //     or curated TargetType="Entity" rule (skip opened chests so completed quest chests vanish).
         var pois = _entities
-            .Where(e => e.IsAlive && !e.IconComplete)
-            .Select(e => (e, nav: (_displayRules.Resolve(e)?.Navigable ?? false) && MonolithNavAllowed(e)))
+            .Where(e => e.IsAlive && !e.IconComplete && !(e.Category == Poe2Live.EntityCategory.Chest && e.Opened))
+            .Select(e =>
+            {
+                var entityTargetLabel = RadarTargetCatalog.Shared.TryMatchEntity(areaCode, e.Metadata);
+                var nav = ((_displayRules.Resolve(e)?.Navigable ?? false) && MonolithNavAllowed(e))
+                          || entityTargetLabel is not null;
+                return (e, nav, entityTargetLabel);
+            })
             .Where(x => x.e.Poi
                         || (x.e.Category == Poe2Live.EntityCategory.Monster && x.e.Rarity == Poe2Live.Rarity.Unique)
                         || x.nav)
             .OrderBy(x => NumVec2.DistanceSquared(x.e.Grid, player));
-        foreach (var (e, nav) in pois)
+        foreach (var (e, nav, entityTargetLabel) in pois)
         {
             var id = "e:" + e.Id;
             if (!seen.Add(id)) continue;
+            var label = entityTargetLabel ?? EntityLabel(e.Metadata);
             targets.Add(new NavTarget(
-                id, EntityLabel(e.Metadata), e.Grid, e.Metadata, IsEntity: true, AutoPath: nav,
+                id, label, e.Grid, e.Metadata, IsEntity: true, AutoPath: nav,
                 IsUniqueBoss: e.Category == Poe2Live.EntityCategory.Monster && e.Rarity == Poe2Live.Rarity.Unique,
                 IsTransitionEntity: e.Category == Poe2Live.EntityCategory.Transition));
         }
