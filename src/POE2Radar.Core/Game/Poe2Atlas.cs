@@ -590,9 +590,17 @@ public sealed class Poe2Atlas
         int lb = s.IndexOf('['), rb = s.LastIndexOf(']');
         if (lb >= 0 && rb > lb) s = s.Substring(lb + 1, rb - lb - 1);
         int pipe = s.IndexOf('|');
+        var code = pipe >= 0 ? s[..pipe].Trim() : "";
         if (pipe >= 0) s = s[(pipe + 1)..];
         s = s.Trim();
-        return LooksLikeName(s) ? s : "";
+        if (LooksLikeName(s)) return s;
+        // zh-TW (or other non-Latin) client: the display part is localized. Canonicalize it to English
+        // (settings + icon lookups key on English); unknown → derive from the ASCII code ("DeadlyMapBoss"
+        // → "Deadly Map Boss"); last resort keep the localized text so the badge isn't dropped.
+        if (!LooksLikeText(s)) return "";
+        var en = AtlasMapData.Shared.CanonicalContent(s);
+        if (en != s) return en;
+        return LooksLikeName(code) ? SpaceCamel(code) : s;
     }
 
     /// <summary>DIAGNOSTIC: describe a node's child-tree + scan each content-badge child's offset window
@@ -720,9 +728,12 @@ public sealed class Poe2Atlas
         // unique/lineage/arbiter signal Classify() can't derive, and a curated display name as a fallback.
         var meta = AtlasMapData.Shared.Get(code) ?? default;
 
+        // Canonical ENGLISH map name: a zh-TW client's localized label (non-ASCII) is replaced by the
+        // English name for the MapId; display localization happens later (AtlasMapData.DisplayMap).
         var map = (LooksLikeName(name) && name.Length <= 48) ? name.Trim()
                 : (!string.IsNullOrEmpty(meta.Name) ? meta.Name
-                : (code.StartsWith("Map", StringComparison.Ordinal) ? Prettify(code) : ""));
+                : (code.StartsWith("Map", StringComparison.Ordinal) ? Prettify(code)
+                : (LooksLikeText(name) && name.Length <= 48 ? name.Trim() : "")));
 
         var tags = new List<string>(4);
 
@@ -738,7 +749,7 @@ public sealed class Poe2Atlas
             {
                 var np = Ptr(contentRow + 0x30);
                 var nm = np != 0 ? _reader.ReadStringUtf16(np, 64) : "";
-                if (LooksLikeName(nm)) tags.Add(nm.Trim());
+                if (LooksLikeText(nm)) tags.Add(AtlasMapData.Shared.CanonicalContent(nm.Trim()));
             }
 
             // League mechanics: row+0x50 → stats sub-struct; harvest "map_atlas_node_has_<mechanic>" stat ids.
@@ -784,6 +795,30 @@ public sealed class Poe2Atlas
     }
 
     private static bool LooksLikeName(string s) => s.Length is >= 3 and <= 64 && s[0] is >= ' ' and < (char)0x7f;
+
+    /// <summary><see cref="LooksLikeName"/>, but also accepting CJK names (a zh-TW client's localized text,
+    /// often only 2 characters, e.g. "裂痕").</summary>
+    private static bool LooksLikeText(string s)
+    {
+        if (LooksLikeName(s)) return true;
+        if (s.Length is < 2 or > 64 || !IsCjk(s[0])) return false;
+        foreach (var c in s) if (char.IsControl(c) || c == '\uFFFD') return false;
+        return true;
+    }
+
+    private static bool IsCjk(char c) => c is >= '\u3000' and <= '\u9FFF' or >= '\uF900' and <= '\uFAFF' or >= '\uFF00' and <= '\uFFEF';
+
+    /// <summary>"DeadlyMapBoss" → "Deadly Map Boss".</summary>
+    private static string SpaceCamel(string s)
+    {
+        var sb = new System.Text.StringBuilder(s.Length + 8);
+        for (var i = 0; i < s.Length; i++)
+        {
+            if (i > 0 && char.IsUpper(s[i]) && char.IsLower(s[i - 1])) sb.Append(' ');
+            sb.Append(s[i] == '_' ? ' ' : s[i]);
+        }
+        return sb.ToString().Trim();
+    }
 
     /// <summary>Title-case each space-separated word ("breach" → "Breach", "boss unique" → "Boss Unique").</summary>
     private static string TitleCase(string s)

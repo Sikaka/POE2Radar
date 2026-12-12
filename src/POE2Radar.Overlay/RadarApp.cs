@@ -5,6 +5,7 @@ using POE2Radar.Core;
 using POE2Radar.Core.Game;
 using POE2Radar.Overlay.Config;
 using POE2Radar.Overlay.Input;
+using POE2Radar.Overlay.Localization;
 using POE2Radar.Overlay.Native;
 using POE2Radar.Overlay.Navigation;
 using POE2Radar.Overlay.Web;
@@ -281,6 +282,7 @@ public sealed class RadarApp : IDisposable
         _process = process;
         _reader = reader;
         _settings = RadarSettings.Load();
+        GameLocale.Language = _settings.Language;   // display language for game names + UI (before the tray/HUD exist)
         _inputEnabled = inputEnabled;
         _autoFlask = inputEnabled && _settings.AutoFlaskEnabled;
         Console.WriteLine($"Settings: {RadarSettings.FilePath}");
@@ -2243,9 +2245,20 @@ public sealed class RadarApp : IDisposable
         return id;
     }
 
-    /// <summary>Friendly display label for a tile landmark (curated if enabled + present, else derived).</summary>
+    /// <summary>Friendly display label for a tile landmark (curated if enabled + present, else derived),
+    /// in the display language.</summary>
     private string LandmarkLabel(Poe2Live.Landmark lm)
-        => _settings.UseCuratedLandmarks && lm.CuratedName is { } c ? c : lm.Name;
+        => _settings.UseCuratedLandmarks && lm.CuratedName is { } c ? GameLocale.Landmark(c) : lm.Name;
+
+    /// <summary>An atlas mark label (a canonical-English map name, content tag or kind) in the display
+    /// language. Matching/colour lookups stay on the English key; only the drawn text is localized.</summary>
+    private static string? AtlasLabelText(string? label, string? mapCode, string? mapName)
+    {
+        if (label is null || !GameLocale.IsZhTw) return label;
+        if (label == mapName) return AtlasMapData.Shared.DisplayMap(mapCode, label);
+        var c = AtlasMapData.Shared.DisplayContent(label);
+        return c != label ? c : UiText.T(label);
+    }
 
     /// <summary>
     /// Turn an entity metadata path into a readable label: take the last '/'-segment, strip a trailing
@@ -2644,7 +2657,7 @@ public sealed class RadarApp : IDisposable
                 : (groupColor != null && !string.IsNullOrEmpty(n.MapName) && groupColor.TryGetValue(n.MapName, out var gc) ? gc : null);
             // Route to NAV tiles that aren't already done — independent of the ring/arrow toggles.
             if (isNav && !n.Completed) { trackedGrids.Add(n.Grid); gridColor[n.Grid] = color; }
-            marks.Add(new AtlasMark(n.X, n.Y, isTracked, n.HasContent, n.Visited, n.Unlocked, n.Biome, n.IconType, label, color, isArrow, isNav, n.Element, contentIcons, n.Visible));
+            marks.Add(new AtlasMark(n.X, n.Y, isTracked, n.HasContent, n.Visited, n.Unlocked, n.Biome, n.IconType, AtlasLabelText(label, n.MapCode, n.MapName), color, isArrow, isNav, n.Element, contentIcons, n.Visible));
         }
 
         // ── Auto-routing (improvement 1): "you are here" + a route to each tracked tile ──────────────

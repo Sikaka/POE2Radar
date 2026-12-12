@@ -3,6 +3,7 @@ using System.Numerics;
 using POE2Radar.Core.Game;
 using POE2Radar.Core.Pathfinding;
 using POE2Radar.Overlay.Config;
+using POE2Radar.Overlay.Localization;
 using Vortice.Direct2D1;
 using Vortice.DirectWrite;
 using Vortice.Mathematics;
@@ -83,15 +84,27 @@ public sealed class OverlayRenderer : IDisposable
         _bLandmark = rt.CreateSolidColorBrush(ColLandmark);
         _bPath     = rt.CreateSolidColorBrush(PathPalette[0]);
         _bStyle    = rt.CreateSolidColorBrush(ColText);
-        _tf = _window.DWriteFactory.CreateTextFormat("Consolas", null, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 12f, "en-us");
+        CreateTextFormat();
         _atlasIcons = new AtlasIconCache();   // decode embedded atlas content PNGs once (#5)
         _ready = true;
+    }
+
+    // The HUD text format carries a locale: with "zh-tw" DirectWrite's font fallback picks Traditional-Chinese
+    // glyph forms for CJK names (Consolas has none). Re-created when the display language changes.
+    private string _tfLang = "";
+    private void CreateTextFormat()
+    {
+        _tf?.Dispose();
+        _tfLang = GameLocale.Language;
+        _tf = _window.DWriteFactory.CreateTextFormat("Consolas", null, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 12f,
+            GameLocale.IsZhTw ? "zh-tw" : "en-us");
     }
 
     public void Render(RenderContext ctx)
     {
         if (!_window.IsValid) return;
         EnsureResources();
+        if (_tfLang != GameLocale.Language) CreateTextFormat();
         var rt = _window.RenderTarget;
         rt.BeginDraw();
         rt.Clear(new Color4(0f, 0f, 0f, 0f));
@@ -705,7 +718,7 @@ public sealed class OverlayRenderer : IDisposable
             // Collapsed: just the clickable header bar, keeping the count visible for quick reference.
             float ch = pad * 2f + titleH;
             rt.FillRectangle(new Vortice.RawRectF(x, y, x + w, y + ch), _bPanel!);
-            rt.DrawText($"{caret}Monoliths ({monos.Count})", _tf!, new Rect(x + pad, y + pad, x + w - pad, y + pad + titleH), _bText!, DrawTextOptions.Clip);
+            rt.DrawText(caret + UiText.T($"Monoliths ({monos.Count})"), _tf!, new Rect(x + pad, y + pad, x + w - pad, y + pad + titleH), _bText!, DrawTextOptions.Clip);
             _legendRowRects.Add((new Vortice.RawRectF(x, y, x + w, y + ch), "mono-collapse"));
             return;
         }
@@ -721,7 +734,7 @@ public sealed class OverlayRenderer : IDisposable
         rt.FillRectangle(new Vortice.RawRectF(x, y, x + w, y + h), _bPanel!);
 
         float cy = y + pad;
-        rt.DrawText($"{caret}Monoliths ({monos.Count})", _tf!, new Rect(x + pad, cy, x + w - pad, cy + titleH), _bText!, DrawTextOptions.Clip);
+        rt.DrawText(caret + UiText.T($"Monoliths ({monos.Count})"), _tf!, new Rect(x + pad, cy, x + w - pad, cy + titleH), _bText!, DrawTextOptions.Clip);
         _legendRowRects.Add((new Vortice.RawRectF(x, cy, x + w, cy + titleH), "mono-collapse"));
         cy += titleH;
         foreach (var m in list)
@@ -779,7 +792,7 @@ public sealed class OverlayRenderer : IDisposable
             _bStyle!.Color = ColExchangeGold;
             rt.FillRectangle(new Vortice.RawRectF(tx, anchorY + tabH - 2f, tx + tabW, anchorY + tabH), _bStyle);  // gold underline
             _bStyle.Color = ColExchangeFill;
-            rt.DrawText("+ Sell Guide", _tf!, new Rect(tx + 7f, anchorY + 2f, tx + tabW - 4f, anchorY + tabH), _bStyle, DrawTextOptions.Clip);
+            rt.DrawText(UiText.T("+ Sell Guide"), _tf!, new Rect(tx + 7f, anchorY + 2f, tx + tabW - 4f, anchorY + tabH), _bStyle, DrawTextOptions.Clip);
             _legendRowRects.Add((tab, "exchange-collapse"));
             return;
         }
@@ -805,7 +818,7 @@ public sealed class OverlayRenderer : IDisposable
         _legendRowRects.Add((new Vortice.RawRectF(bx - 3f, y + 2f, x + w, y + 19f), "exchange-collapse"));
 
         // Title + Kalguur-gold accent rule (the signature PoE touch); leave room for the X.
-        rt.DrawText("Currency Exchange", _tf!, new Rect(lx, cy, bx - 4f, cy + titleH), _bText!, DrawTextOptions.Clip);
+        rt.DrawText(UiText.T("Currency Exchange"), _tf!, new Rect(lx, cy, bx - 4f, cy + titleH), _bText!, DrawTextOptions.Clip);
         cy += titleH;
         _bStyle.Color = ColExchangeGold;
         rt.FillRectangle(new Vortice.RawRectF(lx, cy + 1f, rx, cy + 2.5f), _bStyle);
@@ -817,9 +830,9 @@ public sealed class OverlayRenderer : IDisposable
         if (buy.Count > 0 && buy[0].Ratio > 0 && top.Ratio > 0)
         {
             var spreadPct = Math.Abs(top.Ratio - buy[0].Ratio) / Math.Min(top.Ratio, buy[0].Ratio) * 100.0;
-            sub = $"buy @ {top.Ratio:0.##}:1  ·  bid {buy[0].Ratio:0.##}:1  ·  spread {spreadPct:0.#}%";
+            sub = UiText.T($"buy @ {top.Ratio:0.##}:1  ·  bid {buy[0].Ratio:0.##}:1  ·  spread {spreadPct:0.#}%");
         }
-        else sub = $"buy @ {top.Ratio:0.##}:1";
+        else sub = UiText.T($"buy @ {top.Ratio:0.##}:1");
         rt.DrawText(sub, _tf!, new Rect(lx, cy, rx, cy + subH), _bStyle, DrawTextOptions.Clip);
         cy += subH;
 
@@ -835,8 +848,8 @@ public sealed class OverlayRenderer : IDisposable
         // Depth ladder header + bars (the signature). ratio | bar∝volume | cumulative.
         cy += sepH;
         _bStyle.Color = ColExchangeDim;
-        rt.DrawText("rate", _tf!, new Rect(lx, cy, lx + 52f, cy + headH), _bStyle, DrawTextOptions.Clip);
-        rt.DrawText("depth →", _tf!, new Rect(rx - 96f, cy, rx, cy + headH), _bStyle, DrawTextOptions.Clip);
+        rt.DrawText(UiText.T("rate"), _tf!, new Rect(lx, cy, lx + 52f, cy + headH), _bStyle, DrawTextOptions.Clip);
+        rt.DrawText(UiText.T("depth →"), _tf!, new Rect(rx - 96f, cy, rx, cy + headH), _bStyle, DrawTextOptions.Clip);
         cy += headH;
 
         const float ratioW = 52f, cumW = 52f, barGap = 6f;
@@ -1036,7 +1049,8 @@ public sealed class OverlayRenderer : IDisposable
             _bStyle!.Color = ParseColor(rule.Color, rule.Opacity);
             DrawIcon(rt, rule.Shape, p, rule.Size, _bStyle, filled: true);
             if (!string.IsNullOrEmpty(rule.Label))
-                rt.DrawText(rule.Label, _tf!, new Rect(p.X + 7, p.Y - 7, p.X + 240, p.Y + 9), _bStyle, DrawTextOptions.Clip);
+                // Built-in default labels ("Waypoint", "Strongbox", …) translate; user-typed labels pass through.
+                rt.DrawText(UiText.T(rule.Label), _tf!, new Rect(p.X + 7, p.Y - 7, p.X + 240, p.Y + 9), _bStyle, DrawTextOptions.Clip);
         }
 
         // Static tile landmarks (boss arena, treasure, …). Each is styled by its matching "Tile"
@@ -1060,8 +1074,8 @@ public sealed class OverlayRenderer : IDisposable
                 _bStyle!.Color = color;
                 DrawIcon(rt, shape, p, size, _bStyle, filled: true);
                 // Rule label wins; else curated friendly label (if enabled); else the derived name.
-                var label = tr?.Label is { Length: > 0 } rl ? rl
-                          : (ctx.UseCuratedLandmarks && lm.CuratedName is { } c ? c : lm.Name);
+                var label = tr?.Label is { Length: > 0 } rl ? UiText.T(rl)
+                          : (ctx.UseCuratedLandmarks && lm.CuratedName is { } c ? GameLocale.Landmark(c) : lm.Name);
                 rt.DrawText(label, _tf!, new Rect(p.X + 7, p.Y - 7, p.X + 240, p.Y + 9), _bStyle, DrawTextOptions.Clip);
             }
         }

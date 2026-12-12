@@ -1,6 +1,7 @@
 using System.Net.Http;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using POE2Radar.Core.Game;
 
 namespace POE2Radar.Overlay.Pricing;
 
@@ -172,8 +173,12 @@ public sealed class PriceBook
     public PriceResult? TryByName(string? name)
     {
         if (string.IsNullOrWhiteSpace(name)) return null;
-        return _byName.TryGetValue(Normalize(name), out var p)
-            ? new PriceResult(p.Name, p.Exalted, p.Quantity, p.Category) : null;
+        // poe.ninja names are English; a Traditional-Chinese client reads zh-TW item names from memory, so
+        // fall back to the official zh-TW → English name map (GameLocale; independent of the display language).
+        if (_byName.TryGetValue(Normalize(name), out var p)
+            || (GameLocale.ItemNameToEnglish(name) is { } en && _byName.TryGetValue(Normalize(en), out p)))
+            return new PriceResult(p.Name, p.Exalted, p.Quantity, p.Category);
+        return null;
     }
 
     /// <summary>Convert an Exalted value to a short display string in the largest sensible unit.</summary>

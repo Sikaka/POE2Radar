@@ -26,6 +26,8 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Web\default_watched.json" />
+    <!-- UI language table (dashboard + HUD + tray), English → zh-TW. -->
+    <EmbeddedResource Include="Localization\zh-TW.json" />
     <!-- Atlas content icons (#5): in-game content art drawn above fogged/tracked map nodes. -->
     <EmbeddedResource Include="Assets\AtlasIcons\*.png" />
   </ItemGroup>

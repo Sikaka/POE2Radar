@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using POE2Radar.Core.Game;
 using POE2Radar.Overlay.Config;
+using POE2Radar.Overlay.Localization;
 
 namespace POE2Radar.Overlay.Web;
 
@@ -181,6 +182,16 @@ public sealed class ApiServer : IDisposable
                 break;
             }
 
+            case "/api/i18n":
+            {
+                // UI language table for the dashboard's client-side translation pass, plus English→zh-TW
+                // atlas map/content names (the tag labels arrive as canonical English). English → empty.
+                var zh = GameLocale.IsZhTw;
+                var game = zh ? JsonSerializer.Serialize(AtlasMapData.Shared.ZhTwNames(), Json) : "{}";
+                Write(ctx, 200, $"{{\"lang\":\"{GameLocale.Language}\",\"ui\":{(zh ? UiText.ZhTwJson : "{}")},\"game\":{game}}}");
+                break;
+            }
+
             case "/api/icons":
             {
                 // Read-only icon library for the dashboard's icon picker previews (name + viewBox + paths).
@@ -195,7 +206,7 @@ public sealed class ApiServer : IDisposable
                     .OrderBy(l => Dist(l.Center, s.Player))
                     .Select(l => new
                     {
-                        name = l.Name, curatedName = l.CuratedName, path = l.Path, tiles = l.TileCount,
+                        name = l.Name, curatedName = l.CuratedName is { } cn ? GameLocale.Landmark(cn) : null, path = l.Path, tiles = l.TileCount,
                         x = l.Center.X, y = l.Center.Y, dist = (int)Dist(l.Center, s.Player),
                     });
                 Write(ctx, 200, JsonSerializer.Serialize(list, Json));
@@ -478,6 +489,7 @@ public sealed class ApiServer : IDisposable
         alwaysShowOverlay = _settings.AlwaysShowOverlay,
         useCuratedLandmarks = _settings.UseCuratedLandmarks,
         landmarkClusterGap = _settings.LandmarkClusterGap,
+        language = _settings.Language,
         showMonsters = _settings.ShowMonsters,
         showTerrain = _settings.ShowTerrain,
         showPlayerBlip = _settings.ShowPlayerBlip,
@@ -528,6 +540,9 @@ public sealed class ApiServer : IDisposable
         {
             switch (p.Name)
             {
+                case "language" when p.Value.ValueKind == JsonValueKind.String:
+                    _settings.Language = GameLocale.Normalize(p.Value.GetString());
+                    GameLocale.Language = _settings.Language; applied.Add(p.Name); break;
                 case "hideJunk" when TryBool(p.Value, out var b): _settings.HideJunk = b; applied.Add(p.Name); break;
                 case "showPath" when TryBool(p.Value, out var b): _settings.ShowPath = b; applied.Add(p.Name); break;
                 case "alwaysShowOverlay" when TryBool(p.Value, out var b): _settings.AlwaysShowOverlay = b; applied.Add(p.Name); break;

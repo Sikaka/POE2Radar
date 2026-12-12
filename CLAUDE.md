@@ -48,6 +48,13 @@ clearly gated — a personal QoL tool, not a headless bot.
   the game's English stat lines (e.g. `IncreasedLife5 [67]` → "+67 to maximum Life"). Two embedded RePoE
   PoE2 tables (`poe2_mod_stats.json` mod→stat-ids, `poe2_stat_descriptions.json` GGG stat descriptions),
   regenerated per patch via `resources/poe2-data/regenerate.py`. Validate with `--inventory --itemmods`.
+- `Game/GameLocale.cs` — display language (`en` / `zh-TW`, from `RadarSettings.Language`) for game names
+  (entities, areas, curated landmarks; atlas via `AtlasMapData.DisplayMap/DisplayContent`) **plus**
+  client-language-independent matching: zh-TW item names → English (poe.ninja), zh-TW UI text patterns.
+  Atlas map/content names are kept CANONICAL ENGLISH internally (settings key on them) and localized only
+  for display. Tables in `Game/i18n/zh-TW/` are generated from the official client data by
+  `tools/i18n/regenerate_zh_tw.py` (re-run per patch). UI strings: `Overlay/Localization/zh-TW.json` +
+  `UiText.T` (HUD/tray) and `/api/i18n` (dashboard, applied client-side).
 - `Pathfinding/MapProjection.cs` + `GridConstants.cs` — isometric grid→screen projection and the
   grid↔world scale (250/23 ≈ 10.87).
 

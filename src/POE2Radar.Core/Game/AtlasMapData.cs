@@ -18,8 +18,13 @@ namespace POE2Radar.Core.Game;
 /// ids, so the id key is only used during load).</para>
 ///
 /// <para>Loaded once; read-only. Unmapped ids degrade gracefully (the live name still shows). Mirrors
-/// <see cref="ZoneGuide"/> / <see cref="EntityNameResolver"/>. The <c>translates</c> blocks are imported
-/// but unused for now (English-only) so localization stays a future drop-in.</para>
+/// <see cref="ZoneGuide"/> / <see cref="EntityNameResolver"/>.</para>
+///
+/// <para><b>Localization.</b> Internally every map/content name is CANONICAL ENGLISH — that is what the
+/// settings (highlight rules, colour groups) and the icon/description lookups key on. A Traditional-Chinese
+/// client hands us zh-TW names from memory, so <see cref="CanonicalContent"/> maps any known translated
+/// content name (the <c>translates</c> blocks, every language) back to English; display goes through
+/// <see cref="DisplayContent"/> / <see cref="DisplayMap"/>, which honour <see cref="GameLocale.Language"/>.</para>
 /// </summary>
 public sealed class AtlasMapData
 {
@@ -33,6 +38,11 @@ public sealed class AtlasMapData
     private readonly Dictionary<string, MapMeta> _maps = new(StringComparer.OrdinalIgnoreCase);    // MapId → meta
     private readonly Dictionary<string, string> _contentDesc = new(StringComparer.OrdinalIgnoreCase); // content name → effect text
     private readonly Dictionary<string, string> _contentIcon = new(StringComparer.OrdinalIgnoreCase); // content name → icon basename
+    private readonly Dictionary<string, string> _contentToEn = new(StringComparer.OrdinalIgnoreCase); // translated content name → English
+    private readonly Dictionary<string, string> _contentZh = new(StringComparer.OrdinalIgnoreCase);   // English content name → zh-TW
+    private readonly Dictionary<string, string> _contentDescZh = new(StringComparer.OrdinalIgnoreCase); // English content name → zh-TW effect text
+    private readonly Dictionary<string, string> _mapZh = new(StringComparer.OrdinalIgnoreCase);       // MapId → zh-TW name (atlas_maps)
+    private readonly Dictionary<string, string> _mapEnToZh = new(StringComparer.OrdinalIgnoreCase);   // English map name → zh-TW
 
     private static readonly string[] NoTags = Array.Empty<string>();
 
@@ -54,13 +64,49 @@ public sealed class AtlasMapData
         meta = default; return false;
     }
 
-    /// <summary>Effect description for a content display name (e.g. "Breach"), or null when unknown.</summary>
+    /// <summary>Effect description for a content name (e.g. "Breach"), in the display language, or null.</summary>
     public string? ContentDesc(string? name)
-        => !string.IsNullOrEmpty(name) && _contentDesc.TryGetValue(name, out var d) ? d : null;
+    {
+        if (string.IsNullOrEmpty(name)) return null;
+        var en = CanonicalContent(name);
+        if (GameLocale.IsZhTw && _contentDescZh.TryGetValue(en, out var z)) return z;
+        return _contentDesc.TryGetValue(en, out var d) ? d : null;
+    }
 
-    /// <summary>Icon asset basename (e.g. "AtlasIconContentBreach") for a content display name, or null.</summary>
+    /// <summary>Icon asset basename (e.g. "AtlasIconContentBreach") for a content name (any language), or null.</summary>
     public string? ContentIcon(string? name)
-        => !string.IsNullOrEmpty(name) && _contentIcon.TryGetValue(name, out var i) ? i : null;
+        => !string.IsNullOrEmpty(name) && _contentIcon.TryGetValue(CanonicalContent(name), out var i) ? i : null;
+
+    /// <summary>The canonical English name for a content name read from memory in ANY client language
+    /// (zh-TW, …); unknown names are returned unchanged. Language-independent.</summary>
+    public string CanonicalContent(string name)
+        => !string.IsNullOrEmpty(name) && _contentToEn.TryGetValue(name.Trim(), out var en) ? en : name;
+
+    /// <summary>A canonical-English content / mechanic tag in the display language (unchanged when English
+    /// or untranslated).</summary>
+    public string DisplayContent(string englishName)
+        => GameLocale.IsZhTw && !string.IsNullOrEmpty(englishName) && _contentZh.TryGetValue(englishName, out var z) ? z : englishName;
+
+    /// <summary>A canonical-English map name in the display language: the official WorldAreas name for the
+    /// MapId when known, else the atlas_maps translation (by MapId or by English name).</summary>
+    public string DisplayMap(string? mapId, string englishName)
+    {
+        if (!GameLocale.IsZhTw) return englishName;
+        if (GameLocale.AreaName(mapId) is { } a) return a;
+        if (!string.IsNullOrEmpty(mapId) && _mapZh.TryGetValue(mapId, out var z)) return z;
+        return !string.IsNullOrEmpty(englishName) && _mapEnToZh.TryGetValue(englishName, out z) ? z : englishName;
+    }
+
+    /// <summary>English → zh-TW for every known atlas map and content name (for the dashboard's tag labels).</summary>
+    public IReadOnlyDictionary<string, string> ZhTwNames()
+    {
+        var d = new Dictionary<string, string>(_mapEnToZh, StringComparer.OrdinalIgnoreCase);
+        // Prefer the current official WorldAreas name (regenerated per patch) over the older atlas_maps text.
+        foreach (var (code, meta) in _maps)
+            if (meta.Name.Length > 0 && GameLocale.AreaName(code) is { } a) d[meta.Name] = a;
+        foreach (var (en, zh) in _contentZh) d[en] = zh;
+        return d;
+    }
 
     private static AtlasMapData LoadEmbedded()
     {
@@ -90,6 +136,12 @@ public sealed class AtlasMapData
                             Type: Str(v, "type"),
                             Group: Str(v, "group"),
                             Tags: tags);
+                        if (v.TryGetProperty("translates", out var tr) && Str(tr, ZhKey) is { Length: > 0 } zh
+                            && Str(v, "name") is { Length: > 0 } en && zh != en)
+                        {
+                            data._mapZh[prop.Name] = zh;
+                            data._mapEnToZh.TryAdd(en, zh);
+                        }
                     }
                 }
 
@@ -107,6 +159,21 @@ public sealed class AtlasMapData
                         var desc = Str(v, "desc");
                         if (icon.Length > 0) data._contentIcon[name] = icon;
                         if (desc.Length > 0) data._contentDesc[name] = desc;
+                        // translates: { "<language>": { name, desc } } — every language maps back to English
+                        // (the client language is independent of our display language).
+                        if (v.TryGetProperty("translates", out var tr) && tr.ValueKind == JsonValueKind.Object)
+                            foreach (var lang in tr.EnumerateObject())
+                            {
+                                if (lang.Value.ValueKind != JsonValueKind.Object) continue;
+                                var ln = Str(lang.Value, "name");
+                                if (ln.Length > 0 && ln != name) data._contentToEn.TryAdd(ln, name);
+                                if (lang.Name == ZhKey)
+                                {
+                                    if (ln.Length > 0 && ln != name) data._contentZh.TryAdd(name, ln);
+                                    var ld = Str(lang.Value, "desc");
+                                    if (ld.Length > 0) data._contentDescZh.TryAdd(name, ld);
+                                }
+                            }
                     }
                 }
 
@@ -128,7 +195,17 @@ public sealed class AtlasMapData
         _contentIcon[grandMirror] = "AtlasIconContentGigaMirror";
         _contentDesc[grandMirror] = "Contains a reflection of the Map Boss. When the bosses are " +
             "defeated Delirium fog spreads to nearby Maps.";
+
+        // Official zh-TW client text (ClientStrings) for badge / mechanic names absent from atlas_content.json:
+        // MapDeliriumGigaMirrorName, TutorialPanelCorruption, TutorialPanelStrongboxes, ObjectDisplayTextShrine.
+        foreach (var (en, zh) in new[] { (grandMirror, "宏偉之鏡"), ("Corruption", "腐化"), ("Strongboxes", "保險箱"), ("Shrine", "神殿") })
+        {
+            _contentZh.TryAdd(en, zh);
+            _contentToEn.TryAdd(zh, en);
+        }
     }
+
+    private const string ZhKey = "traditional chinese";
 
     private static Stream? OpenResource(Assembly asm, string contains)
     {
