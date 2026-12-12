@@ -102,6 +102,23 @@ public static class GameLocale
         return _landmarks.Value.TryGetValue(label.Trim(), out var v) ? v : label;
     }
 
+    // English → zh-TW item names: the inverse of items_to_en (official client names). When several zh-TW
+    // names map to one English name, the first in the table wins.
+    private static readonly Lazy<Dictionary<string, string>> _itemsToZh = new(() =>
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (zh, en) in _itemsToEn.Value) map.TryAdd(en, zh);
+        return map;
+    });
+
+    /// <summary>An English item / unique / rune name (as used by poe.ninja and the curated recipe tables)
+    /// in the display language. Names without a translation are returned unchanged.</summary>
+    public static string ItemName(string name)
+    {
+        if (!IsZhTw || string.IsNullOrWhiteSpace(name)) return name;
+        return _itemsToZh.Value.TryGetValue(name.Trim(), out var v) ? v : name;
+    }
+
     /// <summary>"Act N" in the display language.</summary>
     public static string ActLabel(int act) => act <= 0 ? "" : IsZhTw ? $"第 {act} 章" : $"Act {act}";
 

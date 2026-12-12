@@ -1044,15 +1044,16 @@ public sealed class RadarApp : IDisposable
             foreach (var o in offers)
             {
                 var ex = o.Name.Length > 0 && _priceBook.TryByName(o.Name) is { } pr ? pr.Exalted * Math.Max(1, o.Count) : 0;
-                rewards.Add(new MonolithReward(o.Name.Length > 0 ? o.Name : o.Description, o.Count, ex, o.Size, o.Runes));
-                if (ex > best) { best = ex; bestName = o.Name; }
+                // Priced by the English name; displayed in the selected language.
+                rewards.Add(new MonolithReward(o.Name.Length > 0 ? GameLocale.ItemName(o.Name) : o.Description, o.Count, ex, o.Size, o.Runes));
+                if (ex > best) { best = ex; bestName = GameLocale.ItemName(o.Name); }
             }
             // Whole-structure value gate: below the floor, surface nothing (no icon/panel) — and, because
             // BuildNavTargets keys auto-pathing off a surviving marker, no auto-route either.
             if (cfg.MinValueEx > 0 && best < cfg.MinValueEx) continue;
             rewards.Sort((a, b) => b.Ex.CompareTo(a.Ex));
 
-            var anchor = m.IsUnique ? "Unique" : m.AnchorIdx >= 0 ? _monoCatalog.RuneName(m.AnchorIdx) : "?";
+            var anchor = m.IsUnique ? UiText.T("Unique") : m.AnchorIdx >= 0 ? GameLocale.ItemName(_monoCatalog.RuneName(m.AnchorIdx)) : "?";
             markers.Add(new MonolithMarker(
                 e.Grid, m.HoleCount, m.IsUnique, m.Collected, anchor, best, bestName,
                 MonolithColor(best, cfg.HighlightMinEx), rewards));
@@ -1626,7 +1627,7 @@ public sealed class RadarApp : IDisposable
             // with a "?" rather than hiding it (see LowConfidence — 0 volume = no data, still trusted).
             var value = _priceBook.Format(pr.Exalted);
             if (LowConfidence(pr.Quantity)) value += " ?";
-            labels.Add(new ItemLabelSpec(render, pr.Name, value, pr.Exalted >= cfg.HighlightMinEx, ShowName: showName));
+            labels.Add(new ItemLabelSpec(render, GameLocale.ItemName(pr.Name), value, pr.Exalted >= cfg.HighlightMinEx, ShowName: showName));
         }
         return labels;
     }
