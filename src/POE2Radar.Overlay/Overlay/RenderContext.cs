@@ -11,7 +11,9 @@ namespace POE2Radar.Overlay;
 /// <see cref="MatchKey"/> (landmark path or entity metadata) is what auto-nav patterns match against;
 /// <see cref="Grid"/> is the A* goal cell.
 /// </summary>
-public readonly record struct NavTarget(string Id, string Name, NumVec2 Grid, string MatchKey, bool IsEntity, bool AutoPath = false);
+public readonly record struct NavTarget(
+    string Id, string Name, NumVec2 Grid, string MatchKey, bool IsEntity,
+    bool AutoPath = false, bool IsUniqueBoss = false, bool IsTransitionEntity = false);
 
 /// <summary>One legend row: a navigation target, the selection-order color slot it draws in (0..7, or
 /// -1 when unselected), and whether it is currently selected (its own A* route is drawn).</summary>
@@ -232,4 +234,5 @@ public sealed record RenderContext(
     string? ExchangeFillNote = null,   // the recommended-sale-ratio headline for that quantity
     float ExchangePanelX = 0f,         // exchange-window screen rect top-left (pin anchor; 0 = default corner)
     float ExchangePanelY = 0f,
-    bool ExchangeCollapsed = false);   // card shrunk to a small "expand" tab
+    bool ExchangeCollapsed = false,    // card shrunk to a small "expand" tab
+    AutoRadarSettings? AutoRadar = null); // master Auto-Radar ON/OFF + per-category filter chips

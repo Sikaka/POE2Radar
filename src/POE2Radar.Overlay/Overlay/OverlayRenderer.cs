@@ -1103,27 +1103,25 @@ public sealed class OverlayRenderer : IDisposable
     }
 
     // ── Navigation-menu widget geometry (all in client/device pixels at 96 DPI). ──
-    private const float NavPad = 6f, NavRowH = 18f, NavHeaderH = 22f, NavSwatch = 10f, NavPanelW = 230f;
+    private const float NavPad = 6f, NavRowH = 18f, NavHeaderH = 22f, NavFilterH = 20f, NavSwatch = 10f, NavPanelW = 294f;
     private const float NavMargin = 6f;                 // gap from the screen edge when pinned
     // ASCII corner buttons (Consolas lacks reliable ↖↗↙↘ glyphs, so we use these per spec).
     private static readonly (string Label, string Corner)[] NavCorners =
     {
         ("[TL]", "TopLeft"), ("[TR]", "TopRight"), ("[BL]", "BottomLeft"), ("[BR]", "BottomRight"),
     };
+    private static readonly (string Label, string Action, Func<AutoRadarSettings, bool> Get)[] AutoFilterChips =
+    {
+        ("Exit", "autoradar:transitions", s => s.Transitions),
+        ("Boss", "autoradar:bosses",      s => s.Bosses),
+        ("WP",   "autoradar:waypoints",   s => s.Waypoints),
+        ("CP",   "autoradar:checkpoints", s => s.Checkpoints),
+        ("Mech", "autoradar:mechanics",   s => s.Mechanics),
+    };
 
     /// <summary>
-    /// The collapsible, corner-pinnable "POE2Radar" navigation menu. Always drawn (map open or not)
-    /// while the overlay is Active + InGame; replaces the old status line AND the bottom-left legend.
-    ///
-    /// <para>COLLAPSED: a "POE2Radar" chip plus four corner buttons (<c>[TL] [TR] [BL] [BR]</c>).
-    /// EXPANDED: the navigation targets (ctx.Legend) under the chip — a colored swatch + curated name
-    /// per row; selected rows show a filled swatch in their route color + a highlight, unselected rows
-    /// a dim outline swatch. No hotkey-hint line.</para>
-    ///
-    /// <para>Pinned via <see cref="RenderContext.NavMenuCorner"/>. The panel is anchored at the chosen
-    /// corner and CLAMPED so the whole expanded dropdown stays on-screen: <c>*Right</c> right-aligns,
-    /// <c>Bottom*</c> grows upward (chip pinned to the bottom edge, rows stacked above it). Every
-    /// clickable rect is recorded into <see cref="LegendRowRects"/> with its Action string.</para>
+    /// Collapsible, corner-pinnable "POE2Radar" navigation menu with master Auto-Radar ON/OFF switch,
+    /// per-category filter chips (<c>Exit/Boss/WP/CP/Mech</c>), and clickable navigation target rows.
     /// </summary>
     private void DrawNavMenu(ID2D1RenderTarget rt, RenderContext ctx)
     {
@@ -1131,8 +1129,9 @@ public sealed class OverlayRenderer : IDisposable
 
         var expanded = ctx.NavMenuExpanded;
         var rowCount = expanded ? ctx.Legend.Count : 0;
+        var filterH  = expanded ? NavFilterH : 0f;
         var panelW   = NavPanelW;
-        var panelH   = NavHeaderH + rowCount * NavRowH + NavPad * 2;
+        var panelH   = NavHeaderH + filterH + rowCount * NavRowH + NavPad * 2;
 
         // Anchor at the chosen corner, then clamp so the whole panel (incl. dropdown) is on-screen.
         var corner   = ctx.NavMenuCorner;
@@ -1151,9 +1150,9 @@ public sealed class OverlayRenderer : IDisposable
         // the BOTTOM of the panel and rows stack above it; otherwise the chip is at the top.
         var headerY = isBottom && expanded ? top + panelH - NavPad - NavHeaderH : top + NavPad;
 
-        // "POE2Radar" chip (click → toggle dropdown). Sized to its text so the corner buttons sit after it.
+        // "POE2Radar" chip (click → toggle dropdown). Sized for the 11-char "> POE2Radar" / "v POE2Radar" label.
         const string chip = "POE2Radar";
-        var chipW = chip.Length * 7.3f + 8f;
+        var chipW = chip.Length * 7.3f + 22f;
         var chipRect = new Vortice.RawRectF(left + NavPad, headerY, left + NavPad + chipW, headerY + NavHeaderH - 2f);
         rt.FillRectangle(chipRect, _bPanel!);
         rt.DrawRectangle(chipRect, _bPlayer!, 1f);
@@ -1161,23 +1160,51 @@ public sealed class OverlayRenderer : IDisposable
             new Rect(chipRect.Left + 4f, headerY + 2f, chipRect.Right, headerY + NavHeaderH), _bText!, DrawTextOptions.Clip);
         _legendRowRects.Add((chipRect, "menu-toggle"));
 
-        // Four corner buttons after the chip. The one matching the current corner is highlighted.
-        var bx = chipRect.Right + 6f;
+        // Master Auto-Radar ON/OFF switch directly in the header bar.
+        var auto = ctx.AutoRadar;
+        var autoOn = auto?.Enabled ?? false;
+        var autoLbl = autoOn ? "ON" : "OFF";
+        var autoW = 36f;
+        var autoRect = new Vortice.RawRectF(chipRect.Right + 5f, headerY, chipRect.Right + 5f + autoW, headerY + NavHeaderH - 2f);
+        rt.FillRectangle(autoRect, _bPanel!);
+        rt.DrawRectangle(autoRect, autoOn ? _bPlayer! : _bOther!, 1f);
+        rt.DrawText(autoLbl, _tf!,
+            new Rect(autoRect.Left + (autoOn ? 8f : 5f), headerY + 2f, autoRect.Right, headerY + NavHeaderH),
+            autoOn ? _bPlayer! : _bOther!, DrawTextOptions.Clip);
+        _legendRowRects.Add((autoRect, "autoradar:toggle"));
+
+        // Four corner buttons after the master switch. The one matching the current corner is highlighted.
+        var bx = autoRect.Right + 6f;
         foreach (var (label, c) in NavCorners)
         {
-            var bw = label.Length * 7.3f + 4f;
+            var bw = label.Length * 7.3f + 2f;
             var bRect = new Vortice.RawRectF(bx, headerY, bx + bw, headerY + NavHeaderH - 2f);
             var sel = c == corner;
             rt.DrawText(label, _tf!, new Rect(bRect.Left, headerY + 2f, bRect.Right + 6f, headerY + NavHeaderH),
                 sel ? _bPlayer! : _bOther!, DrawTextOptions.Clip);
             _legendRowRects.Add((bRect, "corner:" + c));
-            bx += bw + 4f;
+            bx += bw + 3f;
         }
 
         if (!expanded) return;
 
-        // Dropdown rows. For Bottom corners the chip is at the bottom, so rows fill from the panel top.
-        var rowTop = isBottom ? top + NavPad : headerY + NavHeaderH;
+        // Per-category Auto-Radar filter bar ([Exit] [Boss] [WP] [CP] [Mech]) right next to the header.
+        var filterY = isBottom ? headerY - NavFilterH : headerY + NavHeaderH;
+        var fx = left + NavPad;
+        foreach (var (lbl, act, get) in AutoFilterChips)
+        {
+            var on = auto != null && get(auto);
+            var fw = lbl.Length * 7.3f + 12f;
+            var fRect = new Vortice.RawRectF(fx, filterY + 1f, fx + fw, filterY + NavFilterH - 2f);
+            rt.DrawRectangle(fRect, on && autoOn ? _bPlayer! : _bOther!, 1f);
+            rt.DrawText(lbl, _tf!, new Rect(fRect.Left + 5f, filterY + 2f, fRect.Right, filterY + NavFilterH),
+                on && autoOn ? _bPlayer! : _bOther!, DrawTextOptions.Clip);
+            _legendRowRects.Add((fRect, act));
+            fx += fw + 4f;
+        }
+
+        // Dropdown rows. For Bottom corners the chip+filter sit at the bottom, so rows fill from the panel top.
+        var rowTop = isBottom ? top + NavPad : filterY + NavFilterH;
         var y = rowTop;
         foreach (var row in ctx.Legend)
         {

@@ -545,6 +545,21 @@ internal static class DashboardHtml
               <input class="numin" type="number" step="1" min="15" max="360" data-set="fpsCap"></div>
           </div>
           <div class="card">
+            <h3>Auto-Radar <span class="tag">&middot; automatic route selection</span></h3>
+            <div class="row"><div class="rl">Auto-Radar ON / OFF<small>automatically mark and route selected target categories on zone load and discovery</small></div>
+              <label class="sw"><input type="checkbox" data-set="autoRadarEnabled"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Exits &amp; Entrances<small>area transitions, stairs, portals, and curated zone destinations</small></div>
+              <label class="sw"><input type="checkbox" data-set="autoRadarTransitions"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Bosses<small>boss rooms, arenas, and unique monsters</small></div>
+              <label class="sw"><input type="checkbox" data-set="autoRadarBosses"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Waypoints<small>zone waypoints</small></div>
+              <label class="sw"><input type="checkbox" data-set="autoRadarWaypoints"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Checkpoints<small>checkpoints across the whole map (including distant room checkpoints)</small></div>
+              <label class="sw"><input type="checkbox" data-set="autoRadarCheckpoints"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Mechanics<small>Ritual, Breach, Expedition, Strongbox, Essence, Shrine, Abyss, and special rewards</small></div>
+              <label class="sw"><input type="checkbox" data-set="autoRadarMechanics"><span class="track"></span><span class="knob"></span></label></div>
+          </div>
+          <div class="card">
             <h3>Monster HP Bars <span class="tag">&middot; by rarity</span></h3>
             <div class="row"><div class="rl hint-row">Toggle the bar on/off per rarity with the <b>On</b> checkbox &mdash; uncheck all to disable HP bars entirely, or leave only the rarities you want. The rest sets the bar <i>geometry</i> per rarity.</div></div>
             <div class="hpgrid">
