@@ -136,6 +136,8 @@ public sealed class OverlayRenderer : IDisposable
                 DrawHoverPrice(rt, ctx);               // price chip beside the hovered item's tooltip (screen-space)
                 DrawMonolithPanel(rt, ctx);            // nearby-monolith reward list (screen-space)
                 DrawCurrencyExchange(rt, ctx);         // currency-exchange order-book depth panel (top-right, screen-space)
+                ItemHighlightRenderer.Draw(rt, _bPanel!, _bText!, _bOther!, _bStyle!, _tf!, ctx, _legendRowRects, ParseColor);
+                InGameConfigPanelRenderer.Draw(rt, _bPanel!, _bPlayer!, _bText!, _bOther!, _bStyle!, _tf!, ctx, _legendRowRects, ParseColor);
             }
         }
         finally { rt.EndDraw(); }
@@ -1103,7 +1105,7 @@ public sealed class OverlayRenderer : IDisposable
     }
 
     // ── Navigation-menu widget geometry (all in client/device pixels at 96 DPI). ──
-    private const float NavPad = 6f, NavRowH = 18f, NavHeaderH = 22f, NavSwatch = 10f, NavPanelW = 230f;
+    private const float NavPad = 6f, NavRowH = 18f, NavHeaderH = 22f, NavSwatch = 10f, NavPanelW = 276f;
     private const float NavMargin = 6f;                 // gap from the screen edge when pinned
     // ASCII corner buttons (Consolas lacks reliable ↖↗↙↘ glyphs, so we use these per spec).
     private static readonly (string Label, string Corner)[] NavCorners =
@@ -1173,6 +1175,16 @@ public sealed class OverlayRenderer : IDisposable
             _legendRowRects.Add((bRect, "corner:" + c));
             bx += bw + 4f;
         }
+
+        // Native in-game config panel toggle chip ([Cfg]) at the right end of the header row.
+        var cfgOpen = ctx.ConfigPanel?.IsOpen ?? false;
+        const float cfgW = 40f;
+        var cfgRect = new Vortice.RawRectF(bx + 2f, headerY, bx + 2f + cfgW, headerY + NavHeaderH - 2f);
+        rt.FillRectangle(cfgRect, _bPanel!);
+        rt.DrawRectangle(cfgRect, cfgOpen ? _bPlayer! : _bOther!, 1f);
+        rt.DrawText("[Cfg]", _tf!, new Rect(cfgRect.Left + 2f, headerY + 2f, cfgRect.Right + 4f, headerY + NavHeaderH),
+            cfgOpen ? _bPlayer! : _bOther!, DrawTextOptions.Clip);
+        _legendRowRects.Add((cfgRect, "cfg:toggle"));
 
         if (!expanded) return;
 

@@ -156,6 +156,16 @@ public sealed class RadarSettings
     // user who deletes the rule keeps it gone. Fresh configs get them via DisplayRules.BuildDefault.
     public bool BuiltInTileRulesSeeded { get; set; }
 
+    // One-time guard: false until default NPC/Stash campaign highlight presets are seeded once.
+    public bool ItemHighlightSeeded { get; set; }
+
+    private ItemHighlightSettings _itemHighlight = new();
+    public ItemHighlightSettings ItemHighlight
+    {
+        get => _itemHighlight;
+        set => _itemHighlight = value ?? new ItemHighlightSettings();
+    }
+
     // ── Auto-flask master enable (the F8 in-game kill-switch persists here so a disabled state survives
     //    a restart). Defaults off. This is
     //    deliberately NOT writable via the HTTP API — automation is only ever armed from the local F8 key. ──

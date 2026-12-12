@@ -70,6 +70,9 @@ if (HasFlag(args, "--atlas-nodescan"))
 if (HasFlag(args, "--ui-text"))
     return POE2Radar.Research.UiTextDump.Run(process, reader, TryGetStrArg(args, "--text"), TryGetIntArg(args, "--max") ?? 14);
 
+if (HasFlag(args, "--ui-items"))
+    return POE2Radar.Research.UiItemPanelProbe.Run(process, reader);
+
 if (HasFlag(args, "--recover"))
     return Recovery.Run(process, reader, HasFlag(args, "--deep"), HasFlag(args, "--root-only"));
 

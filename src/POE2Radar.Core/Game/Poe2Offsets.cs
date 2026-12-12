@@ -327,6 +327,8 @@ public static class Poe2
     public static class SocketsComponent
     {
         public const int Owner          = 0x08; // ComponentHeader.EntityPtr
+        public const int SocketTypes    = 0x18; // ✓ inline int[6] socket-type slots (0=empty/absent, >0=socket present)
+        public const int MaxSocketSlots = 6;
         public const int SocketedItems  = 0x30; // ⚠ first socketed item entity ptr (then +0x38, …)
     }
 

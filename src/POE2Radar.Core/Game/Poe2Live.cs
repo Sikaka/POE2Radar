@@ -100,6 +100,32 @@ public sealed partial class Poe2Live
 
     public sealed record TerrainData(byte[] Walkable, int Width, int Height);
 
+    /// <summary>One item affix mod with its internal ID, rolled integer values, and English lines.</summary>
+    public readonly record struct ItemModInfo(string ModId, IReadOnlyList<int> Values, IReadOnlyList<string> TranslatedLines);
+
+    /// <summary>Full read-only identity and mod summary for an item entity inside a UI slot.</summary>
+    public readonly record struct ItemDetails(
+        nint ItemAddr,
+        Rarity Rarity,
+        bool Identified,
+        string Metadata,
+        string? BaseName,
+        int Quality,
+        int Sockets,
+        IReadOnlyList<ItemModInfo> Mods);
+
+    /// <summary>A single item slot inside an open NPC vendor or Stash UI grid.</summary>
+    public readonly record struct UiItemSlot(UiItemPanelKind Panel, ItemDetails Item, float X, float Y, float W, float H);
+
+    /// <summary>Snapshot of open NPC vendor / Stash item grids and the primary panel screen bounds.</summary>
+    public readonly record struct UiItemPanelsResult(
+        IReadOnlyList<UiItemSlot> Slots,
+        UiItemPanelKind PrimaryPanel,
+        float PanelX,
+        float PanelY,
+        float PanelW,
+        float PanelH);
+
     /// <summary>Resolve the in-game chain. Returns false during loading / character select.</summary>
     public bool TryResolve(out nint inGameState, out nint areaInstance, out nint localPlayer)
     {
@@ -1355,6 +1381,229 @@ public sealed partial class Poe2Live
 
         TryUiElementRect(bestEl, winW, winH, out var bx, out var by, out var bw, out var bh);
         return new HoveredItem(bestItem, rarity, art, identified, name, stack, bx, by, bw, bh);
+    }
+
+    /// <summary>
+    /// Read full identity, sockets, and implicit/explicit/enchant mods (with rolled values and
+    /// English translations) for an item entity. Quality stays 0 until live-validated on &gt;0% items.
+    /// </summary>
+    public ItemDetails ReadItemDetails(nint item)
+    {
+        if (item == 0)
+            return new ItemDetails(0, Rarity.NonMonster, true, string.Empty, null, 0, 0, Array.Empty<ItemModInfo>());
+
+        var metadata = ReadMetadata(item);
+        var (rarity, _, identified, baseName) = ReadIdentityFromItem(item);
+        var sockets = ReadSocketCount(item);
+        var mods = ReadItemMods(item);
+        return new ItemDetails(item, rarity, identified, metadata, baseName, Quality: 0, sockets, mods);
+    }
+
+    /// <summary>
+    /// Scan the visible UI tree for open NPC vendor and Stash item grids (<c>TileSlotItem +0x4F8</c>),
+    /// classifying each grid via shared window ancestor labels so player inventory, equipment, flask bar,
+    /// and Ritual windows are ignored.
+    /// </summary>
+    public UiItemPanelsResult ReadOpenItemPanels(nint inGameState, float winW, float winH, int maxNodes = 40000)
+    {
+        var empty = new UiItemPanelsResult(Array.Empty<UiItemSlot>(), UiItemPanelKind.Unknown, 0f, 0f, 0f, 0f);
+        if (inGameState == 0 || winW <= 0f || winH <= 0f) return empty;
+        var uiRoot = Ptr(inGameState + Poe2.InGameState.UiRoot);
+        if (uiRoot == 0) return empty;
+        const uint visBit = 1u << Poe2.UiElement.FlagVisibleBit;
+
+        var queue = new Queue<nint>();
+        var visited = new HashSet<nint>();
+        var childrenMap = new Dictionary<nint, List<nint>>();
+        var textsMap = new Dictionary<nint, string>();
+        var slotsByParent = new Dictionary<nint, List<(nint El, nint Item)>>();
+
+        queue.Enqueue(uiRoot);
+        while (queue.Count > 0 && visited.Count < maxNodes)
+        {
+            var el = queue.Dequeue();
+            if (el == 0 || !visited.Add(el)) continue;
+            var visible = _reader.TryReadStruct<uint>(el + Poe2.UiElement.Flags, out var flags) && (flags & visBit) != 0;
+            if (!visible && el != uiRoot) continue;
+
+            var txt = ReadStdWString(el + Poe2.UiElement.Text);
+            if (!string.IsNullOrWhiteSpace(txt) && txt.Length <= 80)
+                textsMap[el] = txt.Trim();
+
+            if (el != uiRoot)
+            {
+                var item = TileItem(el);
+                if (item != 0)
+                {
+                    var parent = Ptr(el + Poe2.UiElement.Parent);
+                    if (parent != 0)
+                    {
+                        if (!slotsByParent.TryGetValue(parent, out var list))
+                            slotsByParent[parent] = list = new List<(nint, nint)>();
+                        list.Add((el, item));
+                    }
+                }
+            }
+
+            if (ChildSpan(el, out var first, out var count))
+            {
+                var kids = new List<nint>((int)count);
+                for (long i = 0; i < count; i++)
+                {
+                    var child = Ptr(first + (nint)(i * 8));
+                    if (child == 0) continue;
+                    kids.Add(child);
+                    queue.Enqueue(child);
+                }
+                childrenMap[el] = kids;
+            }
+        }
+
+        if (slotsByParent.Count == 0) return empty;
+
+        var resultSlots = new List<UiItemSlot>();
+        var itemCache = new Dictionary<nint, ItemDetails>();
+        var primaryPanel = UiItemPanelKind.Unknown;
+        float pMinX = float.MaxValue, pMinY = float.MaxValue, pMaxX = float.MinValue, pMaxY = float.MinValue;
+
+        foreach (var (grid, rawSlots) in slotsByParent)
+        {
+            var slotRects = new List<(nint Item, float X, float Y, float W, float H)>(rawSlots.Count);
+            float minX = float.MaxValue, minY = float.MaxValue, maxX = float.MinValue, maxY = float.MinValue;
+
+            foreach (var (el, item) in rawSlots)
+            {
+                if (!TryUiElementRect(el, winW, winH, out var sx, out var sy, out var sw, out var sh)) continue;
+                if (sw <= 2f || sh <= 2f) continue;
+                slotRects.Add((item, sx, sy, sw, sh));
+                if (sx < minX) minX = sx;
+                if (sy < minY) minY = sy;
+                if (sx + sw > maxX) maxX = sx + sw;
+                if (sy + sh > maxY) maxY = sy + sh;
+            }
+
+            if (slotRects.Count == 0) continue;
+
+            var gridW = maxX - minX;
+            var gridH = maxY - minY;
+            var labels = CollectWindowLabels(grid, textsMap, childrenMap);
+            var kind = UiItemPanelClassifier.Classify(labels, minX, minY, gridW, gridH, slotRects.Count, winW, winH);
+            if (kind == UiItemPanelKind.Unknown) continue;
+
+            if (primaryPanel == UiItemPanelKind.Unknown) primaryPanel = kind;
+            if (minX < pMinX) pMinX = minX;
+            if (minY < pMinY) pMinY = minY;
+            if (maxX > pMaxX) pMaxX = maxX;
+            if (maxY > pMaxY) pMaxY = maxY;
+
+            foreach (var (item, sx, sy, sw, sh) in slotRects)
+            {
+                if (!itemCache.TryGetValue(item, out var details))
+                {
+                    details = ReadItemDetails(item);
+                    itemCache[item] = details;
+                }
+                resultSlots.Add(new UiItemSlot(kind, details, sx, sy, sw, sh));
+            }
+        }
+
+        if (resultSlots.Count == 0) return empty;
+        return new UiItemPanelsResult(resultSlots, primaryPanel, pMinX, pMinY, pMaxX - pMinX, pMaxY - pMinY);
+    }
+
+    private List<string> CollectWindowLabels(
+        nint grid,
+        Dictionary<nint, string> textsMap,
+        Dictionary<nint, List<nint>> childrenMap)
+    {
+        var labels = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var cur = grid;
+        for (var up = 0; up < 6 && cur != 0; up++)
+        {
+            if (textsMap.TryGetValue(cur, out var selfText) && seen.Add(selfText))
+                labels.Add(selfText);
+            if (childrenMap.TryGetValue(cur, out var kids))
+            {
+                foreach (var child in kids)
+                {
+                    if (textsMap.TryGetValue(child, out var childText) && seen.Add(childText))
+                        labels.Add(childText);
+                    if (childrenMap.TryGetValue(child, out var grandKids))
+                    {
+                        foreach (var gk in grandKids)
+                            if (textsMap.TryGetValue(gk, out var gkText) && seen.Add(gkText))
+                                labels.Add(gkText);
+                    }
+                }
+            }
+            cur = Ptr(cur + Poe2.UiElement.Parent);
+        }
+        return labels;
+    }
+
+    private int ReadSocketCount(nint item)
+    {
+        var sockets = ResolveComponent(item, "Sockets");
+        if (sockets == 0) return 0;
+        var count = 0;
+        for (var i = 0; i < Poe2.SocketsComponent.MaxSocketSlots; i++)
+        {
+            if (_reader.TryReadStruct<int>(sockets + Poe2.SocketsComponent.SocketTypes + i * 4, out var sType) &&
+                sType is > 0 and <= 16)
+                count++;
+        }
+        return count;
+    }
+
+    private List<ItemModInfo> ReadItemMods(nint item)
+    {
+        var result = new List<ItemModInfo>();
+        var modsComp = ResolveComponent(item, "Mods");
+        if (modsComp == 0) return result;
+
+        ReadModVector(modsComp + Poe2.ModsComponent.ImplicitMods, result);
+        ReadModVector(modsComp + Poe2.ModsComponent.ExplicitMods, result);
+        ReadModVector(modsComp + Poe2.ModsComponent.EnchantMods, result);
+        return result;
+    }
+
+    private void ReadModVector(nint vecAddr, List<ItemModInfo> dst)
+    {
+        if (!_reader.TryReadStruct<StdVector>(vecAddr, out var vec)) return;
+        var span = (long)vec.Last - (long)vec.First;
+        if (vec.First < 0x10000 || span <= 0 || span % Poe2.ModsComponent.ModArrayStride != 0 || span > 0x800)
+            return;
+
+        var count = (int)(span / Poe2.ModsComponent.ModArrayStride);
+        for (var i = 0; i < count; i++)
+        {
+            var rec = vec.First + (nint)(i * Poe2.ModsComponent.ModArrayStride);
+            var modRow = Ptr(rec + Poe2.ModsComponent.ModRecordPtr);
+            if (modRow == 0) continue;
+            var idPtr = Ptr(modRow + Poe2.ModsComponent.ModRecordIdPtr);
+            if (idPtr == 0) continue;
+            var modId = _reader.ReadStringUtf16(idPtr, 80);
+            if (string.IsNullOrWhiteSpace(modId)) continue;
+
+            var vals = new List<int>(2);
+            if (_reader.TryReadStruct<StdVector>(rec, out var valVec))
+            {
+                var vSpan = (long)valVec.Last - (long)valVec.First;
+                if (valVec.First >= 0x10000 && vSpan > 0 && vSpan % 4 == 0 && vSpan <= 32)
+                {
+                    var vn = (int)(vSpan / 4);
+                    for (var k = 0; k < vn; k++)
+                        if (_reader.TryReadStruct<int>(valVec.First + (nint)(k * 4), out var v))
+                            vals.Add(v);
+                }
+            }
+            if (vals.Count == 0 && _reader.TryReadStruct<int>(rec + 0x18, out var v0))
+                vals.Add(v0);
+
+            var lines = ItemModTranslator.Shared.RenderMod(modId, vals);
+            dst.Add(new ItemModInfo(modId, vals, lines));
+        }
     }
 
     /// <summary>The world Entity currently under the cursor (monsters/NPCs/doodads/ground items included), or
