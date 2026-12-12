@@ -303,8 +303,8 @@ public sealed class DisplayRules
         // combat). _anyCat = no category filter; otherwise _catMask is indexed by (int)EntityCategory.
         private readonly bool _anyCat;
         private readonly bool[] _catMask = new bool[7];    // EntityCategory has 7 members (Player..Other)
-        private readonly (string sub, Regex? glob)[]? _match; // null = any
-        private readonly (string sub, Regex? glob)[]? _mods;  // null = any (matched vs the entity's mod-id list)
+        private readonly (string sub, Regex? glob)[]? _match;  // null = any
+        private readonly (string sub, Regex? glob)[][]? _mods; // null = any; outer = OR clauses, inner = AND terms (+)
         private readonly bool _anyRarity;                  // true = no rarity filter
         private readonly Poe2Live.Rarity _rarity;          // matched rarity enum (sentinel if unparseable → never matches)
         private readonly int _reaction, _life, _chest, _poi, _enc; // 0 any / 1 / 2
@@ -323,9 +323,7 @@ public sealed class DisplayRules
             _match = r.Match is { Count: > 0 }
                 ? r.Match.Where(m => !string.IsNullOrEmpty(m)).Select(CompileTerm).ToArray() : null;
             if (_match is { Length: 0 }) _match = null;
-            _mods = r.Mods is { Count: > 0 }
-                ? r.Mods.Where(m => !string.IsNullOrEmpty(m)).Select(CompileTerm).ToArray() : null;
-            if (_mods is { Length: 0 }) _mods = null;
+            _mods = CompileModClauses(r.Mods);
             _anyRarity = string.IsNullOrEmpty(r.Rarity);
             _rarity = _anyRarity ? default
                 : Enum.TryParse<Poe2Live.Rarity>(r.Rarity, ignoreCase: true, out var rr) ? rr : (Poe2Live.Rarity)int.MaxValue;
@@ -373,19 +371,53 @@ public sealed class DisplayRules
             return false;
         }
 
-        /// <summary>True if any of this rule's mod terms matches any of the entity's mod ids (substring or
-        /// glob). Allocation-free hot path: no LINQ, null/empty list short-circuits.</summary>
+        /// <summary>
+        /// True if any OR clause holds on the monster, where every <c>+</c>-separated AND term inside a
+        /// clause must match at least one mod id on that same entity. Allocation-free hot path.
+        /// </summary>
         private bool AnyMatchMods(IReadOnlyList<string>? mods)
         {
             if (mods is not { Count: > 0 }) return false;
-            foreach (var (sub, glob) in _mods!)
-                for (var i = 0; i < mods.Count; i++)
+            var clauses = _mods!;
+            for (var c = 0; c < clauses.Length; c++)
+            {
+                var andTerms = clauses[c];
+                var allMatched = true;
+                for (var t = 0; t < andTerms.Length; t++)
                 {
-                    var m = mods[i];
-                    if (glob != null) { if (glob.IsMatch(m)) return true; }
-                    else if (m.Contains(sub, StringComparison.OrdinalIgnoreCase)) return true;
+                    var (sub, glob) = andTerms[t];
+                    var termHit = false;
+                    for (var i = 0; i < mods.Count; i++)
+                    {
+                        var m = mods[i];
+                        if (glob != null ? glob.IsMatch(m) : m.Contains(sub, StringComparison.OrdinalIgnoreCase))
+                        {
+                            termHit = true;
+                            break;
+                        }
+                    }
+                    if (!termHit) { allMatched = false; break; }
                 }
+                if (allMatched) return true;
+            }
             return false;
+        }
+
+        private static (string sub, Regex? glob)[][]? CompileModClauses(List<string>? rawClauses)
+        {
+            if (rawClauses is not { Count: > 0 }) return null;
+            var compiled = new List<(string sub, Regex? glob)[]>(rawClauses.Count);
+            foreach (var raw in rawClauses)
+            {
+                if (string.IsNullOrWhiteSpace(raw)) continue;
+                var parts = raw.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                if (parts.Length == 0) continue;
+                var andTerms = new (string sub, Regex? glob)[parts.Length];
+                for (var i = 0; i < parts.Length; i++)
+                    andTerms[i] = CompileTerm(parts[i]);
+                compiled.Add(andTerms);
+            }
+            return compiled.Count > 0 ? compiled.ToArray() : null;
         }
 
         /// <summary>A term with <c>*</c>/<c>?</c> compiles to an anchored glob regex (mirrors
