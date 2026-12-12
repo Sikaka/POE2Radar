@@ -512,6 +512,12 @@ public sealed class ApiServer : IDisposable
         atlasContentIconSize = _settings.AtlasContentIconSize,
         atlasRouteArrowSpacing = _settings.AtlasRouteArrowSpacing,
         atlasGroups = _settings.AtlasGroups,
+        autoRadarEnabled = _settings.AutoRadar.Enabled,
+        autoRadarTransitions = _settings.AutoRadar.Transitions,
+        autoRadarBosses = _settings.AutoRadar.Bosses,
+        autoRadarWaypoints = _settings.AutoRadar.Waypoints,
+        autoRadarCheckpoints = _settings.AutoRadar.Checkpoints,
+        autoRadarMechanics = _settings.AutoRadar.Mechanics,
     };
 
     /// <summary>Apply only whitelisted radar/visual keys from a posted JSON object; persists on change.</summary>
@@ -559,6 +565,12 @@ public sealed class ApiServer : IDisposable
                 case "atlasShowContentIcons" when TryBool(p.Value, out var b): _settings.AtlasShowContentIcons = b; applied.Add(p.Name); break;
                 case "atlasContentIconSize" when TryFloat(p.Value, out var f): _settings.AtlasContentIconSize = Math.Clamp(f, 12f, 64f); applied.Add(p.Name); break;
                 case "atlasRouteArrowSpacing" when TryFloat(p.Value, out var f): _settings.AtlasRouteArrowSpacing = Math.Clamp(f, 1.5f, 18f); applied.Add(p.Name); break;
+                case "autoRadarEnabled" when TryBool(p.Value, out var b): _settings.AutoRadar.Enabled = b; applied.Add(p.Name); break;
+                case "autoRadarTransitions" when TryBool(p.Value, out var b): _settings.AutoRadar.Transitions = b; applied.Add(p.Name); break;
+                case "autoRadarBosses" when TryBool(p.Value, out var b): _settings.AutoRadar.Bosses = b; applied.Add(p.Name); break;
+                case "autoRadarWaypoints" when TryBool(p.Value, out var b): _settings.AutoRadar.Waypoints = b; applied.Add(p.Name); break;
+                case "autoRadarCheckpoints" when TryBool(p.Value, out var b): _settings.AutoRadar.Checkpoints = b; applied.Add(p.Name); break;
+                case "autoRadarMechanics" when TryBool(p.Value, out var b): _settings.AutoRadar.Mechanics = b; applied.Add(p.Name); break;
                 // Whole-object writes (the dashboard re-POSTs the full sub-object on edit). Parsed,
                 // sanitized/clamped, then swapped in. A malformed sub-object is skipped, not fatal.
                 case "styles" when p.Value.ValueKind == JsonValueKind.Object:
@@ -633,7 +645,8 @@ public sealed class ApiServer : IDisposable
             var parsed = JsonSerializer.Deserialize<RadarStyles>(el.GetRawText(), Json);
             if (parsed == null) return false;
             foreach (var ic in new[] { parsed.MonsterNormal, parsed.MonsterMagic, parsed.MonsterRare, parsed.MonsterUnique,
-                                       parsed.Player, parsed.Npc, parsed.ChestRare, parsed.ChestUnique, parsed.Transition, parsed.Poi, parsed.Landmark })
+                                       parsed.Player, parsed.Npc, parsed.ChestRare, parsed.ChestUnique, parsed.ChestMagic, parsed.ChestNormal,
+                                       parsed.Transition, parsed.Poi, parsed.Landmark })
                 SanitizeIcon(ic);
             parsed.Mechanics ??= new List<MechanicStyle>();
             if (parsed.Mechanics.Count > 24) parsed.Mechanics = parsed.Mechanics.Take(24).ToList();

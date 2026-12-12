@@ -229,6 +229,8 @@ public sealed class DisplayRules
         Cat("NPC",           "Npc",        null,     st.Npc);
         Cat("Chest · Unique", "Chest", "Unique", st.ChestUnique);
         Cat("Chest · Rare",   "Chest", "Rare",   st.ChestRare);
+        Cat("Chest · Magic",  "Chest", "Magic",  st.ChestMagic);
+        Cat("Chest · Normal", "Chest", "Normal", st.ChestNormal);
         Cat("Transition",    "Transition", null,     st.Transition);
 
         // Object/Other entities the game flags as POIs (waypoints, checkpoints, shrines…).

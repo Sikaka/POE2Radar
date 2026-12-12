@@ -56,6 +56,7 @@ public static class Poe2
     public static class AreaInstance
     {
         public const int AreaInfoPtr      = 0x0A8;  // 1.0 Steam: row pointer consumed by the area transition logger
+        public const int AreaGraphs       = 0x4D8;  // ✓ 1.0 Steam: StdVector of AreaGraph (0x98 bytes each)
         public const int LocalPlayers     = 0x5D0;  // 1.0 Steam: vector of local-player entities; first inline entry at +0x5E8
         public const int ServerDataPtr    = 0x5C8;  // 1.0 Steam: server-data accessors read this field
         public const int AwakeEntities    = 0x750;  // 1.0 Steam candidate: first entity-tree sentinel
@@ -442,7 +443,35 @@ public static class Poe2
 
     public static class TgtFileStruct
     {
-        public const int TgtPath = 0x08; // ✓ StdWString — full tile .tdt path (e.g. .../Feature/arena_01.tdt)
+        public const int TgtPath      = 0x08; // ✓ StdWString — full tile .tdt path (e.g. .../Feature/arena_01.tdt)
+        public const int TgtDetailPtr = 0x28; // ✓ pointer → TgtDetailStruct (short tile name at +0x00)
+    }
+
+    public static class TgtDetailStruct
+    {
+        public const int Name = 0x00; // ✓ StdWString — short tile detail name (e.g. "boss", "Blacksmith", "stairsup")
+    }
+
+    /// <summary>One entry in AreaInstance.AreaGraphs (0x98 bytes). Exposes room topology across the whole map.</summary>
+    public static class AreaGraph
+    {
+        public const int StructSize      = 0x98; // ✓ 152 bytes per AreaGraph entry
+        public const int TopologyPathPtr = 0x20; // ✓ raw UTF-16 path to .dgr graph file
+        public const int Rooms           = 0x58; // ✓ StdVector of AreaGraphRoom (0x38 bytes each)
+    }
+
+    /// <summary>One room bounding box inside AreaGraph.Rooms (0x38 bytes).</summary>
+    public static class AreaGraphRoom
+    {
+        public const int StructSize    = 0x38; // ✓ 56 bytes per room instance
+        public const int DescriptorPtr = 0x00; // ✓ pointer → AreaGraphRoomDescriptor (Name at +0x08)
+        public const int MinCoord      = 0x08; // ✓ (int MinTileX, int MinTileY)
+        public const int MaxCoord      = 0x10; // ✓ (int MaxTileX, int MaxTileY)
+    }
+
+    public static class AreaGraphRoomDescriptor
+    {
+        public const int Name = 0x08; // ✓ StdWString — room .arm asset path (e.g. .../Rooms/Unique/exit_1.arm)
     }
 
     // ── Map UI — GH2, not yet live-checked ──

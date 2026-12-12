@@ -56,12 +56,13 @@ public sealed class AStar
 
     /// <summary>
     /// Pathfind from <paramref name="start"/> to <paramref name="goal"/>. Snaps either end
-    /// to the nearest walkable cell within ~8 cells if needed. Returns <see cref="Path.NoPath"/>
-    /// after <paramref name="maxNodes"/> dequeues.
+    /// to the nearest walkable cell if needed. Returns <see cref="Path.NoPath"/> after
+    /// <paramref name="maxNodes"/> dequeues unless <paramref name="allowPartialFallback"/> is true,
+    /// in which case it returns the walkable path to the closest reachable cell toward the goal.
     /// </summary>
     public Path FindPath(
         ICellReader pf, PathCell start, PathCell goal,
-        int maxNodes = 200_000, bool flatCost = false)
+        int maxNodes = 200_000, bool flatCost = false, bool allowPartialFallback = false)
     {
         if (pf.Width != _width || pf.Height != _height)
             throw new ArgumentException($"Reader dims {pf.Width}x{pf.Height} != A* dims {_width}x{_height}");
@@ -79,11 +80,14 @@ public sealed class AStar
         var open = new PriorityQueue<int, float>();
         var startIdx = sy * _width + sx;
         var goalIdx  = gy * _width + gx;
+        var startH   = Heuristic(sx, sy, gx, gy);
+        var bestIdx  = startIdx;
+        var bestH    = startH;
 
         _gScore    [startIdx] = 0f;
         _cameFrom  [startIdx] = -1;
         _generation[startIdx] = _currentGen;
-        open.Enqueue(startIdx, Heuristic(sx, sy, gx, gy));
+        open.Enqueue(startIdx, startH);
 
         var dequeued = 0;
         while (open.TryDequeue(out var currentIdx, out _) && dequeued++ < maxNodes)
@@ -93,6 +97,15 @@ public sealed class AStar
 
             var cx = currentIdx % _width;
             var cy = currentIdx / _width;
+            if (allowPartialFallback)
+            {
+                var ch = Heuristic(cx, cy, gx, gy);
+                if (ch < bestH)
+                {
+                    bestH = ch;
+                    bestIdx = currentIdx;
+                }
+            }
             var currentG = _gScore[currentIdx];
 
             foreach (var (dx, dy, baseCost) in Neighbors)
@@ -117,6 +130,9 @@ public sealed class AStar
                 open.Enqueue(nIdx, tentative + Heuristic(nx, ny, gx, gy));
             }
         }
+
+        if (allowPartialFallback && bestIdx != startIdx && bestH < startH)
+            return ReconstructPath(bestIdx, _gScore[bestIdx]);
 
         return Path.NoPath;
     }

@@ -100,6 +100,9 @@ public sealed partial class Poe2Live
 
     public sealed record TerrainData(byte[] Walkable, int Width, int Height);
 
+    /// <summary>One room bounding box from <c>AreaInstance.AreaGraphs</c> (in tile coordinates).</summary>
+    public readonly record struct AreaRoom(string Name, int MinTileX, int MinTileY, int MaxTileX, int MaxTileY);
+
     /// <summary>Resolve the in-game chain. Returns false during loading / character select.</summary>
     public bool TryResolve(out nint inGameState, out nint areaInstance, out nint localPlayer)
     {
@@ -707,6 +710,7 @@ public sealed partial class Poe2Live
 
     private List<Landmark>? _landmarks;
     private nint _landmarksKey = -1;
+    private bool _landmarksSnapped;
 
     /// <summary>Optional Overlay-supplied matcher: given a tile path, returns a friendly label (possibly
     /// empty) when the user wants that tile surfaced as a landmark, or null to ignore it. Lets users add
@@ -721,9 +725,18 @@ public sealed partial class Poe2Live
     /// after edits so the per-area scan rebuilds.</summary>
     public Func<string, string, string?>? CuratedLookup { get; set; }
 
+    /// <summary>Optional Overlay-supplied curated-label lookup with short tile detail name:
+    /// (areaCode, tilePath, tileName) → friendly label, or null.</summary>
+    public Func<string, string, string?, string?>? CuratedTileLookup { get; set; }
+
+    /// <summary>Optional Overlay-supplied room-label lookup: (areaCode, roomName) → friendly label,
+    /// or null (including explicit user suppression). When unset, uses <see cref="RadarTargetCatalog.Shared"/>.</summary>
+    public Func<string, string, string?>? RoomLookup { get; set; }
     /// <summary>Resolve a tile's curated label: the injected user overlay if wired, else the baked list.</summary>
-    private string? Curated(string areaCode, string tilePath)
-        => CuratedLookup is { } f ? f(areaCode, tilePath) : CustomLandmarkData.TryMatch(areaCode, tilePath);
+    private string? Curated(string areaCode, string tilePath, string? tileName = null)
+        => CuratedTileLookup is { } ft ? ft(areaCode, tilePath, tileName)
+         : CuratedLookup is { } f ? f(areaCode, tilePath)
+         : CustomLandmarkData.TryMatch(areaCode, tilePath, tileName);
 
     /// <summary>Max gap (in TILES, Chebyshev) between cells still treated as one landmark cluster.
     /// Larger merges nearby copies of a reusable tile into fewer markers; smaller splits them. Set by
@@ -733,10 +746,79 @@ public sealed partial class Poe2Live
 
     /// <summary>Drop the cached per-area landmark scan so the next <see cref="Landmarks"/> call rebuilds
     /// it (e.g. after the user edits the custom landmark patterns from the dashboard).</summary>
-    public void InvalidateLandmarks() => _landmarksKey = -1;
+    public void InvalidateLandmarks()
+    {
+        _landmarksKey = -1;
+        _landmarksSnapped = false;
+    }
 
     private List<string>? _tilePaths;
     private nint _tilePathsKey = -1;
+    private List<AreaRoom>? _areaRooms;
+    private nint _areaRoomsKey = -1;
+
+    /// <summary>
+    /// Room bounding boxes from <c>AreaInstance.AreaGraphs</c> (cached once per area). Guards all
+    /// pointer and vector bounds defensively so a future patch offset shift degrades to an empty list.
+    /// </summary>
+    public IReadOnlyList<AreaRoom> AreaRooms(nint areaInstance)
+    {
+        if (areaInstance == _areaRoomsKey && _areaRooms is not null) return _areaRooms;
+        var rooms = ScanAreaRooms(areaInstance);
+        _areaRooms = rooms;
+        _areaRoomsKey = areaInstance;
+        return rooms;
+    }
+
+    private List<AreaRoom> ScanAreaRooms(nint areaInstance)
+    {
+        var rooms = new List<AreaRoom>();
+        if (areaInstance == 0) return rooms;
+        if (!_reader.TryReadStruct<StdVector>(areaInstance + Poe2.AreaInstance.AreaGraphs, out var graphs) ||
+            graphs.First < 0x10000 || graphs.First >= 0x7FFFFFFFFFFF ||
+            graphs.Last < graphs.First || graphs.End < graphs.Last)
+            return rooms;
+
+        var graphBytes = (long)graphs.Last - (long)graphs.First;
+        var graphCount = graphBytes / Poe2.AreaGraph.StructSize;
+        if (graphBytes % Poe2.AreaGraph.StructSize != 0 || graphCount is <= 0 or > 64)
+            return rooms;
+
+        for (long g = 0; g < graphCount; g++)
+        {
+            var graphAddr = graphs.First + (nint)(g * Poe2.AreaGraph.StructSize);
+            if (!_reader.TryReadStruct<StdVector>(graphAddr + Poe2.AreaGraph.Rooms, out var roomVec) ||
+                roomVec.First < 0x10000 || roomVec.First >= 0x7FFFFFFFFFFF ||
+                roomVec.Last < roomVec.First || roomVec.End < roomVec.Last)
+                continue;
+
+            var roomBytes = (long)roomVec.Last - (long)roomVec.First;
+            var roomCount = roomBytes / Poe2.AreaGraphRoom.StructSize;
+            if (roomBytes % Poe2.AreaGraphRoom.StructSize != 0 || roomCount is <= 0 or > 10_000)
+                continue;
+
+            for (long r = 0; r < roomCount; r++)
+            {
+                var roomAddr = roomVec.First + (nint)(r * Poe2.AreaGraphRoom.StructSize);
+                var descPtr = Ptr(roomAddr + Poe2.AreaGraphRoom.DescriptorPtr);
+                if (descPtr == 0) continue;
+                var name = ReadStdWString(descPtr + Poe2.AreaGraphRoomDescriptor.Name);
+                if (string.IsNullOrWhiteSpace(name)) continue;
+
+                if (!_reader.TryReadStruct<int>(roomAddr + Poe2.AreaGraphRoom.MinCoord, out var minX) ||
+                    !_reader.TryReadStruct<int>(roomAddr + Poe2.AreaGraphRoom.MinCoord + 4, out var minY) ||
+                    !_reader.TryReadStruct<int>(roomAddr + Poe2.AreaGraphRoom.MaxCoord, out var maxX) ||
+                    !_reader.TryReadStruct<int>(roomAddr + Poe2.AreaGraphRoom.MaxCoord + 4, out var maxY))
+                    continue;
+
+                if (minX < 0 || minY < 0 || maxX < minX || maxY < minY || maxX > 4096 || maxY > 4096)
+                    continue;
+
+                rooms.Add(new AreaRoom(name, minX, minY, maxX, maxY));
+            }
+        }
+        return rooms;
+    }
 
     /// <summary>
     /// All DISTINCT terrain-tile paths in the area (sorted), scanned once per area and cached. This is
@@ -788,67 +870,70 @@ public sealed partial class Poe2Live
     /// for "interesting" features, with the grid centroid of each group. This is the pre-explored
     /// "X is over here" layer — terrain-feature granularity, not a per-monster spawn table.
     /// </summary>
-    public IReadOnlyList<Landmark> Landmarks(nint areaInstance)
+    public IReadOnlyList<Landmark> Landmarks(nint areaInstance, TerrainData? terrain = null)
     {
-        var terrain = areaInstance + ResolveTerrainOffset(areaInstance);
-        if (areaInstance == _landmarksKey && _landmarks is not null) return _landmarks;
-        if (!TryTileTable(terrain, out var tilesX, out var first, out var count)) return Array.Empty<Landmark>();
-        _landmarks = ScanLandmarks(AreaCode(areaInstance), tilesX, first, count);
+        var terrainAddr = areaInstance + ResolveTerrainOffset(areaInstance);
+        if (areaInstance == _landmarksKey && _landmarks is not null && (_landmarksSnapped || terrain is null))
+            return _landmarks;
+        if (!TryTileTable(terrainAddr, out var tilesX, out var first, out var count)) return Array.Empty<Landmark>();
+        _landmarks = ScanLandmarks(areaInstance, AreaCode(areaInstance), tilesX, first, count, terrain);
         _landmarksKey = areaInstance;
+        _landmarksSnapped = terrain is not null;
         return _landmarks;
     }
 
-    private List<Landmark> ScanLandmarks(string areaCode, long tilesX, nint first, long count)
+    private List<Landmark> ScanLandmarks(nint areaInstance, string areaCode, long tilesX, nint first, long count, TerrainData? terrain)
     {
         var result = new List<Landmark>();
 
         // Collect each kept path's tile cells (in tile-index space) so we can CLUSTER them spatially
-        // rather than average every instance into one centroid. A reusable tile (e.g. a "stairs up"
-        // wall piece) recurs in several disjoint spots — multi-level dungeons have multiple stair-up /
-        // stair-down sections connecting layers — and averaging them lands a marker in the dead space
-        // between, pointing at nothing. Clustering yields one landmark per actual spot. Cache path by
-        // TgtFilePtr so we read each distinct tile type's StdWString once (dozens), not per tile.
-        var pathCache = new Dictionary<nint, string?>();
-        var cellsByPath = new Dictionary<string, List<(int tx, int ty)>>();
+        // rather than average every instance into one centroid. Cache resolved path + curated label by
+        // TgtFilePtr so we read each distinct tile type's TgtPath and TgtDetailStruct.Name once.
+        var pathCache = new Dictionary<nint, (string? Path, string? Curated)>();
+        var cellsByKey = new Dictionary<(string Path, string? Curated), List<(int tx, int ty)>>();
 
         for (long i = 0; i < count; i++)
         {
             var tile = first + (nint)(i * Poe2.TileStructureSize);
             var tgtFile = Ptr(tile + Poe2.TileStructure.TgtFilePtr);
             if (tgtFile == 0) continue;
-            if (!pathCache.TryGetValue(tgtFile, out var path))
+            if (!pathCache.TryGetValue(tgtFile, out var entry))
             {
                 var p = ReadStdWString(tgtFile + Poe2.TgtFileStruct.TgtPath);
-                // Surface a tile as a landmark ONLY if the curated community list names it for this area
-                // OR a user "Tile" display rule matches it (CustomLandmarkMatch). The old generic keyword
-                // sweep was removed — it surfaced decorative terrain (e.g. every "...Vault_Door..." tile)
-                // as noise; users now opt into any tile via Tile rules + the dashboard picker.
-                var keep = Curated(areaCode, p) != null
-                           || CustomLandmarkMatch?.Invoke(p) != null;
-                path = keep ? p : null;
-                pathCache[tgtFile] = path;
+                var detailPtr = Ptr(tgtFile + Poe2.TgtFileStruct.TgtDetailPtr);
+                var detailName = detailPtr != 0 ? ReadStdWString(detailPtr + Poe2.TgtDetailStruct.Name) : null;
+                if (string.IsNullOrWhiteSpace(detailName)) detailName = null;
+
+                var curatedLabel = Curated(areaCode, p, detailName);
+                var customLabel = curatedLabel is null ? CustomLandmarkMatch?.Invoke(p) : null;
+                var keep = curatedLabel is not null || customLabel is not null;
+                entry = keep ? (p, curatedLabel ?? NonEmpty(customLabel)) : (null, null);
+                pathCache[tgtFile] = entry;
             }
-            if (path is null) continue;
-            (cellsByPath.TryGetValue(path, out var cells) ? cells : cellsByPath[path] = new())
-                .Add(((int)(i % tilesX), (int)(i / tilesX)));
+            if (entry.Path is null) continue;
+            var key = (entry.Path, entry.Curated);
+            if (!cellsByKey.TryGetValue(key, out var cells))
+            {
+                cells = new();
+                cellsByKey[key] = cells;
+            }
+            cells.Add(((int)(i % tilesX), (int)(i / tilesX)));
         }
 
         var cell = Poe2.Terrain.TileGridCells;
-        foreach (var (path, cells) in cellsByPath)
+        foreach (var ((path, curated), cells) in cellsByKey)
         {
             var name = LandmarkName(path);
-            // Curated label wins; else a non-empty user label; else null (derived name shows). Same
-            // for every cluster of this path (they're the same feature type in different spots).
-            var curated = Curated(areaCode, path) ?? NonEmpty(CustomLandmarkMatch?.Invoke(path));
             foreach (var cluster in ClusterTiles(cells, Math.Clamp(LandmarkClusterGap, 0, 64)))
             {
-                double sx = 0, sy = 0;
-                foreach (var (tx, ty) in cluster) { sx += tx; sy += ty; }
-                var center = new System.Numerics.Vector2(
-                    (float)(sx / cluster.Count * cell), (float)(sy / cluster.Count * cell));
+                var center = LandmarkSnapper.ComputeClusterCenter(cluster, cell, terrain);
                 result.Add(new Landmark(name, path, center, cluster.Count, curated));
             }
         }
+
+        // Supplement tile landmarks with full-map room-graph landmarks (entrances, exits, boss rooms, etc.),
+        // skipping rooms already covered by a curated tile landmark and honoring user room suppressions.
+        RoomLandmarkMerger.AppendRoomLandmarks(result, areaCode, AreaRooms(areaInstance), cell, terrain, roomLabelLookup: RoomLookup);
         return result;
     }
 

@@ -47,20 +47,48 @@ public sealed class LandmarkStore
     /// <summary>Effective curated label for (area, tile path): the user overlay wins (a string label, or
     /// <c>null</c> when the user suppressed it), else the baked table. Lock-free hot path (called from the
     /// per-area landmark scan).</summary>
-    public string? Lookup(string areaCode, string tilePath)
+    public string? Lookup(string areaCode, string tilePath) =>
+        Lookup(areaCode, tilePath, tileName: null);
+
+    public string? Lookup(string areaCode, string tilePath, string? tileName)
     {
         var snap = _snap;
-        if (TryUser(snap, areaCode, tilePath, out var label)) return label;
-        if (!string.Equals(areaCode, "*", StringComparison.Ordinal) && TryUser(snap, "*", tilePath, out var glob)) return glob;
-        return CustomLandmarkData.TryMatch(areaCode, tilePath);
+        if (TryUser(snap, areaCode, tilePath, tileName, out var label)) return label;
+        if (!string.Equals(areaCode, "*", StringComparison.Ordinal) && TryUser(snap, "*", tilePath, tileName, out var glob)) return glob;
+        return CustomLandmarkData.TryMatch(areaCode, tilePath, tileName);
     }
 
-    private static bool TryUser(Dictionary<string, Dictionary<string, string?>> data, string area, string path, out string? label)
+    /// <summary>Effective label for an AreaGraph room path: honors user overrides and <c>null</c>
+    /// suppressions before falling back to <see cref="RadarTargetCatalog.Shared"/>.</summary>
+    public string? LookupRoom(string areaCode, string roomName)
+    {
+        var snap = _snap;
+        if (TryUser(snap, areaCode, roomName, null, out var label)) return label;
+        if (!string.Equals(areaCode, "*", StringComparison.Ordinal) && TryUser(snap, "*", roomName, null, out var glob)) return glob;
+        return RadarTargetCatalog.Shared.TryMatchRoom(areaCode, roomName);
+    }
+
+    private static bool TryUser(
+        Dictionary<string, Dictionary<string, string?>> data,
+        string area, string path, string? tileName, out string? label)
     {
         label = null;
         if (data.TryGetValue(area, out var m))
+        {
+            var normalizedPath = WildcardMatcher.NormalizeTilePath(path);
             foreach (var (pat, val) in m)
-                if (!string.IsNullOrEmpty(pat) && path.Contains(pat, StringComparison.OrdinalIgnoreCase)) { label = val; return true; }
+            {
+                if (string.IsNullOrEmpty(pat)) continue;
+                var normalizedPat = WildcardMatcher.NormalizeTilePath(pat);
+                if (path.Contains(pat, StringComparison.OrdinalIgnoreCase) ||
+                    (!string.IsNullOrEmpty(normalizedPat) && normalizedPath.Contains(normalizedPat, StringComparison.OrdinalIgnoreCase)) ||
+                    (!string.IsNullOrWhiteSpace(tileName) && string.Equals(tileName, pat, StringComparison.OrdinalIgnoreCase)))
+                {
+                    label = val;
+                    return true;
+                }
+            }
+        }
         return false;
     }
 
