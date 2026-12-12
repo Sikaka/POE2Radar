@@ -51,3 +51,5 @@ jobs:
         with:
           files: POE2Radar-*-win-x64.zip
           generate_release_notes: true
+          # Tags with a suffix (e.g. v0.20.0-beta.1) are published as a pre-release.
+          prerelease: ${{ contains(github.ref_name, '-') }}
