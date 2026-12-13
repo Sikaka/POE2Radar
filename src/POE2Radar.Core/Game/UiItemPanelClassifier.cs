@@ -1,0 +1,93 @@
+namespace POE2Radar.Core.Game;
+
+/// <summary>Identifies which external item-holding panel an open UI grid belongs to.</summary>
+public enum UiItemPanelKind
+{
+    Unknown = 0,
+    Npc = 1,
+    Stash = 2,
+}
+
+/// <summary>
+/// Classifies visible PoE2 item-slot grids into <see cref="UiItemPanelKind"/> using shared window
+/// labels and screen geometry so player inventory, equipment, flask bar, and Ritual tribute shops
+/// are never highlighted as NPC vendor or Stash slots.
+/// </summary>
+public static class UiItemPanelClassifier
+{
+    private static readonly string[] RitualKeywords =
+    [
+        "Rituals Remaining",
+        "tribute to the king",
+        "Tribute:",
+        "Defer",
+    ];
+
+    private static readonly string[] StashKeywords =
+    [
+        "Guild Stash",
+        "Stash Tabs",
+        "Stash",
+        "Affinity",
+    ];
+
+    private static readonly string[] NpcKeywords =
+    [
+        "Purchase Items",
+        "Purchase",
+        "Buy Items",
+        "Vendor",
+        "Gambling",
+        "Rewards",
+        "Trade",
+    ];
+
+    public static UiItemPanelKind Classify(
+        IReadOnlyList<string>? windowTexts,
+        float gridX,
+        float gridY,
+        float gridW,
+        float gridH,
+        int slotCount,
+        float winW,
+        float winH)
+    {
+        if (slotCount <= 0 || winW <= 0f || winH <= 0f)
+            return UiItemPanelKind.Unknown;
+
+        // Reject bottom-HUD strips such as the flask bar or charm strip.
+        if (slotCount < 4 && gridH < winH * 0.14f && gridY >= winH * 0.68f)
+            return UiItemPanelKind.Unknown;
+
+        // Player backpack, equipped gear, and character sheet sit on the right half of the screen.
+        if (gridX >= winW * 0.48f)
+            return UiItemPanelKind.Unknown;
+
+        if (windowTexts is not { Count: > 0 })
+            return UiItemPanelKind.Unknown;
+
+        if (ContainsAny(windowTexts, RitualKeywords))
+            return UiItemPanelKind.Unknown;
+
+        var hasStash = ContainsAny(windowTexts, StashKeywords);
+        var hasNpc = ContainsAny(windowTexts, NpcKeywords);
+        if (!hasStash && !hasNpc)
+            return UiItemPanelKind.Unknown;
+
+        if (hasStash) return UiItemPanelKind.Stash;
+        return UiItemPanelKind.Npc;
+    }
+
+    private static bool ContainsAny(IReadOnlyList<string> texts, string[] keywords)
+    {
+        for (var i = 0; i < texts.Count; i++)
+        {
+            var t = texts[i];
+            if (string.IsNullOrWhiteSpace(t)) continue;
+            for (var k = 0; k < keywords.Length; k++)
+                if (t.Contains(keywords[k], StringComparison.OrdinalIgnoreCase))
+                    return true;
+        }
+        return false;
+    }
+}

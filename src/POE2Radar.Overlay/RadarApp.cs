@@ -5,6 +5,7 @@ using POE2Radar.Core;
 using POE2Radar.Core.Game;
 using POE2Radar.Overlay.Config;
 using POE2Radar.Overlay.Input;
+using POE2Radar.Overlay.Items;
 using POE2Radar.Overlay.Native;
 using POE2Radar.Overlay.Navigation;
 using POE2Radar.Overlay.Web;
@@ -128,6 +129,13 @@ public sealed class RadarApp : IDisposable
     private DateTime _nextHoverScanUtc = DateTime.MinValue;
     private const int HoverScanThrottleMs = 120;                 // ~8×/s (pruned visible-tree walk)
     private HoverPriceLabel? _hoverFrame;                        // render-thread scratch (this frame's bar, if any)
+
+    private readonly ConfigPanelController _configPanel;
+    private volatile ItemHighlightRender? _itemHighlights;
+    private DateTime _nextItemHighlightScanUtc = DateTime.MinValue;
+    private const int ItemHighlightScanThrottleMs = 120;
+    private DateTime _nextConfigKeyAt = DateTime.MinValue;
+    private const int ConfigPanelVk = 0x7A; // F11
 
     // ── Runeshape monoliths (priced offered rewards, read off the in-world device — works area-wide,
     //    before the panel is opened). World-space markers; published per area-hash for the zone-load guard. ──
@@ -448,6 +456,20 @@ public sealed class RadarApp : IDisposable
             _settings.IconDefaultsApplied = true; _settings.IconDefaultsApplied2 = true; _settings.Save();
             Console.WriteLine($"Display rules: applied curated icon glyphs to {changed} stock rule(s).");
         }
+        if (!_settings.ItemHighlightSeeded)
+        {
+            if (_settings.ItemHighlight is null || _settings.ItemHighlight.Rules.Count == 0)
+                _settings.ItemHighlight = ItemHighlightSettings.CreateDefault();
+            _settings.ItemHighlight.Sanitize();
+            _settings.ItemHighlightSeeded = true;
+            _settings.Save();
+        }
+        else
+        {
+            _settings.ItemHighlight ??= ItemHighlightSettings.CreateDefault();
+            _settings.ItemHighlight.Sanitize();
+        }
+        _configPanel = new ConfigPanelController(_settings, _displayRules, () => _autoFlask, ToggleAutoFlaskFromConfig);
         // One-time cleanup: the legacy "watched" defaults were seeded as Diamond, (any)-category rules placed
         // BEFORE the mechanic rules, so they shadowed them (everything drew as a diamond) — and the bare
         // "Ritual"/"Breach"/"Essence" mechanic matches with no category gate tagged the leagues' MONSTERS.
@@ -558,7 +580,7 @@ public sealed class RadarApp : IDisposable
         try { _api.Start(); Console.WriteLine($"API on http://localhost:{_settings.ApiPort} (dashboard at /)"); }
         catch (Exception ex) { Console.Error.WriteLine($"API server disabled: {ex.Message}"); }
         Console.WriteLine("Hotkeys: F6=add nearest path target  F7=clear path targets  "
-                          + "F8=auto-flask  F9=quit  F12=open dashboard");
+                          + "F8=auto-flask  F9=quit  F11=config panel  F12=open dashboard");
         Console.WriteLine("         F10 (Atlas open) = inspect hovered tile (dumps map name + code + content"
                           + " to console for web-UI filters) and set route START->END (3rd press resets)");
         // Best-effort version check against GitHub (non-blocking; never fails startup).
@@ -1003,6 +1025,41 @@ public sealed class RadarApp : IDisposable
             h.BoxX, h.BoxY, h.BoxW, h.BoxH, text, sub, highlight));
     }
 
+    private void UpdateItemHighlights(nint inGameState)
+    {
+        var hlSettings = _settings.ItemHighlight;
+        if (hlSettings is null || (!hlSettings.Enabled && !hlSettings.ShowQuickBar))
+        {
+            if (_itemHighlights != null) _itemHighlights = null;
+            return;
+        }
+
+        var now = DateTime.UtcNow;
+        if (now < _nextItemHighlightScanUtc) return;
+        _nextItemHighlightScanUtc = now.AddMilliseconds(ItemHighlightScanThrottleMs);
+
+        var res = _live.ReadOpenItemPanels(inGameState, _window.Width, _window.Height);
+        if (res.PrimaryPanel == UiItemPanelKind.Unknown || res.Slots.Count == 0)
+        {
+            if (_itemHighlights != null) _itemHighlights = null;
+            return;
+        }
+
+        var matched = new List<HighlightedItemSlot>();
+        if (hlSettings.Enabled)
+        {
+            foreach (var slot in res.Slots)
+            {
+                var hit = ItemHighlightEvaluator.Evaluate(slot.Item, slot.Panel, hlSettings);
+                if (hit is { } m)
+                    matched.Add(new HighlightedItemSlot(slot.X, slot.Y, slot.W, slot.H, m.Badge, m.Color));
+            }
+        }
+
+        _itemHighlights = new ItemHighlightRender(
+            true, res.PrimaryPanel, res.PanelX, res.PanelY, res.PanelW, res.PanelH, matched, hlSettings);
+    }
+
     /// <summary>Strip a leading "&lt;count&gt;x " from a stack tag ("5x Chaos Orb" → "Chaos Orb") so the name
     /// matches the PriceBook key; returns the input trimmed when there's no count prefix.</summary>
     private static string StripCount(string raw)
@@ -1298,7 +1355,9 @@ public sealed class RadarApp : IDisposable
             ExchangeFillNote: ex.Open ? ex.FillNote : null,
             ExchangePanelX: ex.Open ? ex.PanelX : 0f,
             ExchangePanelY: ex.Open ? ex.PanelY : 0f,
-            ExchangeCollapsed: ex.Open && ex.Collapsed);
+            ExchangeCollapsed: ex.Open && ex.Collapsed,
+            ItemHighlights: inGame ? _itemHighlights : null,
+            ConfigPanel: BuildConfigPanelRender());
         // The overlay is only visible while PoE2 is foreground (Render draws nothing otherwise). Skip
         // the whole draw + UpdateLayeredWindow blit when unfocused — but render once on the focus-loss
         // transition so the last visible frame is cleared rather than left frozen on screen.
@@ -1423,6 +1482,9 @@ public sealed class RadarApp : IDisposable
         // as a spec the render thread anchors beside the game tooltip (its rect re-read live).
         UpdateHoverPrice(inGameState);
 
+        // NPC vendor & Stash item highlights — throttled scan of open purchase/stash slot grids.
+        UpdateItemHighlights(inGameState);
+
         // Runeshape monolith rewards — resolve each in-world monolith device + price its offered rewards
         // (area-wide, before the panel is opened). Publishes its own _monoRender bundle.
         UpdateMonoliths(areaInstance, areaLevel, areaHash);
@@ -1492,9 +1554,13 @@ public sealed class RadarApp : IDisposable
     /// </summary>
     private string? HitTestWidget((int X, int Y) p)
     {
-        foreach (var (rect, action) in _renderer.LegendRowRects)
+        var rects = _renderer.LegendRowRects;
+        for (var i = rects.Count - 1; i >= 0; i--)
+        {
+            var (rect, action) = rects[i];
             if (p.X >= rect.Left && p.X < rect.Right && p.Y >= rect.Top && p.Y < rect.Bottom)
                 return action;
+        }
         return null;
     }
 
@@ -1536,6 +1602,36 @@ public sealed class RadarApp : IDisposable
             _settings.CurrencyExchange.Collapsed = !_settings.CurrencyExchange.Collapsed;
             _settings.Save();
         }
+        else if (action.StartsWith("cfg:", StringComparison.Ordinal))
+        {
+            if (_configPanel.HandleAction(action)) _settings.Save();
+        }
+    }
+
+    private bool ToggleAutoFlaskFromConfig()
+    {
+        if (!_inputEnabled) return _autoFlask;
+        _autoFlask = !_autoFlask;
+        _settings.AutoFlaskEnabled = _autoFlask;
+        _settings.Save();
+        Console.WriteLine($"\nAuto-flask: {(_autoFlask ? "ON" : "OFF")}");
+        return _autoFlask;
+    }
+
+    private ConfigPanelRender BuildConfigPanelRender()
+    {
+        bool cu = false, cr = false;
+        if (_configPanel.IsOpen && _configPanel.ActiveTab == ConfigTab.Visuals)
+        {
+            foreach (var r in _displayRules.All)
+            {
+                if (string.Equals(r.Name, "Chest · Unique", StringComparison.OrdinalIgnoreCase)) cu = r.Enabled;
+                else if (string.Equals(r.Name, "Chest · Rare", StringComparison.OrdinalIgnoreCase)) cr = r.Enabled;
+            }
+        }
+        return new ConfigPanelRender(
+            _configPanel.IsOpen, _configPanel.ActiveTab, _settings,
+            _autoFlask, _inputEnabled, cu, cr);
     }
 
     /// <summary>Decide which monsters get an HP bar and precompute each bar's style (width + packed
@@ -1751,6 +1847,14 @@ public sealed class RadarApp : IDisposable
         }
         // F9 quits the overlay (besides the tray-icon Exit).
         if (Down(0x78)) { Console.WriteLine("\nF9 — exiting."); RequestShutdown(); }
+
+        // F11 toggles the native in-game Direct2D configuration panel while PoE2 is foreground.
+        if (Down(ConfigPanelVk) && DateTime.UtcNow >= _nextConfigKeyAt
+            && _gameHwnd != 0 && GetForegroundWindow() == _gameHwnd)
+        {
+            _nextConfigKeyAt = DateTime.UtcNow.AddMilliseconds(300);
+            _configPanel.ToggleOpen();
+        }
 
         // F12 opens the web dashboard in the default browser — only while PoE2 is the foreground
         // window (debounced). Purely launches a browser; sends nothing to the game.

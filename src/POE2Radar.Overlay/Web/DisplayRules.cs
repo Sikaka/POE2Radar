@@ -161,6 +161,24 @@ public sealed class DisplayRules
         }
     }
 
+    /// <summary>Atomically toggle the first rule matching <paramref name="name"/> under the lock.</summary>
+    public bool ToggleByName(string name)
+    {
+        lock (_gate)
+        {
+            for (var i = 0; i < _rules.Count; i++)
+            {
+                if (!string.Equals(_rules[i].Name, name, StringComparison.OrdinalIgnoreCase)) continue;
+                _rules[i].Enabled = !_rules[i].Enabled;
+                var toggled = _rules[i].Enabled;
+                Rebuild();
+                Save();
+                return toggled;
+            }
+            return false;
+        }
+    }
+
     /// <summary>
     /// Build the default ordered ruleset that REPRODUCES the legacy three-system behavior, used to
     /// seed <c>display_rules.json</c> on first run. Order encodes the old precedence:

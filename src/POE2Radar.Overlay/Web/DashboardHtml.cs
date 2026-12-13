@@ -710,6 +710,24 @@ internal static class DashboardHtml
               <input class="numin" type="number" step="1" min="1" max="64" data-ce="maxRows"></div>
             <div class="row"><div class="rl hint-row">When the in-game Currency Exchange is open, a top-right panel lists the best offered/wanted ratios + depth (the best row of each side is highlighted).</div></div>
           </div>
+
+          <!-- NPC Vendor & Stash Item Highlight — synced with the F11 in-game config panel. -->
+          <div class="card" style="grid-column:1/-1">
+            <h3>NPC Vendor &amp; Stash Item Highlight <span class="tag">&middot; synced with in-game F11 panel</span></h3>
+            <div class="row"><div class="rl">Enabled<small>draw borders &amp; badges over matching items in open NPC shops and Stash / Guild Stash tabs</small></div>
+              <label class="sw"><input type="checkbox" data-ih="enabled"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">NPC Vendor windows<small>highlight upgrades/useful gear on NPC purchase panels</small></div>
+              <label class="sw"><input type="checkbox" data-ih="highlightNpc"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Stash &amp; Guild Stash<small>highlight matching items inside open stash grids</small></div>
+              <label class="sw"><input type="checkbox" data-ih="highlightStash"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Show in-game quick bar<small>compact preset toggle bar pinned above open vendor/stash panels</small></div>
+              <label class="sw"><input type="checkbox" data-ih="showQuickBar"><span class="track"></span><span class="knob"></span></label></div>
+            <div id="ihRules" style="margin-top:8px"></div>
+            <div class="controls" style="margin:8px 0 0">
+              <button class="addbtn" id="ihAdd" style="width:auto;margin:0;padding:8px 14px">+ Add Rule</button>
+              <button class="addbtn" id="ihReset" style="width:auto;margin:0;padding:8px 14px">Reset Campaign Presets</button>
+            </div>
+          </div>
         </div>
         <div style="margin-top:18px; height:14px"><span class="saved" id="savedMsg2">&#10003; saved to config</span></div>
       </section>
@@ -767,7 +785,8 @@ async function loadSettings(){
     hover = s.hoverPrice || {};
     mono = s.monoliths || {};
     ce = s.currencyExchange || {};
-    renderHpBars(); renderTerrain(); renderGround(); renderHover(); renderMono(); renderExchange();
+    ih = s.itemHighlight || null;
+    renderHpBars(); renderTerrain(); renderGround(); renderHover(); renderMono(); renderExchange(); renderItemHighlight();
   }catch(e){}
 }
 
@@ -865,6 +884,76 @@ function wireExchange(){
     const k=el.dataset.ce;
     if(el.type==='checkbox') el.onchange=()=>{ ce=ce||{}; ce[k]=el.checked; saveExchange(); };
     else el.onchange=()=>{ const v=parseFloat(el.value); if(!isNaN(v)){ ce=ce||{}; ce[k]=v; saveExchange(); } };
+  });
+}
+/* ── NPC & Stash item highlight rules (nested object: POST the whole {itemHighlight}) ── */
+let ih = null;
+const IH_DEFAULTS = () => [
+  {id:'ms-boots',name:'Movement Speed Boots',badge:'MS',enabled:true,scope:'Both',color:'#33FF99',itemTypes:['Boots'],rarities:[],modClauses:['Movement Speed>=10','MovementVelocity>=10'],minQuality:0,minSockets:0,matchAnyQualityOrSockets:false},
+  {id:'skill-level',name:'+Skill Level Gear',badge:'+Skill',enabled:true,scope:'Both',color:'#FFD926',itemTypes:[],rarities:[],modClauses:['to Level of all>=1','GemsLevel>=1','SkillLevel>=1'],minQuality:0,minSockets:0,matchAnyQualityOrSockets:false},
+  {id:'spirit-gear',name:'Spirit Gear',badge:'Spirit',enabled:true,scope:'Both',color:'#33E0FF',itemTypes:['Sceptre','Amulet','BodyArmour'],rarities:[],modClauses:['Spirit>=10'],minQuality:0,minSockets:0,matchAnyQualityOrSockets:false},
+  {id:'life-res',name:'Life + Resistance',badge:'Life+Res',enabled:true,scope:'Both',color:'#FF6688',itemTypes:[],rarities:[],modClauses:['maximum Life>=25+Resistance>=10','maximum Life>=40'],minQuality:0,minSockets:0,matchAnyQualityOrSockets:false},
+  {id:'salvage',name:'Salvage (Sockets)',badge:'Salvage',enabled:true,scope:'Both',color:'#FFA633',itemTypes:[],rarities:[],modClauses:[],minQuality:0,minSockets:1,matchAnyQualityOrSockets:true}
+];
+function saveItemHighlight(){ if(ih) saveSetting('itemHighlight', ih); }
+function renderItemHighlight(){
+  if(!ih) return;
+  $$('[data-ih]').forEach(el=>{ el.checked=!!ih[el.dataset.ih]; });
+  const host=$('#ihRules'); if(!host) return;
+  const rules=ih.rules||[];
+  host.innerHTML = rules.map((r,i)=>`
+    <div class="mechrow" data-ihi="${i}" style="margin-bottom:6px">
+      <div class="top" style="gap:6px;flex-wrap:wrap">
+        <label class="sw" title="enabled"><input type="checkbox" class="ih-en"${r.enabled?' checked':''}><span class="track"></span><span class="knob"></span></label>
+        <input class="mname ih-name" value="${esc(r.name||'')}" placeholder="rule name" style="max-width:165px">
+        <input class="mname ih-badge" value="${esc(r.badge||'')}" placeholder="badge" style="max-width:74px">
+        <select class="dr-cond ih-scope">
+          <option value="Both"${r.scope==='Both'||!r.scope?' selected':''}>Both</option>
+          <option value="Npc"${r.scope==='Npc'?' selected':''}>Npc</option>
+          <option value="Stash"${r.scope==='Stash'?' selected':''}>Stash</option>
+        </select>
+        <input type="color" class="ih-color" value="${r.color||'#FFD926'}">
+        <span style="flex:1"></span>
+        <button class="ordbtn ih-up" title="higher priority">▲</button>
+        <button class="ordbtn ih-dn" title="lower priority">▼</button>
+        <button class="delbtn ih-del" title="remove">✕</button>
+      </div>
+      <div class="ctl" style="gap:6px;margin-top:6px;flex-wrap:wrap">
+        <input class="matchin ih-types" style="flex:1;min-width:130px" placeholder="itemTypes CSV (e.g. Boots, Sceptre)" value="${esc((r.itemTypes||[]).join(', '))}">
+        <input class="matchin ih-mods" style="flex:2;min-width:190px" placeholder="modClauses CSV (OR commas, AND +, e.g. Spirit>=10)" value="${esc((r.modClauses||[]).join(', '))}">
+        <label class="drsel">MinS <input class="numin ih-mins" type="number" min="0" max="6" style="width:52px" value="${r.minSockets||0}"></label>
+      </div>
+    </div>`).join('');
+  $$('#ihRules .mechrow').forEach(row=>{
+    const idx=+row.dataset.ihi, r=ih.rules[idx]; if(!r) return;
+    const csv=v=>(v||'').split(',').map(x=>x.trim()).filter(Boolean);
+    row.querySelector('.ih-en').onchange=e=>{ r.enabled=e.target.checked; saveItemHighlight(); };
+    row.querySelector('.ih-name').onchange=e=>{ r.name=e.target.value.trim()||r.id; saveItemHighlight(); };
+    row.querySelector('.ih-badge').onchange=e=>{ r.badge=e.target.value.trim()||r.name; saveItemHighlight(); };
+    row.querySelector('.ih-scope').onchange=e=>{ r.scope=e.target.value; saveItemHighlight(); };
+    row.querySelector('.ih-color').onchange=e=>{ r.color=e.target.value; saveItemHighlight(); };
+    row.querySelector('.ih-types').onchange=e=>{ r.itemTypes=csv(e.target.value); saveItemHighlight(); };
+    row.querySelector('.ih-mods').onchange=e=>{ r.modClauses=csv(e.target.value); saveItemHighlight(); };
+    row.querySelector('.ih-mins').onchange=e=>{ r.minSockets=Math.max(0,parseInt(e.target.value,10)||0); saveItemHighlight(); };
+    row.querySelector('.ih-up').onclick=()=>{ if(idx>0){ [ih.rules[idx-1],ih.rules[idx]]=[ih.rules[idx],ih.rules[idx-1]]; renderItemHighlight(); saveItemHighlight(); } };
+    row.querySelector('.ih-dn').onclick=()=>{ if(idx<ih.rules.length-1){ [ih.rules[idx],ih.rules[idx+1]]=[ih.rules[idx+1],ih.rules[idx]]; renderItemHighlight(); saveItemHighlight(); } };
+    row.querySelector('.ih-del').onclick=()=>{ ih.rules.splice(idx,1); renderItemHighlight(); saveItemHighlight(); };
+  });
+}
+function wireItemHighlight(){
+  $$('[data-ih]').forEach(el=>{
+    el.onchange=()=>{ ih=ih||{enabled:true,highlightNpc:true,highlightStash:true,showQuickBar:true,rules:[]}; ih[el.dataset.ih]=el.checked; saveItemHighlight(); };
+  });
+  $('#ihAdd')?.addEventListener('click',()=>{
+    ih=ih||{enabled:true,highlightNpc:true,highlightStash:true,showQuickBar:true,rules:[]};
+    ih.rules=ih.rules||[];
+    ih.rules.push({id:'custom-'+Date.now().toString(36),name:'Custom Rule',badge:'Cust',enabled:true,scope:'Both',color:'#B280FF',itemTypes:[],rarities:[],modClauses:['Movement Speed>=10'],minQuality:0,minSockets:0,matchAnyQualityOrSockets:false});
+    renderItemHighlight(); saveItemHighlight();
+  });
+  $('#ihReset')?.addEventListener('click',()=>{
+    ih=ih||{enabled:true,highlightNpc:true,highlightStash:true,showQuickBar:true,rules:[]};
+    ih.rules=IH_DEFAULTS();
+    renderItemHighlight(); saveItemHighlight();
   });
 }
 async function saveSetting(key,val){
@@ -1578,7 +1667,7 @@ async function checkVersion(){
   }catch(e){}
 }
 
-wireSettings(); wireHpBars(); wireTerrain(); wireGround(); wireHover(); wireMono(); wireExchange();
+wireSettings(); wireHpBars(); wireTerrain(); wireGround(); wireHover(); wireMono(); wireExchange(); wireItemHighlight();
 loadIcons().then(()=>{ loadSettings(); loadFilters(); }); // Rules is the default tab
 tick(); setInterval(tick, 1000);
 checkVersion();

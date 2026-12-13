@@ -512,6 +512,7 @@ public sealed class ApiServer : IDisposable
         atlasContentIconSize = _settings.AtlasContentIconSize,
         atlasRouteArrowSpacing = _settings.AtlasRouteArrowSpacing,
         atlasGroups = _settings.AtlasGroups,
+        itemHighlight = _settings.ItemHighlight,
     };
 
     /// <summary>Apply only whitelisted radar/visual keys from a posted JSON object; persists on change.</summary>
@@ -582,6 +583,9 @@ public sealed class ApiServer : IDisposable
                 case "currencyExchange" when p.Value.ValueKind == JsonValueKind.Object:
                     if (TryParseCurrencyExchange(p.Value, out var ce)) { _settings.CurrencyExchange = ce; applied.Add(p.Name); }
                     break;
+                case "itemHighlight" when p.Value.ValueKind == JsonValueKind.Object:
+                    if (TryParseItemHighlight(p.Value, out var ih)) { _settings.ItemHighlight = ih; _settings.ItemHighlightSeeded = true; applied.Add(p.Name); }
+                    break;
                 // Atlas colour groups (#7): the dashboard re-POSTs the full array on edit.
                 case "atlasGroups" when p.Value.ValueKind == JsonValueKind.Array:
                     if (TryParseAtlasGroups(p.Value, out var grps)) { _settings.AtlasGroups = grps; _settings.AtlasGroupsSeeded = true; applied.Add(p.Name); }
@@ -595,6 +599,21 @@ public sealed class ApiServer : IDisposable
     }
 
     private static readonly Regex HexColor = new("^#[0-9A-Fa-f]{6}$", RegexOptions.Compiled);
+    private static readonly JsonSerializerOptions CaseInsensitiveJson = new() { PropertyNameCaseInsensitive = true };
+
+    private static bool TryParseItemHighlight(JsonElement el, out ItemHighlightSettings settings)
+    {
+        settings = ItemHighlightSettings.CreateDefault();
+        try
+        {
+            var parsed = JsonSerializer.Deserialize<ItemHighlightSettings>(el.GetRawText(), CaseInsensitiveJson);
+            if (parsed is null) return false;
+            parsed.Sanitize();
+            settings = parsed;
+            return true;
+        }
+        catch { return false; }
+    }
 
     /// <summary>Parse the atlas colour-groups array (#7) the dashboard re-POSTs on edit: each entry is
     /// <c>{ name, color (#RRGGBB), maps[] }</c>. Sanitized + capped; a malformed entry is skipped.</summary>

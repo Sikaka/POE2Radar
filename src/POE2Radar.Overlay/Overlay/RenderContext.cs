@@ -232,4 +232,30 @@ public sealed record RenderContext(
     string? ExchangeFillNote = null,   // the recommended-sale-ratio headline for that quantity
     float ExchangePanelX = 0f,         // exchange-window screen rect top-left (pin anchor; 0 = default corner)
     float ExchangePanelY = 0f,
-    bool ExchangeCollapsed = false);   // card shrunk to a small "expand" tab
+    bool ExchangeCollapsed = false,    // card shrunk to a small "expand" tab
+    ItemHighlightRender? ItemHighlights = null,
+    ConfigPanelRender? ConfigPanel = null);
+
+/// <summary>One matched item slot in an open NPC vendor or Stash UI panel.</summary>
+public readonly record struct HighlightedItemSlot(float X, float Y, float W, float H, string Badge, string Color);
+
+/// <summary>Render-thread snapshot of matched item slots and the open panel anchor for the quick bar.</summary>
+public sealed record ItemHighlightRender(
+    bool PanelOpen,
+    UiItemPanelKind PanelKind,
+    float PanelX,
+    float PanelY,
+    float PanelW,
+    float PanelH,
+    IReadOnlyList<HighlightedItemSlot> Slots,
+    ItemHighlightSettings Settings);
+
+/// <summary>Render-thread snapshot for the floating native Direct2D configuration panel.</summary>
+public sealed record ConfigPanelRender(
+    bool IsOpen,
+    ConfigTab ActiveTab,
+    RadarSettings Settings,
+    bool AutoFlaskOn,
+    bool InputEnabled,
+    bool ChestUnique,
+    bool ChestRare);
