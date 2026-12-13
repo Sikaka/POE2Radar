@@ -893,7 +893,7 @@ const IH_DEFAULTS = () => [
   {id:'skill-level',name:'+Skill Level Gear',badge:'+Skill',enabled:true,scope:'Both',color:'#FFD926',itemTypes:[],rarities:[],modClauses:['to Level of all>=1','GemsLevel>=1','SkillLevel>=1'],minQuality:0,minSockets:0,matchAnyQualityOrSockets:false},
   {id:'spirit-gear',name:'Spirit Gear',badge:'Spirit',enabled:true,scope:'Both',color:'#33E0FF',itemTypes:['Sceptre','Amulet','BodyArmour'],rarities:[],modClauses:['Spirit>=10'],minQuality:0,minSockets:0,matchAnyQualityOrSockets:false},
   {id:'life-res',name:'Life + Resistance',badge:'Life+Res',enabled:true,scope:'Both',color:'#FF6688',itemTypes:[],rarities:[],modClauses:['maximum Life>=25+Resistance>=10','maximum Life>=40'],minQuality:0,minSockets:0,matchAnyQualityOrSockets:false},
-  {id:'salvage',name:'Salvage (Quality / Sockets)',badge:'Salvage',enabled:true,scope:'Both',color:'#FFA633',itemTypes:[],rarities:[],modClauses:[],minQuality:5,minSockets:1,matchAnyQualityOrSockets:true}
+  {id:'salvage',name:'Salvage (Sockets)',badge:'Salvage',enabled:true,scope:'Both',color:'#FFA633',itemTypes:[],rarities:[],modClauses:[],minQuality:0,minSockets:1,matchAnyQualityOrSockets:true}
 ];
 function saveItemHighlight(){ if(ih) saveSetting('itemHighlight', ih); }
 function renderItemHighlight(){
@@ -921,7 +921,6 @@ function renderItemHighlight(){
       <div class="ctl" style="gap:6px;margin-top:6px;flex-wrap:wrap">
         <input class="matchin ih-types" style="flex:1;min-width:130px" placeholder="itemTypes CSV (e.g. Boots, Sceptre)" value="${esc((r.itemTypes||[]).join(', '))}">
         <input class="matchin ih-mods" style="flex:2;min-width:190px" placeholder="modClauses CSV (OR commas, AND +, e.g. Spirit>=10)" value="${esc((r.modClauses||[]).join(', '))}">
-        <label class="drsel">MinQ <input class="numin ih-minq" type="number" min="0" max="30" style="width:52px" value="${r.minQuality||0}"></label>
         <label class="drsel">MinS <input class="numin ih-mins" type="number" min="0" max="6" style="width:52px" value="${r.minSockets||0}"></label>
       </div>
     </div>`).join('');
@@ -935,7 +934,6 @@ function renderItemHighlight(){
     row.querySelector('.ih-color').onchange=e=>{ r.color=e.target.value; saveItemHighlight(); };
     row.querySelector('.ih-types').onchange=e=>{ r.itemTypes=csv(e.target.value); saveItemHighlight(); };
     row.querySelector('.ih-mods').onchange=e=>{ r.modClauses=csv(e.target.value); saveItemHighlight(); };
-    row.querySelector('.ih-minq').onchange=e=>{ r.minQuality=Math.max(0,parseInt(e.target.value,10)||0); saveItemHighlight(); };
     row.querySelector('.ih-mins').onchange=e=>{ r.minSockets=Math.max(0,parseInt(e.target.value,10)||0); saveItemHighlight(); };
     row.querySelector('.ih-up').onclick=()=>{ if(idx>0){ [ih.rules[idx-1],ih.rules[idx]]=[ih.rules[idx],ih.rules[idx-1]]; renderItemHighlight(); saveItemHighlight(); } };
     row.querySelector('.ih-dn').onclick=()=>{ if(idx<ih.rules.length-1){ [ih.rules[idx],ih.rules[idx+1]]=[ih.rules[idx+1],ih.rules[idx]]; renderItemHighlight(); saveItemHighlight(); } };

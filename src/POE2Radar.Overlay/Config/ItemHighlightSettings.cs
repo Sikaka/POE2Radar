@@ -134,12 +134,12 @@ public sealed class ItemHighlightSettings
         new ItemHighlightRule
         {
             Id = "salvage",
-            Name = "Salvage (Quality / Sockets)",
+            Name = "Salvage (Sockets)",
             Badge = "Salvage",
             Enabled = true,
             Scope = "Both",
             Color = "#FFA633",
-            MinQuality = 5,
+            MinQuality = 0,
             MinSockets = 1,
             MatchAnyQualityOrSockets = true,
         },

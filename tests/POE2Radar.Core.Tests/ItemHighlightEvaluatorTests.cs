@@ -33,7 +33,8 @@ public sealed class ItemHighlightEvaluatorTests
         Assert.Contains(settings.Rules, r => r.Id == "skill-level" && r.Badge == "+Skill");
         Assert.Contains(settings.Rules, r => r.Id == "spirit-gear" && r.Badge == "Spirit");
         Assert.Contains(settings.Rules, r => r.Id == "life-res" && r.Badge == "Life+Res");
-        Assert.Contains(settings.Rules, r => r.Id == "salvage" && r.Badge == "Salvage");
+        Assert.Contains(settings.Rules, r => r.Id == "salvage" && r.Badge == "Salvage"
+            && r.MinQuality == 0 && r.MinSockets == 1);
     }
 
     [Fact]
@@ -149,14 +150,14 @@ public sealed class ItemHighlightEvaluatorTests
     }
 
     [Fact]
-    public void Evaluate_SalvageMatchesQualityOrSockets_WhenMatchAnyQualityOrSocketsSet()
+    public void Evaluate_SalvageDefaultMatchesSocketsButNotUnvalidatedQuality()
     {
         var settings = ItemHighlightSettings.CreateDefault();
         var qualityOnly = MakeItem(metadata: "Metadata/Items/Armours/Helmets/FourHelm1", baseName: "Twig Circlet", rarity: Poe2Live.Rarity.Normal, quality: 7, sockets: 0);
         var socketOnly = MakeItem(metadata: "Metadata/Items/Armours/Helmets/FourHelm1", baseName: "Twig Circlet", rarity: Poe2Live.Rarity.Normal, quality: 0, sockets: 1);
         var plainNormal = MakeItem(metadata: "Metadata/Items/Armours/Helmets/FourHelm1", baseName: "Twig Circlet", rarity: Poe2Live.Rarity.Normal, quality: 2, sockets: 0);
 
-        Assert.Equal("Salvage", ItemHighlightEvaluator.Evaluate(qualityOnly, UiItemPanelKind.Npc, settings)?.Badge);
+        Assert.Null(ItemHighlightEvaluator.Evaluate(qualityOnly, UiItemPanelKind.Npc, settings));
         Assert.Equal("Salvage", ItemHighlightEvaluator.Evaluate(socketOnly, UiItemPanelKind.Npc, settings)?.Badge);
         Assert.Null(ItemHighlightEvaluator.Evaluate(plainNormal, UiItemPanelKind.Npc, settings));
     }
@@ -232,18 +233,21 @@ public sealed class ItemHighlightEvaluatorTests
     }
 
     [Fact]
-    public void SalvageRule_KeepsMinQualityAsPrimaryThresholdEvenAtZero()
+    public void SalvageRule_UsesMinSocketsAsPrimaryThreshold()
     {
         var settings = ItemHighlightSettings.CreateDefault();
         var salvage = settings.Rules.First(r => r.Id == "salvage");
 
         Assert.True(ItemHighlightEvaluator.TryAdjustPrimaryThreshold(salvage, -10));
         Assert.Equal(0, salvage.MinQuality);
-        Assert.Equal(1, salvage.MinSockets);
-        Assert.True(ItemHighlightEvaluator.TryGetPrimaryThreshold(salvage, out var thr));
-        Assert.Equal(0, thr);
+        Assert.Equal(0, salvage.MinSockets);
+        Assert.True(ItemHighlightEvaluator.TryGetPrimaryThreshold(salvage, out var zeroThreshold));
+        Assert.Equal(0, zeroThreshold);
 
         Assert.True(ItemHighlightEvaluator.TryAdjustPrimaryThreshold(salvage, 3));
-        Assert.Equal(3, salvage.MinQuality);
+        Assert.Equal(0, salvage.MinQuality);
+        Assert.Equal(3, salvage.MinSockets);
+        Assert.True(ItemHighlightEvaluator.TryGetPrimaryThreshold(salvage, out var thr));
+        Assert.Equal(3, thr);
     }
 }

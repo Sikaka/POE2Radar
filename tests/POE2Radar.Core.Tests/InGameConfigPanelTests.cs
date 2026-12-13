@@ -123,6 +123,11 @@ public sealed class InGameConfigPanelTests : IDisposable
             settings.ItemHighlight.Rules.First(r => r.Id == "ms-boots"), out var newThresh));
         Assert.Equal(15, newThresh);
 
+        Assert.True(ctrl.HandleAction("cfg:hl:thresh:salvage:+1"));
+        var salvage = settings.ItemHighlight.Rules.First(r => r.Id == "salvage");
+        Assert.Equal(0, salvage.MinQuality);
+        Assert.Equal(2, salvage.MinSockets);
+
         var prevColor = settings.ItemHighlight.Rules.First(r => r.Id == "ms-boots").Color;
         Assert.True(ctrl.HandleAction("cfg:hl:color:ms-boots"));
         Assert.NotEqual(prevColor, settings.ItemHighlight.Rules.First(r => r.Id == "ms-boots").Color);

@@ -43,7 +43,7 @@ public static class ItemHighlightEvaluator
         return null;
     }
 
-    /// <summary>Read the primary numeric threshold from the first mod clause (or MinQuality/MinSockets).</summary>
+    /// <summary>Read the primary numeric threshold from the first mod clause or socket filter.</summary>
     public static bool TryGetPrimaryThreshold(ItemHighlightRule? rule, out int threshold)
     {
         threshold = 0;
@@ -66,12 +66,12 @@ public static class ItemHighlightEvaluator
             }
         }
 
-        if (rule.MinQuality > 0 || rule.MatchAnyQualityOrSockets) { threshold = rule.MinQuality; return true; }
+        if (rule.MatchAnyQualityOrSockets) { threshold = rule.MinSockets; return true; }
         if (rule.MinSockets > 0) { threshold = rule.MinSockets; return true; }
         return false;
     }
 
-    /// <summary>Adjust numeric thresholds across all mod clauses (or MinQuality) by <paramref name="delta"/>.</summary>
+    /// <summary>Adjust numeric thresholds across all mod clauses or the socket filter by <paramref name="delta"/>.</summary>
     public static bool TryAdjustPrimaryThreshold(ItemHighlightRule? rule, int delta)
     {
         if (rule is null) return false;
@@ -113,9 +113,9 @@ public static class ItemHighlightEvaluator
             }
         }
 
-        if (rule.MinQuality > 0 || rule.MatchAnyQualityOrSockets)
+        if (rule.MatchAnyQualityOrSockets)
         {
-            rule.MinQuality = Math.Clamp(rule.MinQuality + delta, 0, 30);
+            rule.MinSockets = Math.Clamp(rule.MinSockets + delta, 0, 6);
             return true;
         }
 
