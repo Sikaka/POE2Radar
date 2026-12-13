@@ -257,6 +257,102 @@ public sealed class PricingHybridTests
         Assert.True(limiter.GetDelayUntilAllowed("search", DateTime.UtcNow) > TimeSpan.FromSeconds(30));
     }
 
+    [Fact]
+    public async Task RequestQuote_OnHttp400_DoesNotCacheNotFoundAndCanSucceedOnRetry()
+    {
+        var book = CreateTestPriceBook();
+        var searchRequests = 0;
+        var handler = new StubHttpMessageHandler(req =>
+        {
+            if (req.RequestUri?.AbsolutePath.Contains("/api/trade2/search/", StringComparison.Ordinal) == true)
+            {
+                if (Interlocked.Increment(ref searchRequests) == 1)
+                    return new HttpResponseMessage(HttpStatusCode.BadRequest);
+
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        """{"id":"q123","total":1,"result":["id1"]}""",
+                        Encoding.UTF8,
+                        "application/json"),
+                };
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    """{"result":[{"listing":{"price":{"amount":12,"currency":"exalted"}}}]}""",
+                    Encoding.UTF8,
+                    "application/json"),
+            };
+        });
+
+        using var pricer = new LiveTradePricer(book, handler, new TradeRateLimiter());
+        const string league = "Conquerors of Wraeclast";
+        const string name = "Tyranny's Grip";
+        const string baseType = "Ironhead Spear";
+
+        Assert.True(pricer.RequestQuote(league, name, baseType));
+
+        var retryQueued = false;
+        var retryDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (!retryQueued && DateTime.UtcNow < retryDeadline)
+        {
+            retryQueued = pricer.RequestQuote(league, name, baseType);
+            if (!retryQueued)
+                await Task.Delay(10);
+        }
+
+        Assert.True(retryQueued, "The HTTP 400 response should not leave a cached not-found quote.");
+        Assert.True(await WaitForAsync(
+            () => pricer.TryGetQuote(league, name, baseType, out var quote) && quote.Found,
+            TimeSpan.FromSeconds(5)));
+        Assert.Equal(2, searchRequests);
+    }
+
+    [Fact]
+    public async Task RequestQuote_OnHttp200WithEmptyResults_CachesNotFound()
+    {
+        var book = CreateTestPriceBook();
+        var searchRequests = 0;
+        var handler = new StubHttpMessageHandler(_ =>
+        {
+            Interlocked.Increment(ref searchRequests);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    """{"id":"qempty","total":0,"result":[]}""",
+                    Encoding.UTF8,
+                    "application/json"),
+            };
+        });
+
+        using var pricer = new LiveTradePricer(book, handler, new TradeRateLimiter());
+        const string league = "Conquerors of Wraeclast";
+        const string name = "Tyranny's Grip";
+        const string baseType = "Ironhead Spear";
+
+        Assert.True(pricer.RequestQuote(league, name, baseType));
+        Assert.True(await WaitForAsync(
+            () => pricer.TryGetQuote(league, name, baseType, out var quote) && !quote.Found,
+            TimeSpan.FromSeconds(5)));
+
+        Assert.False(pricer.RequestQuote(league, name, baseType));
+        Assert.Equal(1, searchRequests);
+    }
+
+    private static async Task<bool> WaitForAsync(Func<bool> condition, TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            if (condition()) return true;
+            await Task.Delay(10);
+        }
+
+        return condition();
+    }
+
     private sealed class StubHttpMessageHandler : HttpMessageHandler
     {
         private readonly Func<HttpRequestMessage, HttpResponseMessage> _responder;

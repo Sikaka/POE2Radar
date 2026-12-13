@@ -207,7 +207,6 @@ public sealed class LiveTradePricer : IDisposable
     private async Task<QueryOutcome> ExecuteQueryAsync(string league, string name, string? baseType, CancellationToken ct)
     {
         var failNoCache = new QueryOutcome(new LiveQuote(name, baseType, 0, 0, 0, DateTime.UtcNow, false), false);
-        var notFoundCache = new QueryOutcome(new LiveQuote(name, baseType, 0, 0, 0, DateTime.UtcNow, false), true);
 
         await WaitForBucketAsync("search", ct).ConfigureAwait(false);
 
@@ -223,13 +222,15 @@ public sealed class LiveTradePricer : IDisposable
         UpdateLimiter("search", searchRes);
 
         if ((int)searchRes.StatusCode == 429) return failNoCache;
-        if ((int)searchRes.StatusCode == 400) return notFoundCache;
+        if ((int)searchRes.StatusCode == 400) return failNoCache;
         if (!searchRes.IsSuccessStatusCode) return failNoCache;
 
         var searchJson = await searchRes.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         var searchDto = JsonSerializer.Deserialize<TradeSearchResponse>(searchJson, Json);
-        if (searchDto is null || string.IsNullOrWhiteSpace(searchDto.Id) || searchDto.Result is null || searchDto.Result.Count == 0)
-            return new QueryOutcome(new LiveQuote(name, baseType, 0, searchDto?.Total ?? 0, 0, DateTime.UtcNow, false), true);
+        if (searchDto is null || string.IsNullOrWhiteSpace(searchDto.Id) || searchDto.Result is null)
+            return failNoCache;
+        if (searchDto.Result.Count == 0)
+            return new QueryOutcome(new LiveQuote(name, baseType, 0, searchDto.Total, 0, DateTime.UtcNow, false), true);
 
         var ids = searchDto.Result.Take(10).ToArray();
         await WaitForBucketAsync("fetch", ct).ConfigureAwait(false);
