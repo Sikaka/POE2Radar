@@ -196,6 +196,9 @@ public sealed class RadarSettings
     // ── Hover price: chip beside the game's item tooltip (inventory/stash/vendor); stacks show per-unit + total. ──
     public HoverPriceSettings HoverPrice { get; set; } = new();
 
+    // ── Real-time GGG trade2 verification for hovered uniques and high-value ground uniques. ──
+    public LiveTradeSettings LiveTrade { get; set; } = new();
+
     // ── Runeshape-monolith reward overlay: value-coloured map icon + N badge + nearby reward panel. ──
     public MonolithSettings Monoliths { get; set; } = new();
 
@@ -496,6 +499,17 @@ public sealed class HoverPriceSettings
 {
     public bool Enabled { get; set; } = true;
     public double HighlightMinEx { get; set; } = 10.0;   // emphasize the chip when the (stack) value ≥ this many Exalted
+}
+
+/// <summary>Selective real-time GGG trade2 verification for hovered uniques and high-value ground
+/// uniques, rate-limited so the overlay stays compliant with API thresholds.</summary>
+public sealed class LiveTradeSettings
+{
+    public bool Enabled { get; set; } = true;
+    public bool VerifyHover { get; set; } = true;
+    public bool VerifyGroundHighValue { get; set; } = true;
+    public double AutoVerifyMinEx { get; set; } = 15.0;
+    public int CacheMinutes { get; set; } = 15;
 }
 
 /// <summary>

@@ -24,12 +24,19 @@ public sealed class RuneMonolithCatalog
 {
     private readonly List<Recipe> _recipes;
     private readonly Dictionary<int, string> _runeNames;
+    private readonly Dictionary<string, int> _runeIdxByName;
     private readonly Dictionary<long, int> _partialMinLevel; // (rune,pos1Based,size) → min area level offered
 
     private RuneMonolithCatalog(List<Recipe> recipes, Dictionary<int, string> runeNames, Dictionary<long, int> partial)
     {
         _recipes = recipes;
         _runeNames = runeNames;
+        _runeIdxByName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var kv in runeNames)
+        {
+            if (!string.IsNullOrWhiteSpace(kv.Value))
+                _runeIdxByName.TryAdd(kv.Value.Trim(), kv.Key);
+        }
         _partialMinLevel = partial;
     }
 
@@ -38,25 +45,35 @@ public sealed class RuneMonolithCatalog
     /// <summary>The display name of a rune by its Expedition2Runes row index (e.g. 12 → "Cyclonic").</summary>
     public string RuneName(int idx) => _runeNames.TryGetValue(idx, out var n) ? n : $"#{idx}";
 
+    /// <summary>Resolve a rune's Expedition2Runes row index from its display name (case-insensitive).</summary>
+    public bool TryFindRuneIndex(string? name, out int idx)
+    {
+        idx = -1;
+        return !string.IsNullOrWhiteSpace(name) && _runeIdxByName.TryGetValue(name.Trim(), out idx);
+    }
+
     /// <summary>One offered reward: its display name (for pricing via PriceBook.TryByName), reward stack
     /// count, recipe size, and the rune pattern (for tooltips). <paramref name="Name"/> is empty for the
     /// rare reward-less "description" recipes (e.g. dungeon keys) — those carry <paramref name="Description"/>.</summary>
     public readonly record struct Offer(string Name, int Count, int Size, string Runes, string Description);
 
-    /// <summary>The recipes a monolith offers. <paramref name="anchorIdx"/> &lt; 0 (and
-    /// <paramref name="isUnique"/> true) selects the anchor-less "all size&lt;=N" branch.
-    /// <paramref name="areaLevel"/> &lt;= 0 disables level gating (offers every tier).</summary>
+    /// <summary>The recipes a monolith offers. <paramref name="isUnique"/> selects the anchor-less
+    /// "all size&lt;=N" branch; an anchored monolith (<paramref name="isUnique"/> false) with an unresolved
+    /// anchor (<paramref name="anchorIdx"/> &lt; 0 or <paramref name="anchorPos"/> &lt; 0) returns no offers
+    /// instead of fabricating all recipes. <paramref name="areaLevel"/> &lt;= 0 disables level gating
+    /// (offers every tier).</summary>
     public List<Offer> Offers(int anchorIdx, int anchorPos, int holeCount, bool isUnique, int areaLevel)
     {
         var result = new List<Offer>();
         if (holeCount <= 0) return result;
+        if (!isUnique && (anchorIdx < 0 || anchorPos < 0)) return result;
 
         foreach (var rec in _recipes)
         {
             if (rec.size > holeCount) continue;
             if (areaLevel > 0 && rec.maxLevel > 0 && (areaLevel < rec.minLevel || areaLevel > rec.maxLevel)) continue;
 
-            if (isUnique || anchorIdx < 0)
+            if (isUnique)
             {
                 // Anchor-less monolith: the game's offer builder bypasses the anchor + partial gates.
                 result.Add(ToOffer(rec));
