@@ -651,7 +651,7 @@ public static class Poe2
     /// Its visibility gates Atlas reads. Validate with <c>--atlas-gates</c> while opening and closing the screen.</summary>
     public static class AtlasPanel
     {
-        public const int UiRootChildIndex = 23; // ✓ Steam 1.0: World title at child path 23.3.1
+        public const int UiRootChildIndex = 22; // ✓ 2026-12 patch: was 23 (Steam 1.0). Re-check with --atlas-gates.
         public const int ExpectedChildCount = 21; // Steam 1.0, World panel open
         public const int MapViewChildIndex = 0;
         public const int EndgameCanvasChildIndex = 6; // World child path 0.6, hidden on campaign tabs
