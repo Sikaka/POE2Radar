@@ -547,7 +547,7 @@ public sealed partial class Poe2Live
             var delta = (long)rowPtr - tableBase;
             sb.Append($" delta=0x{delta:X} ({delta}) delta%0x{Poe2.RuneStation.RuneStride:X}={delta % Poe2.RuneStation.RuneStride}");
             sb.Append($" delta/stride={(double)delta / Poe2.RuneStation.RuneStride:F2} (valid rows 0..{Poe2.RuneStation.RuneCount - 1})");
-            foreach (var stride in new[] { 0x60, 0x64, 0x68, 0x6c, 0x70, 0x78, 0x80 })
+            foreach (var stride in new[] { 0x60, 0x64, 0x68, 0x6c, 0x70, 0x78, 0x7c, 0x80, 0x88, 0x90 })
                 if (delta >= 0 && delta % stride == 0) sb.Append($" [fits stride 0x{stride:X} → idx {delta / stride}]");
         }
         // the first 0x80 bytes of the station, as 8-byte words, in case a field moved
