@@ -4,8 +4,8 @@ using System.Text.Json.Serialization;
 namespace POE2Radar.Overlay.Config;
 
 /// <summary>
-/// User-tweakable overlay settings, persisted as JSON next to the executable
-/// (<c>config/radar_settings.json</c>). Defaults reproduce the original hardcoded behavior exactly,
+/// User-tweakable overlay settings, persisted as JSON under %APPDATA%\POE2Radar
+/// (<c>config\radar_settings.json</c>; see <see cref="ConfigDirectory"/>). Defaults reproduce the original hardcoded behavior exactly,
 /// so a missing/partial file changes nothing. Calibration is saved live as hotkeys adjust it.
 /// </summary>
 public sealed class RadarSettings
@@ -215,11 +215,49 @@ public sealed class RadarSettings
         DefaultIgnoreCondition = JsonIgnoreCondition.Never,
     };
 
-    /// <summary>Config file path: a "config" directory next to the executable.</summary>
-    internal static string ConfigDirectory { get; } =
-        Environment.GetEnvironmentVariable("POE2RADAR_CONFIG_DIR") is { Length: > 0 } path && Path.IsPathFullyQualified(path)
-            ? path
-            : Path.Combine(AppContext.BaseDirectory, "config");
+    /// <summary>Config directory: <c>%APPDATA%\POE2Radar\config</c>, so settings survive unzipping a new
+    /// release into a fresh folder. <c>POE2RADAR_CONFIG_DIR</c> overrides it. On first use, a "config"
+    /// folder next to the executable (where older builds kept it) is copied over once.</summary>
+    internal static string ConfigDirectory { get; } = ResolveConfigDirectory();
+
+    private static string ResolveConfigDirectory()
+    {
+        if (Environment.GetEnvironmentVariable("POE2RADAR_CONFIG_DIR") is { Length: > 0 } env && Path.IsPathFullyQualified(env))
+            return env;
+        var legacy = Path.Combine(AppContext.BaseDirectory, "config");
+        var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        if (string.IsNullOrEmpty(appData)) return legacy;
+        var dir = Path.Combine(appData, "POE2Radar", "config");
+        try
+        {
+            if (!File.Exists(Path.Combine(dir, "radar_settings.json")) && Directory.Exists(legacy))
+            {
+                Directory.CreateDirectory(dir);
+                foreach (var f in Directory.GetFiles(legacy))
+                {
+                    var dest = Path.Combine(dir, Path.GetFileName(f));
+                    if (!File.Exists(dest)) File.Copy(f, dest);
+                }
+                Console.WriteLine($"Settings: copied {legacy} → {dir}");
+            }
+            return dir;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Settings: can't use {dir} ({ex.Message}); using {legacy}.");
+            return legacy;
+        }
+    }
+
+    /// <summary>Language for a first run (no settings file yet): Traditional Chinese when Windows'
+    /// display language is a Traditional Chinese one, English otherwise.</summary>
+    private static string DefaultLanguage()
+    {
+        var c = System.Globalization.CultureInfo.CurrentUICulture;
+        for (; !string.IsNullOrEmpty(c.Name); c = c.Parent)
+            if (c.Name is "zh-TW" or "zh-HK" or "zh-MO" or "zh-Hant") return "zh-TW";
+        return "en";
+    }
     public static string FilePath { get; } = Path.Combine(ConfigDirectory, "radar_settings.json");
 
     /// <summary>
@@ -232,7 +270,7 @@ public sealed class RadarSettings
         {
             if (!File.Exists(FilePath))
             {
-                var fresh = new RadarSettings();
+                var fresh = new RadarSettings { Language = DefaultLanguage() };
                 fresh.Save();
                 return fresh;
             }
