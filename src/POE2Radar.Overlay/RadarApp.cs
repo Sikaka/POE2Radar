@@ -1103,6 +1103,7 @@ public sealed class RadarApp : IDisposable
             _areaInstanceForApi = areaInstance; // for /api/tiles (read by _liveApi on the HTTP thread)
             _inGameStateForApi = inGameState;   // for /api/atlas + F10 route pick
             _areaHash = _liveRender.AreaHash(areaInstance);
+            _liveRender.SyncEntityCaches(areaInstance); // this reader never walks entities, so reset its caches on zone change
 
             player = _liveRender.PlayerGrid(localPlayer) ?? NumVec2.Zero;
             playerWorld = _liveRender.PlayerWorld(localPlayer);   // same Render read PlayerGrid uses; live each frame

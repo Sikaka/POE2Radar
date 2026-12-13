@@ -220,6 +220,18 @@ public sealed partial class Poe2Live
         return c != 0 && _reader.TryReadStruct<byte>(c + Poe2.PlayerComponent.Level, out var b) ? b : 0;
     }
 
+    /// <summary>Drops the per-entity component caches when the area instance changes. A cached component
+    /// address from the previous area can still be readable, so reads through it return a frozen position.
+    /// <see cref="Entities"/> calls this itself; an instance that reads the player without walking the
+    /// entity list (the overlay's render thread) must call it once per frame.</summary>
+    public void SyncEntityCaches(nint areaInstance)
+    {
+        if (areaInstance == _entCacheKey) return;
+        _renderAddr.Clear(); _lifeAddr.Clear(); _posAddr.Clear(); _ompAddr.Clear(); _chestAddr.Clear();
+        _category.Clear(); _meta.Clear(); _iconAddr.Clear(); _rarity.Clear(); _mods.Clear(); _itemIdent.Clear(); _idAt.Clear();
+        _entCacheKey = areaInstance;
+    }
+
     /// <summary>Player grid position (from the Render component's world position ÷ grid ratio).</summary>
     public System.Numerics.Vector2? PlayerGrid(nint localPlayer) => EntityGrid(localPlayer);
 
@@ -359,12 +371,7 @@ public sealed partial class Poe2Live
     /// </summary>
     public List<EntityDot> Entities(nint areaInstance, nint localPlayer = 0)
     {
-        if (areaInstance != _entCacheKey)
-        {
-            _renderAddr.Clear(); _lifeAddr.Clear(); _posAddr.Clear(); _ompAddr.Clear(); _chestAddr.Clear();
-            _category.Clear(); _meta.Clear(); _iconAddr.Clear(); _rarity.Clear(); _mods.Clear(); _itemIdent.Clear(); _idAt.Clear();
-            _entCacheKey = areaInstance;
-        }
+        SyncEntityCaches(areaInstance);
 
         var dots = new List<EntityDot>(256);
         var map = areaInstance + ResolveAwakeOffset(areaInstance, localPlayer);
