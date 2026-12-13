@@ -9,7 +9,7 @@ namespace POE2Radar.Overlay.Pricing;
 /// economy unit). <see cref="Quantity"/> is the listing count / trade volume — a confidence signal:
 /// low-volume rows are often mislisted (a 2-listing leveling unique priced at 5000 div).
 /// </summary>
-public readonly record struct PriceResult(string Name, double Exalted, int Quantity, string Category)
+public readonly record struct PriceResult(string Name, double Exalted, int Quantity, string Category, string? BaseType = null)
 {
     public bool LowConfidence(int minQty) => Quantity < minQty;
 }
@@ -77,6 +77,8 @@ public sealed class PriceBook
     // Atomically-swapped snapshots (volatile; lock-free reads on the tick/render thread).
     private volatile Dictionary<string, PricedItem> _byArt = new(StringComparer.OrdinalIgnoreCase);
     private volatile Dictionary<string, PricedItem> _byName = new(StringComparer.OrdinalIgnoreCase);
+    private volatile Dictionary<string, PricedItem> _byArtAndBase = new(StringComparer.OrdinalIgnoreCase);
+    private volatile Dictionary<string, PricedItem> _byNameAndBase = new(StringComparer.OrdinalIgnoreCase);
 
     private volatile bool _fetching;
     private DateTime _lastFetchUtc = DateTime.MinValue;
@@ -92,9 +94,9 @@ public sealed class PriceBook
     public string League => _league;
     public string Status { get; private set; } = "not started";
     public DateTime LastFetchUtc => _lastFetchUtc;
-    public int RefreshIntervalMinutes { get; set; } = 30;
+    public int RefreshIntervalMinutes { get; set; } = 15;
 
-    private sealed record PricedItem(string Name, double Exalted, int Quantity, string Category);
+    private sealed record PricedItem(string Name, double Exalted, int Quantity, string Category, string? BaseType = null);
 
     public PriceBook(string cachePath, string? leagueOverride = null)
     {
@@ -160,20 +162,138 @@ public sealed class PriceBook
         _ = Task.Run(FetchAsync);
     }
 
-    /// <summary>Look up a unique by its 2D-art basename (e.g. "Earthbound") — the in-game item read key.</summary>
-    public PriceResult? TryByArt(string? artBasename)
+    /// <summary>Composite lookup key pairing a primary identifier (item name or 2D-art basename) with its
+    /// base type so variant uniques (e.g. Runemastered/Runeforged vs base) stay distinct.</summary>
+    public static string CompositeKey(string primary, string baseType) => $"{primary.Trim()}|{baseType.Trim()}";
+
+    /// <summary>
+    /// Convert a poe.ninja stash unique primaryValue (in Divine Orbs) to Exalted Orbs.
+    /// Sub-divine uniques were converted into Divine by poe.ninja using that stash snapshot's own
+    /// core.rates.exalted, so multiplying back by snapshotExPerDiv avoids inflating them when the live
+    /// exchange rate diverges; uniques priced at &gt;= 1 Divine stay anchored to liveExPerDiv so
+    /// Format() preserves their Divine price accurately.
+    /// </summary>
+    public static double ConvertUniquePrimaryToExalted(double primaryValue, double snapshotExPerDiv, double liveExPerDiv)
     {
-        if (string.IsNullOrWhiteSpace(artBasename)) return null;
-        return _byArt.TryGetValue(artBasename.Trim(), out var p)
-            ? new PriceResult(p.Name, p.Exalted, p.Quantity, p.Category) : null;
+        if (primaryValue <= 0) return 0;
+        var rate = primaryValue >= 1.0
+            ? (liveExPerDiv > 0 ? liveExPerDiv : snapshotExPerDiv)
+            : (snapshotExPerDiv > 0 ? snapshotExPerDiv : liveExPerDiv);
+        return rate > 0 ? primaryValue * rate : 0;
     }
 
-    /// <summary>Look up any priced item (unique or currency) by display name.</summary>
-    public PriceResult? TryByName(string? name)
+    /// <summary>Look up a unique by its 2D-art basename (e.g. "Earthbound") and optional base type.</summary>
+    public PriceResult? TryByArt(string? artBasename, string? baseType = null)
+    {
+        if (string.IsNullOrWhiteSpace(artBasename)) return null;
+        var art = artBasename.Trim();
+        if (!string.IsNullOrWhiteSpace(baseType)
+            && _byArtAndBase.TryGetValue(CompositeKey(art, baseType), out var exact))
+            return new PriceResult(exact.Name, exact.Exalted, exact.Quantity, exact.Category, exact.BaseType);
+        return _byArt.TryGetValue(art, out var p)
+            ? new PriceResult(p.Name, p.Exalted, p.Quantity, p.Category, p.BaseType) : null;
+    }
+
+    /// <summary>Look up any priced item (unique or currency) by display name and optional base type.</summary>
+    public PriceResult? TryByName(string? name, string? baseType = null)
     {
         if (string.IsNullOrWhiteSpace(name)) return null;
-        return _byName.TryGetValue(Normalize(name), out var p)
-            ? new PriceResult(p.Name, p.Exalted, p.Quantity, p.Category) : null;
+        var norm = Normalize(name);
+        if (!string.IsNullOrWhiteSpace(baseType)
+            && _byNameAndBase.TryGetValue(CompositeKey(norm, baseType), out var exact))
+            return new PriceResult(exact.Name, exact.Exalted, exact.Quantity, exact.Category, exact.BaseType);
+        return _byName.TryGetValue(norm, out var p)
+            ? new PriceResult(p.Name, p.Exalted, p.Quantity, p.Category, p.BaseType) : null;
+    }
+
+    /// <summary>Override live Exalted conversion anchors directly (useful in deterministic tests).</summary>
+    public void SetRates(double exPerDivine, double exPerChaos)
+    {
+        if (exPerDivine > 0) ExPerDivine = exPerDivine;
+        if (exPerChaos > 0) ExPerChaos = exPerChaos;
+    }
+
+    private static readonly Dictionary<string, string> TradeCurrencyNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["alch"]            = "Orb of Alchemy",
+        ["regal"]           = "Regal Orb",
+        ["vaal"]            = "Vaal Orb",
+        ["aug"]             = "Orb of Augmentation",
+        ["transmute"]       = "Orb of Transmutation",
+        ["chance"]          = "Orb of Chance",
+        ["annul"]           = "Orb of Annulment",
+        ["mirror"]          = "Mirror of Kalandra",
+        ["gcp"]             = "Gemcutter's Prism",
+        ["bauble"]          = "Glassblower's Bauble",
+        ["artificer"]       = "Artificer's Orb",
+        ["artificers"]      = "Artificer's Orb",
+        ["greater-exalted"] = "Greater Exalted Orb",
+        ["perfect-exalted"] = "Perfect Exalted Orb",
+        ["greater-chaos"]   = "Greater Chaos Orb",
+        ["perfect-chaos"]   = "Perfect Chaos Orb",
+        ["fracturing"]      = "Fracturing Orb",
+        ["wisdom"]          = "Scroll of Wisdom",
+    };
+
+    /// <summary>Convert a GGG trade2 currency identifier (e.g. "chaos", "divine", "alch") to Exalted Orbs.</summary>
+    public bool TryCurrencyToExalted(string? tradeCurrencyId, out double exPerUnit)
+    {
+        exPerUnit = 0;
+        if (string.IsNullOrWhiteSpace(tradeCurrencyId)) return false;
+        var key = tradeCurrencyId.Trim().ToLowerInvariant();
+        if (key is "exalted" or "exa") { exPerUnit = 1.0; return true; }
+        if (key is "divine" or "div")
+        {
+            if (ExPerDivine <= 0) return false;
+            exPerUnit = ExPerDivine;
+            return true;
+        }
+        if (key == "chaos")
+        {
+            if (ExPerChaos <= 0) return false;
+            exPerUnit = ExPerChaos;
+            return true;
+        }
+        if (TradeCurrencyNames.TryGetValue(key, out var displayName)
+            && TryByName(displayName) is { Exalted: > 0 } mapped)
+        {
+            exPerUnit = mapped.Exalted;
+            return true;
+        }
+        if (TryByName(tradeCurrencyId) is { Exalted: > 0 } direct)
+        {
+            exPerUnit = direct.Exalted;
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>Load a single poe.ninja stash unique overview JSON payload directly into the book.</summary>
+    public bool LoadUniqueOverviewJson(string type, string json, double liveExPerDivine)
+    {
+        var data = JsonSerializer.Deserialize<NinjaOverview>(json, Json);
+        if (data?.Lines == null) return false;
+
+        if (liveExPerDivine > 0) ExPerDivine = liveExPerDivine;
+        var effectiveLiveRate = liveExPerDivine > 0 ? liveExPerDivine : ExPerDivine;
+        if (effectiveLiveRate <= 0 && data.Core?.Rates?.TryGetValue("exalted", out var sr) == true && sr > 0)
+        {
+            effectiveLiveRate = sr;
+            ExPerDivine = sr;
+        }
+
+        var byArt = new Dictionary<string, PricedItem>(_byArt, StringComparer.OrdinalIgnoreCase);
+        var byName = new Dictionary<string, PricedItem>(_byName, StringComparer.OrdinalIgnoreCase);
+        var byArtAndBase = new Dictionary<string, PricedItem>(_byArtAndBase, StringComparer.OrdinalIgnoreCase);
+        var byNameAndBase = new Dictionary<string, PricedItem>(_byNameAndBase, StringComparer.OrdinalIgnoreCase);
+
+        IngestUniqueOverview(type, data, effectiveLiveRate, byArt, byName, byArtAndBase, byNameAndBase);
+
+        _byArt = byArt;
+        _byName = byName;
+        _byArtAndBase = byArtAndBase;
+        _byNameAndBase = byNameAndBase;
+        return true;
     }
 
     /// <summary>Convert an Exalted value to a short display string in the largest sensible unit.</summary>
@@ -196,6 +316,8 @@ public sealed class PriceBook
 
             var byArt = new Dictionary<string, PricedItem>(StringComparer.OrdinalIgnoreCase);
             var byName = new Dictionary<string, PricedItem>(StringComparer.OrdinalIgnoreCase);
+            var byArtAndBase = new Dictionary<string, PricedItem>(StringComparer.OrdinalIgnoreCase);
+            var byNameAndBase = new Dictionary<string, PricedItem>(StringComparer.OrdinalIgnoreCase);
 
             // Rates default to "not yet known"; the first overview response that carries core.rates sets
             // them, and ApplyRates fixes ExPerDivine/ExPerChaos for the rest of the fetch + conversions.
@@ -204,12 +326,14 @@ public sealed class PriceBook
             foreach (var type in ExchangeTypes)
                 await FetchExchangeAsync(lg, type, byArt, byName, () => exPerDivine, r => exPerDivine = r).ConfigureAwait(false);
             foreach (var type in UniqueTypes)
-                await FetchUniquesAsync(lg, type, byArt, byName, () => exPerDivine, r => exPerDivine = r).ConfigureAwait(false);
+                await FetchUniquesAsync(lg, type, byArt, byName, byArtAndBase, byNameAndBase, () => exPerDivine, r => exPerDivine = r).ConfigureAwait(false);
 
             if (byArt.Count == 0 && byName.Count == 0) { Status = "fetch returned no rows"; return; }
 
             _byArt = byArt;
             _byName = byName;
+            _byArtAndBase = byArtAndBase;
+            _byNameAndBase = byNameAndBase;
             _league = league;
             _lastFetchUtc = DateTime.UtcNow;
             Status = $"loaded {byName.Count} by name + {byArt.Count} by art for '{league}'";
@@ -297,6 +421,7 @@ public sealed class PriceBook
 
     private async Task FetchUniquesAsync(string leagueEscaped, string type,
         Dictionary<string, PricedItem> byArt, Dictionary<string, PricedItem> byName,
+        Dictionary<string, PricedItem> byArtAndBase, Dictionary<string, PricedItem> byNameAndBase,
         Func<double> getRate, Action<double> setRate)
     {
         try
@@ -308,17 +433,40 @@ public sealed class PriceBook
             var rate = getRate();
             if (rate <= 0) return;
 
-            foreach (var ln in data.Lines)
-            {
-                if (string.IsNullOrWhiteSpace(ln.Name) || ln.PrimaryValue <= 0) continue;
-                var ex = ln.PrimaryValue * rate;
-                var item = new PricedItem(ln.Name.Trim(), ex, ln.ListingCount ?? 0, type);
-                Upsert(byName, Normalize(ln.Name), item);
-                var art = ArtBasenameFromIcon(ln.Icon);
-                if (art != null) Upsert(byArt, art, item, preferVolume: true);
-            }
+            IngestUniqueOverview(type, data, rate, byArt, byName, byArtAndBase, byNameAndBase);
         }
         catch { }
+    }
+
+    private static void IngestUniqueOverview(string type, NinjaOverview data, double liveExPerDivine,
+        Dictionary<string, PricedItem> byArt, Dictionary<string, PricedItem> byName,
+        Dictionary<string, PricedItem> byArtAndBase, Dictionary<string, PricedItem> byNameAndBase)
+    {
+        if (data.Lines == null) return;
+        var snapshotRate = data.Core?.Rates != null && data.Core.Rates.TryGetValue("exalted", out var sr) && sr > 0
+            ? sr : liveExPerDivine;
+
+        foreach (var ln in data.Lines)
+        {
+            if (string.IsNullOrWhiteSpace(ln.Name) || ln.PrimaryValue <= 0) continue;
+            var ex = ConvertUniquePrimaryToExalted(ln.PrimaryValue, snapshotRate, liveExPerDivine);
+            if (ex <= 0) continue;
+            var baseType = string.IsNullOrWhiteSpace(ln.BaseType) ? null : ln.BaseType.Trim();
+            var item = new PricedItem(ln.Name.Trim(), ex, ln.ListingCount ?? 0, type, baseType);
+            // Keep the most-traded base variant on the bare name/art fallback so low-listing Runemastered/
+            // Runeforged variants never overwrite the common drop's price; store exact base matches separately.
+            Upsert(byName, Normalize(ln.Name), item, preferVolume: true);
+            if (baseType != null)
+                Upsert(byNameAndBase, CompositeKey(ln.Name, baseType), item, preferVolume: true);
+
+            var art = ArtBasenameFromIcon(ln.Icon);
+            if (art != null)
+            {
+                Upsert(byArt, art, item, preferVolume: true);
+                if (baseType != null)
+                    Upsert(byArtAndBase, CompositeKey(art, baseType), item, preferVolume: true);
+            }
+        }
     }
 
     /// <summary>Insert/replace on a key collision. By NAME (unique keys) keep the higher value. By ART,
@@ -352,14 +500,19 @@ public sealed class PriceBook
 
     // ── disk cache ─────────────────────────────────────────────────────────────
 
+    private const int CurrentCacheSchemaVersion = 2;
+
     private sealed class CacheDto
     {
+        public int SchemaVersion { get; set; }
         public string League { get; set; } = "";
         public DateTime FetchedUtc { get; set; }
         public double ExPerDivine { get; set; }
         public double ExPerChaos { get; set; }
         public Dictionary<string, PricedItem> ByArt { get; set; } = new();
         public Dictionary<string, PricedItem> ByName { get; set; } = new();
+        public Dictionary<string, PricedItem> ByArtAndBase { get; set; } = new();
+        public Dictionary<string, PricedItem> ByNameAndBase { get; set; } = new();
     }
 
     private void TryLoadCache()
@@ -369,10 +522,17 @@ public sealed class PriceBook
             if (!File.Exists(_cachePath)) { Status = "no cache; will fetch"; return; }
             var dto = JsonSerializer.Deserialize<CacheDto>(File.ReadAllText(_cachePath), Json);
             if (dto == null) return;
+            if (dto.SchemaVersion < CurrentCacheSchemaVersion)
+            {
+                Status = "cache schema upgraded; will fetch";
+                return;
+            }
             // Honor a configured league: a cache for a different league shouldn't be used.
             if (_leagueOverride != null && !string.Equals(dto.League, _leagueOverride, StringComparison.OrdinalIgnoreCase)) return;
             _byArt = new Dictionary<string, PricedItem>(dto.ByArt, StringComparer.OrdinalIgnoreCase);
             _byName = new Dictionary<string, PricedItem>(dto.ByName, StringComparer.OrdinalIgnoreCase);
+            _byArtAndBase = new Dictionary<string, PricedItem>(dto.ByArtAndBase, StringComparer.OrdinalIgnoreCase);
+            _byNameAndBase = new Dictionary<string, PricedItem>(dto.ByNameAndBase, StringComparer.OrdinalIgnoreCase);
             _league = dto.League;
             _lastFetchUtc = dto.FetchedUtc;
             if (dto.ExPerDivine > 0) ExPerDivine = dto.ExPerDivine;
@@ -390,8 +550,10 @@ public sealed class PriceBook
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             var dto = new CacheDto
             {
+                SchemaVersion = CurrentCacheSchemaVersion,
                 League = _league, FetchedUtc = _lastFetchUtc, ExPerDivine = ExPerDivine, ExPerChaos = ExPerChaos,
                 ByArt = new(_byArt), ByName = new(_byName),
+                ByArtAndBase = new(_byArtAndBase), ByNameAndBase = new(_byNameAndBase),
             };
             File.WriteAllText(_cachePath, JsonSerializer.Serialize(dto, Json));
         }
@@ -431,6 +593,7 @@ public sealed class PriceBook
         // branch on ValueKind (uniques carry name/icon inline so their id is unused).
         public JsonElement Id { get; set; }
         public string? Name { get; set; }            // uniques: display name
+        public string? BaseType { get; set; }        // uniques: base item name (e.g. "Ironhead Spear")
         public string? Icon { get; set; }            // uniques: absolute art url
         public double PrimaryValue { get; set; }     // value in Divine Orbs (× rates.exalted → Exalted)
         public double? VolumePrimaryValue { get; set; } // exchange: trade volume (confidence)

@@ -502,15 +502,30 @@ public sealed partial class Poe2Live
         var rowPtr = Ptr(station + Poe2.RuneStation.AnchorRef);
         if (rowPtr == 0) return new MonolithState(true, holes, -1, -1, true, collected); // anchor-less → "unique"
 
-        // anchor rune index = (rowPtr − tableBase)/RuneStride; tableBase is per-area (deref holder+0x28).
-        var holder = Ptr(station + Poe2.RuneStation.AnchorHolder);
-        var p1 = Ptr(holder + 0x28);
-        if (p1 == 0 || !_reader.TryReadStruct<long>(p1, out var tableBase) || tableBase == 0)
-            return new MonolithState(true, holes, -1, pos, false, collected); // station ok, anchor decode failed
-        var delta = (long)rowPtr - tableBase;
-        var idx = (delta >= 0 && delta % Poe2.RuneStation.RuneStride == 0)
-            ? (int)(delta / Poe2.RuneStation.RuneStride) : -1;
-        if (idx < 0 || idx >= Poe2.RuneStation.RuneCount) idx = -1;
+        // Resolve via the Expedition2Runes row's UTF-16 display name first so row-stride drift
+        // doesn't break anchor detection; fall back to table-base + RuneStride arithmetic if needed.
+        var idx = -1;
+        var namePtr = Ptr(rowPtr + Poe2.RuneStation.RowNamePtr);
+        if (namePtr != 0)
+        {
+            var runeName = _reader.ReadStringUtf16(namePtr, 64);
+            if (RuneMonolithCatalog.Instance.TryFindRuneIndex(runeName, out var byName))
+                idx = byName;
+        }
+
+        if (idx < 0)
+        {
+            // anchor rune index = (rowPtr − tableBase)/RuneStride; tableBase is per-area (deref holder+0x28).
+            var holder = Ptr(station + Poe2.RuneStation.AnchorHolder);
+            var p1 = Ptr(holder + 0x28);
+            if (p1 != 0 && _reader.TryReadStruct<long>(p1, out var tableBase) && tableBase != 0)
+            {
+                var delta = (long)rowPtr - tableBase;
+                if (delta >= 0 && delta % Poe2.RuneStation.RuneStride == 0)
+                    idx = (int)(delta / Poe2.RuneStation.RuneStride);
+                if (idx < 0 || idx >= Poe2.RuneStation.RuneCount) idx = -1;
+            }
+        }
         return new MonolithState(true, holes, idx, pos, false, collected);
     }
 
@@ -1264,9 +1279,16 @@ public sealed partial class Poe2Live
     /// item-entity link is needed) and reads the live rect via <see cref="TryUiElementRect"/>. Empty when not
     /// in game or no items are on the ground. Bounded by <paramref name="maxNodes"/>. Allocates a fresh
     /// list/queue/set per call → meant to run THROTTLED on the world thread, not per frame.</summary>
-    public List<(nint El, string Text)> ScanLootLabels(nint inGameState, int maxNodes = 20000)
+    /// <summary>One visible ground loot tag element along with its first line (item name) and optional
+    /// second line (item base type on identified rares/uniques).</summary>
+    public readonly record struct LootLabel(nint El, string Text, string? SecondLine);
+
+    /// <summary>Scan the world-anchored loot-tag layer (<see cref="Poe2Offsets.GroundLabels"/>) for visible
+    /// ground-item labels, returning each label element + its trimmed first line of text (and second line
+    /// when present, such as the base type under an identified unique name).</summary>
+    public List<LootLabel> ScanLootLabelsWithBase(nint inGameState, int maxNodes = 20000)
     {
-        var result = new List<(nint, string)>();
+        var result = new List<LootLabel>();
         var container = ResolveGroundLabelContainer(inGameState);
         if (container == 0) return result;
         const uint visBit = 1u << Poe2.UiElement.FlagVisibleBit;
@@ -1292,8 +1314,26 @@ public sealed partial class Poe2Live
             if (text.Length < 2) continue;
             var nl = text.IndexOf('\n');
             var firstLine = (nl >= 0 ? text[..nl] : text).Trim();
-            if (firstLine.Length >= 2) result.Add((el, firstLine));
+            if (firstLine.Length < 2) continue;
+
+            string? secondLine = null;
+            if (nl >= 0)
+            {
+                var rest = text.AsSpan(nl + 1);
+                var nl2 = rest.IndexOf('\n');
+                var rawSecond = (nl2 >= 0 ? rest[..nl2] : rest).Trim();
+                if (rawSecond.Length >= 2) secondLine = rawSecond.ToString();
+            }
+            result.Add(new LootLabel(el, firstLine, secondLine));
         }
+        return result;
+    }
+
+    public List<(nint El, string Text)> ScanLootLabels(nint inGameState, int maxNodes = 20000)
+    {
+        var tags = ScanLootLabelsWithBase(inGameState, maxNodes);
+        var result = new List<(nint, string)>(tags.Count);
+        foreach (var tag in tags) result.Add((tag.El, tag.Text));
         return result;
     }
 

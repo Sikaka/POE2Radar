@@ -51,6 +51,7 @@ public sealed class RadarApp : IDisposable
     private readonly LandmarkStore _landmarkStore;
     private readonly ModCatalog _modCatalog;
     private readonly Pricing.PriceBook _priceBook;
+    private readonly Pricing.LiveTradePricer _liveTrade;
     private int _landmarkGen;
     private int _displayRulesGen;
     private int _landmarkStoreGen;
@@ -551,6 +552,10 @@ public sealed class RadarApp : IDisposable
         _landmarkStoreGen = _landmarkStore.Generation;
         _modCatalog = new ModCatalog(Path.Combine(ConfigDir, "known_mods.json"));
         _priceBook = new Pricing.PriceBook(Path.Combine(ConfigDir, "price_cache.json"), _settings.GroundItems.League);
+        _liveTrade = new Pricing.LiveTradePricer(_priceBook)
+        {
+            CacheMinutes = Math.Clamp(_settings.LiveTrade.CacheMinutes, 1, 120),
+        };
         Console.WriteLine($"Hidden entities: {_hidden.Count} pattern(s); display rules: {_displayRules.Count}; known mods: {_modCatalog.Count}");
         _api = new ApiServer(() => _state, _settings, GetNavSelection, ToggleNavTarget, ClearNavSelection,
                              _hidden, _displayRules, _landmarkStore, CurrentTilePaths, () => _modCatalog.All, PricesJson, AtlasJson, SetAtlasSelection,
@@ -585,6 +590,14 @@ public sealed class RadarApp : IDisposable
         exPerChaos = _priceBook.ExPerChaos,
         lastFetchUtc = _priceBook.LastFetchUtc,
         status = _priceBook.Status,
+        liveTrade = new
+        {
+            enabled = _settings.LiveTrade.Enabled,
+            status = _liveTrade.Status,
+            cached = _liveTrade.CachedCount,
+            queued = _liveTrade.QueuedCount,
+            rateLimit = _liveTrade.RateLimitSummary,
+        },
     };
 
     private object VersionJson()
@@ -888,7 +901,7 @@ public sealed class RadarApp : IDisposable
             // Uniques key off art (each has its own icon; an unID unique's name is hidden); everything else
             // keys off the base-type name (currency/omen tiers share one art). Same logic as BuildItemLabels.
             var pr = r.Rarity == Poe2Live.Rarity.Unique
-                ? _priceBook.TryByArt(r.Art)
+                ? _priceBook.TryByArt(r.Art, r.Name)
                 : (r.Name is { Length: > 0 } nm ? _priceBook.TryByName(nm) : null);
             if (pr is not { } p) continue;                       // unknown reward → no label
             var text = _priceBook.Format(p.Exalted);
@@ -933,7 +946,7 @@ public sealed class RadarApp : IDisposable
         if (now < _nextLootScanUtc) return;   // between scans: keep the last published specs (render re-reads rects live)
         _nextLootScanUtc = now.AddMilliseconds(LootScanThrottleMs);
 
-        var tags = _live.ScanLootLabels(inGameState);
+        var tags = _live.ScanLootLabelsWithBase(inGameState);
         if (tags.Count == 0)
         {
             if (!ReferenceEquals(_lootTags, LootTagRender.Empty)) _lootTags = LootTagRender.Empty;
@@ -942,21 +955,27 @@ public sealed class RadarApp : IDisposable
 
         var specs = new List<LootTagSpec>();
         var seen = new HashSet<nint>();
-        foreach (var (el, text) in tags)
+        foreach (var tag in tags)
         {
-            if (!seen.Add(el)) continue;
-            // The tag's text is the item name; stacks may read "5x Chaos Orb" — try the raw line, then the
-            // count-stripped name. Uniques are indexed by name too, so identified-unique tags resolve here.
-            var pr = _priceBook.TryByName(text) ?? _priceBook.TryByName(StripCount(text));
+            if (!seen.Add(tag.El)) continue;
+            // The tag's first line is the item name (with optional second-line base type for uniques);
+            // stacks may read "5x Chaos Orb" — try raw text, then count-stripped name.
+            var pr = _priceBook.TryByName(tag.Text, tag.SecondLine)
+                  ?? _priceBook.TryByName(StripCount(tag.Text), tag.SecondLine);
             if (pr is not { } p) continue;
             var group = CategoryGroup(p.Category);
             if (!enabled.Contains(group)) continue;          // category group toggled off
-            if (p.Exalted < GroundFloor(group)) continue;    // below this bucket's value floor
+
+            var (ex, qty, isLive) = group == "Uniques"
+                ? ResolveLiveGroundUniquePrice(p, tag.SecondLine)
+                : (p.Exalted, p.Quantity, false);
+            if (ex < GroundFloor(group)) continue;           // below this bucket's value floor
+
             // Low-listing confidence: a price backed by fewer than MinQuantity live listings is flagged
             // with a "?" rather than hidden (0 volume = no data, not low confidence — see LowConfidence).
-            var value = _priceBook.Format(p.Exalted);
-            if (LowConfidence(p.Quantity)) value += " ?";
-            specs.Add(new LootTagSpec(el, text, value, p.Exalted >= cfg.HighlightMinEx));
+            var value = _priceBook.Format(ex) + (isLive ? "*" : "");
+            if (LowConfidence(qty)) value += " ?";
+            specs.Add(new LootTagSpec(tag.El, tag.Text, value, ex >= cfg.HighlightMinEx));
         }
         _lootTags = specs.Count > 0 ? new LootTagRender(specs) : LootTagRender.Empty;
     }
@@ -984,20 +1003,48 @@ public sealed class RadarApp : IDisposable
         var hov = _live.ReadHoveredItem(inGameState, _window.Width, _window.Height, cx, cy);
         if (hov is not { } h) { _hoverPrice = null; return; }
 
-        // Uniques key off art (each has its own icon, and an unID unique's name is hidden); the rest off name.
+        // Uniques key off art + base type (handles Runemastered/Runeforged variants and unID drops); the rest off name.
         var isUnique = h.Rarity == Poe2Live.Rarity.Unique;
-        var pr = isUnique ? _priceBook.TryByArt(h.Art)
+        var pr = isUnique ? _priceBook.TryByArt(h.Art, h.Name)
                           : (h.Name is { Length: > 0 } nm ? _priceBook.TryByName(nm) : null);
         if (pr is not { } p) { _hoverPrice = null; return; }
 
-        // Anchored to the item icon (small slot), so keep it to two short lines: the headline stack TOTAL,
-        // and a per-unit breakdown beneath it for stacks (empty for singles). Both stay narrow so they line up.
+        var ex = p.Exalted;
+        var qty = p.Quantity;
         var stack = h.Stack > 1 ? h.Stack : 1;
-        var text = _priceBook.Format(p.Exalted * stack);
-        var sub = stack > 1 ? $"{stack} × {_priceBook.Format(p.Exalted)}" : "";
+        var sub = stack > 1 ? $"{stack} × {_priceBook.Format(ex)}" : "";
+
+        if (isUnique && _settings.LiveTrade.Enabled && _settings.LiveTrade.VerifyHover)
+        {
+            var league = _priceBook.League;
+            if (!string.IsNullOrEmpty(league))
+            {
+                var baseType = !string.IsNullOrWhiteSpace(h.Name) ? h.Name : p.BaseType;
+                if (_liveTrade.TryGetQuote(league, p.Name, baseType, out var live))
+                {
+                    if (live.Found && live.Exalted > 0)
+                    {
+                        ex = live.Exalted;
+                        qty = live.TotalListings;
+                        sub = stack > 1
+                            ? $"{stack} × {_priceBook.Format(ex)} · live"
+                            : $"live ({live.TotalListings})";
+                    }
+                }
+                else
+                {
+                    _liveTrade.RequestQuote(league, p.Name, baseType, highPriority: true);
+                    if (stack <= 1) sub = "live...";
+                }
+            }
+        }
+
+        // Anchored to the item icon (small slot), so keep it to two short lines: the headline stack TOTAL,
+        // and a per-unit breakdown beneath it for stacks or live verification status.
+        var text = _priceBook.Format(ex * stack);
         // Same low-listing "?" confidence flag as the ground overlay (shared MinQuantity threshold).
-        if (LowConfidence(p.Quantity)) text += " ?";
-        var highlight = p.Exalted * stack >= cfg.HighlightMinEx;
+        if (LowConfidence(qty)) text += " ?";
+        var highlight = ex * stack >= cfg.HighlightMinEx;
 
         _hoverPrice = new HoverPriceRender(new HoverPriceSpec(
             h.BoxX, h.BoxY, h.BoxW, h.BoxH, text, sub, highlight));
@@ -1610,23 +1657,47 @@ public sealed class RadarApp : IDisposable
             // UpdateLootTags instead, so skip it here to avoid a double label.
             if (cfg.AnchorValuesToTags && !(isUnique && !e.ItemIdentified)) continue;
             var lookup = isUnique
-                ? _priceBook.TryByArt(e.ItemArt)
+                ? _priceBook.TryByArt(e.ItemArt, e.ItemName)
                 : (e.ItemName is { Length: > 0 } nm ? _priceBook.TryByName(nm) : null);
             if (lookup is not { } pr) continue;
             var group = CategoryGroup(pr.Category);
             if (!enabled.Contains(group)) continue;                 // category group toggled off
-            if (pr.Exalted < GroundFloor(group)) continue;          // below this bucket's value floor (Unique/Currency/Other)
+
+            var (ex, qty, isLive) = isUnique
+                ? ResolveLiveGroundUniquePrice(pr, e.ItemName)
+                : (pr.Exalted, pr.Quantity, false);
+            if (ex < GroundFloor(group)) continue;          // below this bucket's value floor (Unique/Currency/Other)
             if (!_live.TryBarComponents(e.Address, out var render, out _)) continue;
             // Reveal the NAME only for an UNIDENTIFIED unique (the game's tag hides it). Everything else —
             // identified uniques, currency, runes, essences, … — draws a value-only chip over the drop.
             var showName = isUnique && !e.ItemIdentified;
             // Low-listing confidence: flag a price backed by a positive-but-sub-threshold listing count
             // with a "?" rather than hiding it (see LowConfidence — 0 volume = no data, still trusted).
-            var value = _priceBook.Format(pr.Exalted);
-            if (LowConfidence(pr.Quantity)) value += " ?";
-            labels.Add(new ItemLabelSpec(render, pr.Name, value, pr.Exalted >= cfg.HighlightMinEx, ShowName: showName));
+            var value = _priceBook.Format(ex) + (isLive ? "*" : "");
+            if (LowConfidence(qty)) value += " ?";
+            labels.Add(new ItemLabelSpec(render, pr.Name, value, ex >= cfg.HighlightMinEx, ShowName: showName));
         }
         return labels;
+    }
+
+    /// <summary>Overlay a live GGG trade2 quote onto a ground unique when cached, or enqueue a normal-priority
+    /// background verification if the poe.ninja estimate clears <see cref="LiveTradeSettings.AutoVerifyMinEx"/>.</summary>
+    private (double Exalted, int Quantity, bool IsLive) ResolveLiveGroundUniquePrice(Pricing.PriceResult p, string? baseType)
+    {
+        var ex = p.Exalted;
+        var qty = p.Quantity;
+        if (!_settings.LiveTrade.Enabled || !_settings.LiveTrade.VerifyGroundHighValue)
+            return (ex, qty, false);
+
+        var league = _priceBook.League;
+        if (string.IsNullOrEmpty(league)) return (ex, qty, false);
+        var resolvedBase = !string.IsNullOrWhiteSpace(baseType) ? baseType : p.BaseType;
+        if (_liveTrade.TryGetQuote(league, p.Name, resolvedBase, out var live))
+            return live.Found && live.Exalted > 0 ? (live.Exalted, live.TotalListings, true) : (ex, qty, false);
+
+        if (p.Exalted >= _settings.LiveTrade.AutoVerifyMinEx)
+            _liveTrade.RequestQuote(league, p.Name, resolvedBase, highPriority: false);
+        return (ex, qty, false);
     }
 
     /// <summary>Map a PriceBook category (the poe.ninja overview TYPE string — "Currency", "UniqueWeapons",
@@ -2835,6 +2906,7 @@ public sealed class RadarApp : IDisposable
         _shutdown = true;
         _worldThread?.Join(1000);   // let the background world loop observe _shutdown and exit
         _modCatalog.Flush(); // persist any mods seen since the last debounced write
+        _liveTrade.Dispose();
         _replanner.Dispose();
         _api.Dispose();
         _renderer.Dispose();
