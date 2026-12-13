@@ -3860,6 +3860,7 @@ static int RunMonolith(ProcessHandle process, MemoryReader reader)
             : m.AnchorIdx >= 0 ? $"anchor={catalog.RuneName(m.AnchorIdx)} (idx {m.AnchorIdx}) @ hole {m.AnchorPos + 1}"
             : "anchor decode FAILED";
         Console.WriteLine($"   ✓ N={m.HoleCount} holes   {kind}   collected={m.Collected}");
+        Console.WriteLine($"   raw: {live.DescribeMonolithAnchor(device)}");
 
         var offers = catalog.Offers(m.AnchorIdx, m.AnchorPos, m.HoleCount, m.IsUnique, areaLevel);
         Console.WriteLine($"   offers {offers.Count} recipe(s):");

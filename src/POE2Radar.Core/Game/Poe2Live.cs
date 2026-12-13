@@ -514,6 +514,49 @@ public sealed partial class Poe2Live
         return new MonolithState(true, holes, idx, pos, false, collected);
     }
 
+    /// <summary>Diagnostics for <see cref="ReadMonolith"/>: the raw pointers and numbers behind the anchor
+    /// decode, so a failed decode can be explained from a user's machine (Research <c>--monolith</c>).</summary>
+    public string DescribeMonolithAnchor(nint device)
+    {
+        var sm = ResolveComponent(device, "StateMachine");
+        if (sm == 0) return "StateMachine component not found";
+        var first = Ptr(sm + Poe2.StateMachine.ListenerVec);
+        _reader.TryReadStruct<nint>(sm + Poe2.StateMachine.ListenerVec + 8, out var last);
+        var n = first == 0 ? 0 : ((long)last - first) / 8;
+        nint station = 0;
+        for (long i = 0; i < n && i < 256; i++)
+        {
+            var node = Ptr(first + (nint)(i * 8));
+            var sub = node == 0 ? 0 : Ptr(node);
+            if (sub == 0) continue;
+            var cand = sub - Poe2.RuneStation.ListenerSub;
+            if (Ptr(cand + Poe2.RuneStation.Owner) == device) { station = cand; break; }
+        }
+        if (station == 0) return $"station not found (listeners={n})";
+
+        var sb = new System.Text.StringBuilder();
+        sb.Append($"station=0x{station:X}");
+        var rowPtr = Ptr(station + Poe2.RuneStation.AnchorRef);
+        var holder = Ptr(station + Poe2.RuneStation.AnchorHolder);
+        var p1 = holder == 0 ? 0 : Ptr(holder + 0x28);
+        long tableBase = 0;
+        if (p1 != 0) _reader.TryReadStruct<long>(p1, out tableBase);
+        sb.Append($" rowPtr=0x{rowPtr:X} holder=0x{holder:X} p1=0x{p1:X} tableBase=0x{tableBase:X}");
+        if (rowPtr != 0 && tableBase != 0)
+        {
+            var delta = (long)rowPtr - tableBase;
+            sb.Append($" delta=0x{delta:X} ({delta}) delta%0x{Poe2.RuneStation.RuneStride:X}={delta % Poe2.RuneStation.RuneStride}");
+            sb.Append($" delta/stride={(double)delta / Poe2.RuneStation.RuneStride:F2} (valid rows 0..{Poe2.RuneStation.RuneCount - 1})");
+            foreach (var stride in new[] { 0x60, 0x64, 0x68, 0x6c, 0x70, 0x78, 0x80 })
+                if (delta >= 0 && delta % stride == 0) sb.Append($" [fits stride 0x{stride:X} → idx {delta / stride}]");
+        }
+        // the first 0x80 bytes of the station, as 8-byte words, in case a field moved
+        sb.Append("\n      station words:");
+        for (int off = 0; off < 0x80; off += 8)
+            if (_reader.TryReadStruct<long>(station + off, out var w)) sb.Append($" +{off:X2}={w:X}");
+        return sb.ToString();
+    }
+
     private Rarity ReadRarity(nint entity)
     {
         // Rarity is fixed at spawn — read it once per entity and cache the value (not just the addr).
