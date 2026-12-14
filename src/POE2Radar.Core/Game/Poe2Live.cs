@@ -283,7 +283,13 @@ public sealed partial class Poe2Live
     // from each real pool) stay out of reach — we heal a slide, we don't hunt blindly.
     private int ResolveVitalOffset(nint lifeComp, int configured)
     {
-        if (_reader.TryReadStruct<VitalStruct>(lifeComp + configured, out var v) && v.LooksValid())
+        // Judge the configured slot by Max + reservation only — Current can legitimately exceed Max for a
+        // while (seen: 2879/1952 on a map with a max-life modifier). Rejecting on that relocated Health
+        // 4 bytes off for the whole session, which read every monster as 0/Max (live packs hidden, corpses
+        // drawn as live 0/0 dots) and the player at 0% HP.
+        if (_reader.TryReadStruct<VitalStruct>(lifeComp + configured, out var v) &&
+            v.Max is > 0 and <= 10_000_000 && v.ReservedFlat >= 0 && v.ReservedFlat <= v.Max &&
+            v.ReservedFraction is >= 0 and <= 10000)
             return configured;
         int best = -1, bestDist = int.MaxValue;
         for (var off = Math.Max(0x80, configured - 0x18); off <= configured + 0x30; off += 4)
