@@ -384,6 +384,7 @@ public sealed partial class Poe2Live
         _entVisited.Clear();
         _modReadBudget = ModReadBudgetPerPass;
         _itemReadBudget = ItemReadBudgetPerPass;
+        _awakeIds.Clear();
         while (_entQueue.Count > 0 && _entVisited.Count < 200000)
         {
             var node = _entQueue.Dequeue();
@@ -409,9 +410,81 @@ public sealed partial class Poe2Live
             // positions). Re-resolves fresh below.
             if (_idAt.TryGetValue(entity, out var prevId) && prevId != id) EvictEntity(entity);
             _idAt[entity] = id;
+            _awakeIds.Add(id);
 
+            if (BuildDot(id, entity) is { } dot) dots.Add(dot);
+        }
+
+        // Far monsters: the game moves entities outside the player's activity bubble (~150 grid) into a
+        // second "sleeping" std::map, so the awake walk alone only shows packs once you're on top of them.
+        ScanSleeping(areaInstance);
+        foreach (var (id, entity) in _sleepMonsters)
+        {
+            if (_awakeIds.Contains(id)) continue; // woke up — already drawn from the awake map
+            // Freed or recycled since the last scan? Its id field no longer matches.
+            if (!_reader.TryReadStruct<uint>(entity + Poe2.Entity.Id, out var liveId) || liveId != id) continue;
+            if (BuildDot(id, entity) is { } dot) dots.Add(dot);
+        }
+        return dots;
+    }
+
+    private readonly HashSet<uint> _awakeIds = new();
+    private readonly List<(uint id, nint entity)> _sleepMonsters = new();
+    private nint _sleepScanArea;
+    private long _sleepScanAt;
+    private const int SleepScanIntervalMs = 500;
+    // The sleeping map is mostly doodads (~10k+ per map); categorizing each costs a metadata read once.
+    // Bound new categorizations per scan so entering a zone doesn't stall the world tick.
+    private const int SleepCategorizeBudget = 1500;
+
+    /// <summary>Refresh the list of monsters in the sleeping entity map (every <see cref="SleepScanIntervalMs"/>,
+    /// sooner while the first-time categorization is still catching up).</summary>
+    private void ScanSleeping(nint areaInstance)
+    {
+        var now = Environment.TickCount64;
+        if (areaInstance == _sleepScanArea && now < _sleepScanAt) return;
+        _sleepScanArea = areaInstance;
+        _sleepScanAt = now + SleepScanIntervalMs;
+        _sleepMonsters.Clear();
+
+        var map = areaInstance + AwakeOffset + (Poe2.AreaInstance.SleepingEntities - Poe2.AreaInstance.AwakeEntities);
+        var head = Ptr(map);
+        _reader.TryReadStruct<int>(map + 8, out var size);
+        if (head == 0 || size <= 0 || size > 100000) return;
+
+        var budget = SleepCategorizeBudget;
+        _entQueue.Clear(); _entQueue.Enqueue(Ptr(head + Poe2.StdMapNode.Parent));
+        _entVisited.Clear();
+        while (_entQueue.Count > 0 && _entVisited.Count < 200000)
+        {
+            var node = _entQueue.Dequeue();
+            if (node == 0 || node == head || !_entVisited.Add(node)) continue;
+            if (_reader.TryReadBytes(node, _nodeBuf) < _nodeBuf.Length) continue;
+            if (_nodeBuf[Poe2.StdMapNode.IsNil] != 0) continue;
+
+            var id = BitConverter.ToUInt32(_nodeBuf, Poe2.StdMapNode.KeyId);
+            var entity = (nint)BitConverter.ToInt64(_nodeBuf, Poe2.StdMapNode.ValueEntityPtr);
+            _entQueue.Enqueue((nint)BitConverter.ToInt64(_nodeBuf, Poe2.StdMapNode.Left));
+            _entQueue.Enqueue((nint)BitConverter.ToInt64(_nodeBuf, Poe2.StdMapNode.Right));
+            if (entity == 0 || id >= Poe2.EntityList.VisualIdThreshold) continue;
+
+            if (_idAt.TryGetValue(entity, out var prevId) && prevId != id) EvictEntity(entity);
+            _idAt[entity] = id;
+            if (!_category.ContainsKey(entity))
+            {
+                if (budget <= 0) { _sleepScanAt = now + 50; continue; } // finish categorizing next tick
+                budget--;
+            }
+            if (Categorize(entity) == EntityCategory.Monster) _sleepMonsters.Add((id, entity));
+        }
+    }
+
+    /// <summary>Read one entity's position and per-category state into a dot (null if it has no position).</summary>
+    private EntityDot? BuildDot(uint id, nint entity)
+    {
+        {
             var world = EntityWorld(entity);
-            if (world is not { } wv) continue;
+            if (world is not { } wv) return null;
             var g = new System.Numerics.Vector2(wv.X / Poe2.WorldToGridRatio, wv.Y / Poe2.WorldToGridRatio);
 
             var cat = Categorize(entity);
@@ -431,10 +504,9 @@ public sealed partial class Poe2Live
                 (rarity, itemArt, itemIdentified, itemName) = ReadItemIdentity(entity);
 
             var (poi, iconComplete) = ReadIcon(entity);
-            dots.Add(new EntityDot(id, entity, g, wv, cat, meta, hpCur, hpMax,
-                poi, ReadReaction(entity), rarity, opened, iconComplete, mods, itemArt, itemIdentified, itemName));
+            return new EntityDot(id, entity, g, wv, cat, meta, hpCur, hpMax,
+                poi, ReadReaction(entity), rarity, opened, iconComplete, mods, itemArt, itemIdentified, itemName);
         }
-        return dots;
     }
 
     /// <summary>Drop every frozen per-entity cache entry for an address whose occupant has changed
