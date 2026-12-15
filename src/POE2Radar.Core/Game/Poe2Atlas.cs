@@ -47,6 +47,8 @@ public sealed class Poe2Atlas
     /// content like a boss modifier isn't reachable; this is the map TYPE's inherent class.)</summary>
     public static string Classify(string code)
     {
+        // The Jade Isles keeps a Citadel internal ID but belongs to the boss-map filter.
+        if (code == "MapUberBoss_JadeCitadel") return "Boss";
         if (code.Contains("Citadel", StringComparison.Ordinal)) return "Citadel";
         if (code.Contains("UberBoss", StringComparison.Ordinal)) return "Boss";
         if (code.Contains("HildaCampsite", StringComparison.Ordinal) || code.Contains("Wildwood", StringComparison.Ordinal)) return "Unique";
@@ -413,7 +415,7 @@ public sealed class Poe2Atlas
         }
         if (matched < 8) { Invalidate(); return false; }          // canvas no longer the node container
         AllTagsResolved = allCached;   // true once every node's tags are cached (seed defaults only then)
-        EnsureGraph();                 // (re)read the connection-edge vector once per canvas (cached)
+        EnsureGraph(outNodes);         // (re)read the connection-edge vector once per canvas (cached)
         return true;
     }
 
@@ -450,35 +452,57 @@ public sealed class Poe2Atlas
     /// <c>{ int unknown; StdTuple2D&lt;int&gt; source@+0x04; StdTuple2D&lt;int&gt; target@+0x0C }</c>. Bulk-reads
     /// the whole vector in one pass (cheap, ~300 edges). No-op when already built for this canvas. Caller
     /// holds <see cref="_nodeLock"/>.</summary>
-    private void EnsureGraph()
+    private void EnsureGraph(IReadOnlyList<AtlasNodeLive> nodes)
     {
-        var begin = Ptr(_nodeCanvas + Poe2.AtlasGraph.ConnectionsVec);
-        if (begin == 0 || !_reader.TryReadStruct<nint>(_nodeCanvas + Poe2.AtlasGraph.ConnectionsVec + 8, out var end))
-        {
-            ClearGraph();
-            return;
-        }
-        if (begin == _graphBegin && end == _graphEnd) return;
+        if (TryReadGraph(Poe2.AtlasGraph.ConnectionsVec, nodes) ||
+            TryReadGraph(Poe2.AtlasGraph.StandaloneConnectionsVec, nodes)) return;
         ClearGraph();
+    }
+
+    private bool TryReadGraph(int offset, IReadOnlyList<AtlasNodeLive> nodes)
+    {
+        var begin = Ptr(_nodeCanvas + offset);
+        var end = Ptr(_nodeCanvas + offset + 8);
+        if (begin == 0 || end <= begin) return false;
+        if (begin == _graphBegin && end == _graphEnd) return true;
         var bytes = (long)end - (long)begin;
-        if (bytes <= 0 || bytes % Poe2.AtlasGraph.EdgeStride != 0) return;
-        var count = (int)(bytes / Poe2.AtlasGraph.EdgeStride);
-        if (count is <= 0 or > 200000) return;
-        var buf = new byte[count * Poe2.AtlasGraph.EdgeStride];
-        if (_reader.TryReadBytes(begin, buf) < buf.Length) return;
+        var edgeCount = bytes / Poe2.AtlasGraph.EdgeStride;
+        if (bytes % Poe2.AtlasGraph.EdgeStride != 0 || edgeCount is <= 0 or > 200000) return false;
+        var buffer = new byte[(int)bytes];
+        if (_reader.TryReadBytes(begin, buffer) < buffer.Length) return false;
+
+        // The two headers overlap. Plausible vector bounds alone may point at unused capacity.
+        // Check a few edges against the loaded Atlas nodes before caching either layout.
+        var grids = nodes.Select(node => node.Grid).ToHashSet();
+        var requiredMatches = Math.Min(3, edgeCount);
+        var matches = 0;
+        for (var index = 0; index < edgeCount && matches < requiredMatches; index++)
+        {
+            var (source, target) = ReadGraphEdge(buffer, index);
+            if (source != target && grids.Contains(source) && grids.Contains(target)) matches++;
+        }
+        if (matches < requiredMatches) return false;
+
+        ClearGraph();
         _graphBegin = begin;
         _graphEnd = end;
-        for (var i = 0; i < count; i++)
+        for (var index = 0; index < edgeCount; index++)
         {
-            var o = i * Poe2.AtlasGraph.EdgeStride;
-            var sx = BitConverter.ToInt32(buf, o + Poe2.AtlasGraph.EdgeSourceOff);
-            var sy = BitConverter.ToInt32(buf, o + Poe2.AtlasGraph.EdgeSourceOff + 4);
-            var dx = BitConverter.ToInt32(buf, o + Poe2.AtlasGraph.EdgeTargetOff);
-            var dy = BitConverter.ToInt32(buf, o + Poe2.AtlasGraph.EdgeTargetOff + 4);
-            if (sx == dx && sy == dy) continue;
-            AddEdge((sx, sy), (dx, dy));
-            AddEdge((dx, dy), (sx, sy));
+            var (source, target) = ReadGraphEdge(buffer, index);
+            if (source == target) continue;
+            AddEdge(source, target);
+            AddEdge(target, source);
         }
+        return true;
+    }
+
+    private static ((int X, int Y) Source, (int X, int Y) Target) ReadGraphEdge(byte[] buffer, int index)
+    {
+        var offset = index * Poe2.AtlasGraph.EdgeStride;
+        var source = offset + Poe2.AtlasGraph.EdgeSourceOff;
+        var target = offset + Poe2.AtlasGraph.EdgeTargetOff;
+        return ((BitConverter.ToInt32(buffer, source), BitConverter.ToInt32(buffer, source + 4)),
+            (BitConverter.ToInt32(buffer, target), BitConverter.ToInt32(buffer, target + 4)));
     }
 
     private void AddEdge((int, int) a, (int, int) b)

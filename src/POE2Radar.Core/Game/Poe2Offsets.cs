@@ -634,6 +634,7 @@ public static class Poe2
     public static class AtlasGraph
     {
         public const int ConnectionsVec = 0x5E8; // Steam 1.0 canvas StdVector<edge>; end at +0x5F0
+        public const int StandaloneConnectionsVec = 0x5F0; // Standalone 1.0 canvas StdVector<edge>; end at +0x5F8
         public const int EdgeStride     = 20;
         public const int EdgeSourceOff  = 0x04;  // StdTuple2D<int>
         public const int EdgeTargetOff  = 0x0C;  // StdTuple2D<int>
