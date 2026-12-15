@@ -233,7 +233,7 @@ public sealed partial class Poe2Live
     public void SyncEntityCaches(nint areaInstance)
     {
         if (areaInstance == _entCacheKey) return;
-        _renderAddr.Clear(); _lifeAddr.Clear(); _posAddr.Clear(); _ompAddr.Clear(); _chestAddr.Clear();
+        _renderAddr.Clear(); _lifeAddr.Clear(); _lifeRetryAt.Clear(); _posAddr.Clear(); _ompAddr.Clear(); _chestAddr.Clear();
         _category.Clear(); _meta.Clear(); _iconAddr.Clear(); _rarity.Clear(); _mods.Clear(); _itemIdent.Clear(); _itemAffix.Clear(); _idAt.Clear();
         _entCacheKey = areaInstance;
     }
@@ -500,6 +500,9 @@ public sealed partial class Poe2Live
             var g = new System.Numerics.Vector2(wv.X / Poe2.WorldToGridRatio, wv.Y / Poe2.WorldToGridRatio);
 
             var cat = Categorize(entity);
+            // Scenery filed under /Monsters/ (Beyond portals, boss props…) has no Life component: it can't be
+            // fought and never "dies", so as a Monster it would stay a red dot forever.
+            if (cat == EntityCategory.Monster && LifeComponent(entity) == 0) cat = EntityCategory.Other;
             int hpCur = 0, hpMax = 0;
             var rarity = Rarity.NonMonster;
             var opened = false;
@@ -532,7 +535,7 @@ public sealed partial class Poe2Live
     /// (the std::map key id no longer matches). Forces a fresh component re-resolve next read.</summary>
     private void EvictEntity(nint entity)
     {
-        _renderAddr.Remove(entity); _lifeAddr.Remove(entity); _posAddr.Remove(entity);
+        _renderAddr.Remove(entity); _lifeAddr.Remove(entity); _lifeRetryAt.Remove(entity); _posAddr.Remove(entity);
         _ompAddr.Remove(entity); _chestAddr.Remove(entity); _category.Remove(entity);
         _meta.Remove(entity); _iconAddr.Remove(entity); _rarity.Remove(entity); _mods.Remove(entity); _itemIdent.Remove(entity); _itemAffix.Remove(entity);
     }
@@ -902,13 +905,24 @@ public sealed partial class Poe2Live
         return _reader.TryReadStruct<byte>(pos + Poe2.Positioned.Reaction, out var b) ? b : (byte)0;
     }
 
+    private readonly Dictionary<nint, long> _lifeRetryAt = new();
+
+    /// <summary>The entity's Life component, or 0 when it has none. A miss is re-checked once a second rather
+    /// than cached for good: a monster read while still streaming in may not list its components yet.</summary>
+    private nint LifeComponent(nint entity)
+    {
+        if (_lifeAddr.TryGetValue(entity, out var life) && life != 0) return life;
+        var now = Environment.TickCount64;
+        if (_lifeRetryAt.TryGetValue(entity, out var at) && now < at) return 0;
+        life = ResolveComponent(entity, "Life");
+        _lifeAddr[entity] = life;
+        if (life == 0) _lifeRetryAt[entity] = now + 1000; else _lifeRetryAt.Remove(entity);
+        return life;
+    }
+
     private (int cur, int max) ReadHp(nint entity)
     {
-        if (!_lifeAddr.TryGetValue(entity, out var life))
-        {
-            life = ResolveComponent(entity, "Life");
-            _lifeAddr[entity] = life;
-        }
+        var life = LifeComponent(entity);
         if (life == 0) return (0, 0);
         // Use the (possibly auto-relocated) Health offset so monster HP bars survive the same vital-
         // block drift the player vitals do. _healthOff == Poe2.Life.Health unless drift was detected.
