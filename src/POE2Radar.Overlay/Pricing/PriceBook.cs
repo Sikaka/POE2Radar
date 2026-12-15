@@ -102,6 +102,7 @@ public sealed class PriceBook
         _cachePath = cachePath;
         _leagueOverride = string.IsNullOrWhiteSpace(leagueOverride) ? null : leagueOverride.Trim();
         TryLoadCache();
+        LoadMarket();
     }
 
     private static HttpClient CreateHttp()
@@ -169,16 +170,88 @@ public sealed class PriceBook
             ? new PriceResult(p.Name, p.Exalted, p.Quantity, p.Category) : null;
     }
 
-    /// <summary>Look up any priced item (unique or currency) by display name.</summary>
+    /// <summary>Look up any priced item (unique or currency) by display name. A fresh in-game market ratio
+    /// (<see cref="ObserveMarket"/>) wins over poe.ninja's value for the same item.</summary>
     public PriceResult? TryByName(string? name)
     {
+        if (ResolveKey(name) is not { } key || !_byName.TryGetValue(key, out var p)) return null;
+        var ex = p.Exalted;
+        if (_market.TryGetValue(key, out var m) && DateTime.UtcNow - m.Utc < MarketTtl) ex = m.Exalted;
+        return new PriceResult(p.Name, ex, p.Quantity, p.Category);
+    }
+
+    /// <summary>The <see cref="_byName"/> key for a display name. poe.ninja names are English; a Traditional-
+    /// Chinese client reads zh-TW item names from memory, so fall back to the official zh-TW → English name
+    /// map (GameLocale; independent of the display language).</summary>
+    private string? ResolveKey(string? name)
+    {
         if (string.IsNullOrWhiteSpace(name)) return null;
-        // poe.ninja names are English; a Traditional-Chinese client reads zh-TW item names from memory, so
-        // fall back to the official zh-TW → English name map (GameLocale; independent of the display language).
-        if (_byName.TryGetValue(Normalize(name), out var p)
-            || (GameLocale.ItemNameToEnglish(name) is { } en && _byName.TryGetValue(Normalize(en), out p)))
-            return new PriceResult(p.Name, p.Exalted, p.Quantity, p.Category);
+        var k = Normalize(name);
+        if (_byName.ContainsKey(k)) return k;
+        if (GameLocale.ItemNameToEnglish(name) is { } en && _byName.ContainsKey(Normalize(en))) return Normalize(en);
         return null;
+    }
+
+    // ── in-game market ratios ─────────────────────────────────────────────────
+    // poe.ninja lags the in-game Currency Exchange (seen: Greater Exalted 17.6 ex on ninja vs 1:13 in game).
+    // Every pair the player opens in the exchange gives the game's own market ratio; it overrides ninja for
+    // MarketTtl. Persisted next to the price cache so it survives restarts.
+    private static readonly TimeSpan MarketTtl = TimeSpan.FromHours(12);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, MarketObs> _market = new(StringComparer.OrdinalIgnoreCase);
+    private sealed record MarketObs(double Exalted, DateTime Utc);
+    private string MarketPath => Path.Combine(Path.GetDirectoryName(_cachePath) ?? ".", "market_ratios.json");
+    private DateTime _marketSavedUtc;
+
+    /// <summary>Record the exchange's market ratio for a pair: <paramref name="wantQty"/> of the WANT item
+    /// trades for <paramref name="haveQty"/> of the HAVE item. One side must be Exalted Orb or already
+    /// priced; the other side's Exalted value is derived from it. Returns the updated item's name, or null.</summary>
+    public string? ObserveMarket(string wantName, string haveName, double wantQty, double haveQty)
+    {
+        if (wantQty <= 0 || haveQty <= 0) return null;
+        var wantKey = ResolveKey(wantName);
+        var haveKey = ResolveKey(haveName);
+        if (wantKey == null || haveKey == null || string.Equals(wantKey, haveKey, StringComparison.OrdinalIgnoreCase)) return null;
+
+        // Value 1 unit of WANT = haveQty/wantQty units of HAVE (and vice versa). Exalted is the anchor; otherwise
+        // derive from whichever side we already value, preferring the one not being updated.
+        string target; double ex;
+        if (IsExalted(haveKey)) { target = wantKey; ex = haveQty / wantQty; }
+        else if (IsExalted(wantKey)) { target = haveKey; ex = wantQty / haveQty; }
+        else if (TryByName(haveKey) is { } hp) { target = wantKey; ex = hp.Exalted * haveQty / wantQty; }
+        else return null;
+        if (ex <= 0 || double.IsNaN(ex) || double.IsInfinity(ex)) return null;
+
+        var now = DateTime.UtcNow;
+        _market[target] = new MarketObs(ex, now);
+        if (string.Equals(target, "Divine Orb", StringComparison.OrdinalIgnoreCase)) ExPerDivine = ex;
+        if (now - _marketSavedUtc > TimeSpan.FromSeconds(30)) { _marketSavedUtc = now; SaveMarket(); }
+        return _byName.TryGetValue(target, out var p) ? p.Name : target;
+    }
+
+    private static bool IsExalted(string key) => string.Equals(key, "Exalted Orb", StringComparison.OrdinalIgnoreCase);
+
+    private void LoadMarket()
+    {
+        try
+        {
+            if (!File.Exists(MarketPath)) return;
+            var d = JsonSerializer.Deserialize<Dictionary<string, MarketObs>>(File.ReadAllText(MarketPath), Json);
+            if (d == null) return;
+            foreach (var (k, v) in d)
+                if (DateTime.UtcNow - v.Utc < MarketTtl) _market[k] = v;
+        }
+        catch { }
+    }
+
+    private void SaveMarket()
+    {
+        try
+        {
+            var dir = Path.GetDirectoryName(MarketPath);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            File.WriteAllText(MarketPath, JsonSerializer.Serialize(new Dictionary<string, MarketObs>(_market), Json));
+        }
+        catch { }
     }
 
     /// <summary>Convert an Exalted value to a short display string in the largest sensible unit.</summary>

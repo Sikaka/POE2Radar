@@ -38,8 +38,18 @@ public sealed class Poe2CurrencyExchange
     public sealed class Book
     {
         public static readonly Book Closed = new(System.Array.Empty<StockEntry>(), System.Array.Empty<StockEntry>(), false, 0, 0);
-        public Book(IReadOnlyList<StockEntry> offered, IReadOnlyList<StockEntry> wanted, bool open, int haveQty, nint panel)
-        { Offered = offered; Wanted = wanted; Open = open; HaveQty = haveQty; PanelAddr = panel; }
+        public Book(IReadOnlyList<StockEntry> offered, IReadOnlyList<StockEntry> wanted, bool open, int haveQty, nint panel,
+            string? wantName = null, string? haveName = null, double marketWant = 0, double marketHave = 0)
+        {
+            Offered = offered; Wanted = wanted; Open = open; HaveQty = haveQty; PanelAddr = panel;
+            WantName = wantName; HaveName = haveName; MarketWant = marketWant; MarketHave = marketHave;
+        }
+        /// <summary>Selected pair, as the client names it ("高階崇高石" / "崇高石"); null when unreadable.</summary>
+        public string? WantName { get; }
+        public string? HaveName { get; }
+        /// <summary>The game's market ratio: <see cref="MarketWant"/> WANT trades for <see cref="MarketHave"/> HAVE (0 = unread).</summary>
+        public double MarketWant { get; }
+        public double MarketHave { get; }
         public IReadOnlyList<StockEntry> Offered { get; }
         public IReadOnlyList<StockEntry> Wanted { get; }
         public bool Open { get; }
@@ -57,7 +67,42 @@ public sealed class Poe2CurrencyExchange
         var offered = ReadStock(panel + Poe2.CurrencyExchange.OfferedStockVec);
         var wanted = ReadStock(panel + Poe2.CurrencyExchange.WantedStockVec);
         if (offered.Count == 0 && wanted.Count == 0) return Book.Closed;
-        return new Book(offered, wanted, true, ReadHaveQty(panel), panel);
+        var (mw, mh) = ReadMarketRatio(panel);
+        return new Book(offered, wanted, true, ReadHaveQty(panel), panel,
+            ChildText(panel, Poe2.CurrencyExchange.WantNameChildIndex, 0),
+            ChildText(panel, Poe2.CurrencyExchange.HaveNameChildIndex, 0), mw, mh);
+    }
+
+    /// <summary>Text of panel.Children[i].Children[j], trimmed; null when missing/blank.</summary>
+    private string? ChildText(nint panel, int i, int j)
+    {
+        if (!Children(panel, out var first, out var n) || i >= n) return null;
+        var c = Ptr(first + (nint)(i * 8));
+        if (c == 0 || !Children(c, out var f2, out var n2) || j >= n2) return null;
+        var g = Ptr(f2 + (nint)(j * 8));
+        var t = g == 0 ? "" : ReadStdWString(g + Poe2.UiElement.Text).Trim();
+        return t.Length == 0 ? null : t;
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex RatioNum = new(@"\{\s*([0-9]+(?:[.,][0-9]+)?)\s*\}");
+
+    /// <summary>The market ratio from the "&lt;&lt;market_ratio&gt;&gt; … {1}：… {13}" child: (want, have); (0,0) when unread.</summary>
+    private (double, double) ReadMarketRatio(nint panel)
+    {
+        if (!Children(panel, out var first, out var n)) return (0, 0);
+        for (long i = 0; i < n && i < 64; i++)
+        {
+            var c = Ptr(first + (nint)(i * 8));
+            if (c == 0) continue;
+            var text = ReadStdWString(c + Poe2.UiElement.Text);
+            if (!text.Contains(Poe2.CurrencyExchange.MarketRatioTag, System.StringComparison.Ordinal)) continue;
+            var m = RatioNum.Matches(text);
+            if (m.Count < 2) return (0, 0);
+            static double P(string s) => double.TryParse(s.Replace(',', '.'), System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : 0;
+            return (P(m[0].Groups[1].Value), P(m[1].Groups[1].Value));
+        }
+        return (0, 0);
     }
 
     /// <summary>The "I Have" quantity = the integer text of the panel's <see cref="Poe2Offsets.CurrencyExchange.HaveQtyChildIndex"/>
@@ -102,22 +147,28 @@ public sealed class Poe2CurrencyExchange
         return 0;
     }
 
-    /// <summary>True when the std::vector at <paramref name="vecAddr"/> looks like a real stock list: a clean
-    /// stride-0x10 array with ≥1 priced order (Get&gt;0 &amp;&amp; Give&gt;0 &amp;&amp; ListedCount&gt;0) among its first entries.</summary>
+    /// <summary>True when the std::vector at <paramref name="vecAddr"/> is a real stock list: a clean stride-0x10
+    /// array of at most <see cref="MaxBookRows"/> rows where every row but the last is a priced order
+    /// (Get&gt;0, Give&gt;0, 0 &lt; ListedCount &lt; 100M) and the last is the {0,0,n} "&lt; rest" bucket. Strict on
+    /// purpose: another always-visible UiRoot child carries unrelated arrays at the same offsets, and the old
+    /// "any priced row among the first 4" check accepted it (garbage ratios drawn as "0:1").</summary>
+    private const int MaxBookRows = 400;
+
     private bool IsStockVec(nint vecAddr)
     {
         if (!_reader.TryReadStruct<StdVector>(vecAddr, out var v) || v.First == 0) return false;
         var bytes = (long)v.Last - (long)v.First;
-        if (bytes <= 0 || bytes > 0x80000 || bytes % Poe2.CurrencyExchange.EntryStride != 0) return false;
+        if (bytes <= 0 || bytes % Poe2.CurrencyExchange.EntryStride != 0) return false;
         var count = bytes / Poe2.CurrencyExchange.EntryStride;
-        if (count is < 1 or > 5000) return false;
-        var probe = (int)System.Math.Min(count, 4);
-        for (var k = 0; k < probe; k++)
+        if (count is < 2 or > MaxBookRows) return false;
+        for (var k = 0; k < count; k++)
         {
             var e = ReadEntry(v.First + (nint)(k * Poe2.CurrencyExchange.EntryStride));
-            if (e.Get > 0 && e.Give > 0 && e.ListedCount > 0) return true;
+            if (e.ListedCount is < 0 or >= 100_000_000) return false;
+            var last = k == count - 1;
+            if (last ? !e.IsRest : (e.Get == 0 || e.Give == 0 || e.ListedCount == 0)) return false;
         }
-        return false;
+        return true;
     }
 
     private List<StockEntry> ReadStock(nint vecAddr)

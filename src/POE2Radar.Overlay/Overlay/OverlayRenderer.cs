@@ -553,7 +553,7 @@ public sealed class OverlayRenderer : IDisposable
                 // UNIDENTIFIED unique: two stacked lines — resolved NAME over VALUE — on a backing panel
                 // (the game hides the unID name, so we reveal it). Border when high-value.
                 var text = $"{it.Name}\n{it.Value}";
-                var halfW = MathF.Max(48f, 4.5f * MathF.Max(it.Name.Length, it.Value.Length + 3));
+                var halfW = MathF.Max(48f, 4.5f * MathF.Max(TextUnits(it.Name), TextUnits(it.Value) + 3));
                 const float halfH = 19f;
                 var panel = new Vortice.RawRectF(sx - halfW, sy - halfH, sx + halfW, sy + halfH);
                 rt.FillRectangle(panel, _bPanel!);
@@ -576,6 +576,14 @@ public sealed class OverlayRenderer : IDisposable
                     _bStyle, DrawTextOptions.Clip);
             }
         }
+    }
+
+    /// <summary>Approximate label width in half-width units: CJK / full-width glyphs count as 2.</summary>
+    private static int TextUnits(string s)
+    {
+        var n = 0;
+        foreach (var c in s) n += c >= 0x1100 ? 2 : 1;
+        return n;
     }
 
     private static readonly Color4 ColItemHi   = new(1.00f, 0.80f, 0.20f, 1.0f);  // gold — above-threshold name + border
@@ -654,7 +662,7 @@ public sealed class OverlayRenderer : IDisposable
         var twoRow = !string.IsNullOrEmpty(hp.Sub);
         var chipH = (twoRow ? 2f * rowH : rowH) + 6f;
         // Chip width fits the longer line (monospace ⇒ width ≈ char count); wide enough for all the text.
-        var maxLen = Math.Max(hp.Text.Length, hp.Sub.Length);
+        var maxLen = Math.Max(TextUnits(hp.Text), TextUnits(hp.Sub));
         var w = MathF.Max(56f, maxLen * charW + 2f * pad);
 
         // Anchor to the item icon: centre the chip on the slot, just below it; flip above if no room below,

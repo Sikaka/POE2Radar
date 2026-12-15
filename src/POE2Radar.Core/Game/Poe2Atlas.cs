@@ -312,7 +312,7 @@ public sealed class Poe2Atlas
 
     public bool IsWorldOpen(nint inGameState)
     {
-        var panel = ChildAt(Ptr(inGameState + Poe2.InGameState.UiRoot), Poe2.AtlasPanel.UiRootChildIndex);
+        var panel = WorldPanel(Ptr(inGameState + Poe2.InGameState.UiRoot));
         return panel != 0 && HierarchicallyVisible(panel);
     }
 
@@ -830,9 +830,49 @@ public sealed class Poe2Atlas
 
     private nint EndgameCanvas(nint uiRoot)
     {
-        var world = ChildAt(uiRoot, Poe2.AtlasPanel.UiRootChildIndex);
+        var world = WorldPanel(uiRoot);
         var mapView = ChildAt(world, Poe2.AtlasPanel.MapViewChildIndex);
         return ChildAt(mapView, Poe2.AtlasPanel.EndgameCanvasChildIndex);
+    }
+
+    // The World panel's UiRoot child index moves between sessions/patches (seen 23 → 22 → 23), so it is
+    // found by shape: a UiRoot child with ExpectedChildCount children whose map view has the Endgame
+    // canvas. The last match is cached and re-checked on each call; a full rescan is throttled.
+    private int _worldIndex = Poe2.AtlasPanel.UiRootChildIndex;
+    private long _worldRescanTick;
+
+    private nint WorldPanel(nint uiRoot)
+    {
+        if (uiRoot == 0) return 0;
+        var cached = ChildAt(uiRoot, _worldIndex);
+        if (LooksLikeWorldPanel(cached)) return cached;
+
+        var now = Environment.TickCount64;
+        if (now - _worldRescanTick < 1000) return 0;
+        _worldRescanTick = now;
+        var n = ChildCount(uiRoot);
+        for (var i = 0; i < n && i < 512; i++)
+        {
+            var c = ChildAt(uiRoot, i);
+            if (!LooksLikeWorldPanel(c)) continue;
+            _worldIndex = i;
+            return c;
+        }
+        return 0;
+    }
+
+    private bool LooksLikeWorldPanel(nint panel) =>
+        panel != 0
+        && ChildCount(panel) == Poe2.AtlasPanel.ExpectedChildCount
+        && ChildAt(ChildAt(panel, Poe2.AtlasPanel.MapViewChildIndex), Poe2.AtlasPanel.EndgameCanvasChildIndex) != 0;
+
+    private int ChildCount(nint element)
+    {
+        if (element == 0) return 0;
+        var first = Ptr(element + Poe2.UiElement.Children);
+        if (first == 0 || !_reader.TryReadStruct<nint>(element + Poe2.UiElement.ChildrenEnd, out var end) || end < first)
+            return 0;
+        return (int)Math.Min((end - first) / IntPtr.Size, 4096);
     }
 
     private nint ChildAt(nint element, int index)

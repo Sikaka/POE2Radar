@@ -119,12 +119,13 @@ public sealed class RadarApp : IDisposable
     private readonly List<LootTagLabel> _lootTagFrame = new();   // render-thread scratch (rebuilt per frame)
 
     // ── Hover price: the item under the cursor in an item UI (inventory/stash/vendor). Scanned at world
-    //    rate (cursor-in-rect walk → +0x4F8 item → price + the item SLOT rect), published as a spec the
+    //    rate (cursor-in-rect walk → +0x4E0 item → price + the item SLOT rect), published as a spec the
     //    render thread draws as a value chip anchored to the item icon. Stacks get two lines: the stack
     //    TOTAL (Text) and the per-unit breakdown (Sub); Sub is empty for singles. ──
     private readonly record struct HoverPriceSpec(float BoxX, float BoxY, float BoxW, float BoxH,
         string Text, string Sub, bool Highlight);
     private sealed record HoverPriceRender(HoverPriceSpec Spec);  // reference wrapper (nullable struct can't be volatile)
+    private readonly Pricing.PriceCheckHistory _priceChecks;     // rare prices learned from EE2 checks (world thread)
     private volatile HoverPriceRender? _hoverPrice;               // null = nothing priced under the cursor
     private DateTime _nextHoverScanUtc = DateTime.MinValue;
     private const int HoverScanThrottleMs = 120;                 // ~8×/s (pruned visible-tree walk)
@@ -303,6 +304,8 @@ public sealed class RadarApp : IDisposable
         // Clicking a legend row toggles that landmark in the path selection. Purely local UI — the
         // click lands on our own overlay window (never forwarded to the game). See UpdateClickThrough.
         _window.OnClientClick = OnOverlayClick;
+        _priceChecks = new Pricing.PriceCheckHistory(Path.Combine(ConfigDir, "price_checks.ndjson"),
+            Pricing.PriceCheckHistory.DefaultEe2Path, name => _priceBook!.TryByName(name)?.Exalted);
         _hidden = new HiddenEntities(Path.Combine(ConfigDir, "hidden_entities.json"));
         _watched = new WatchedEntities(Path.Combine(ConfigDir, "watched_entities.json"));
         _landmarkPatterns = new LandmarkPatterns(Path.Combine(ConfigDir, "landmark_patterns.json"));
@@ -757,6 +760,12 @@ public sealed class RadarApp : IDisposable
             return;
         }
 
+        // Learn the game's own market ratio for this pair: it overrides poe.ninja's (lagging) value in every
+        // price label (ground, hover, monolith rewards) for the next 12 h.
+        if (book.WantName is { } wantName && book.HaveName is { } haveName && book.MarketWant > 0 && book.MarketHave > 0
+            && _priceBook.IsLoaded)
+            _priceBook.ObserveMarket(wantName, haveName, book.MarketWant, book.MarketHave);
+
         // Build the OFFERED ladder — the orders the user actually transacts with. Validated live 2026-06-29
         // (Research --exchange-read, Exalt→Divine): each OFFERED entry is a counterparty selling the user's
         // WANT currency. The user PAYS `Get` units of their HAVE currency and RECEIVES `Give` units of their
@@ -986,6 +995,24 @@ public sealed class RadarApp : IDisposable
         var hov = _live.ReadHoveredItem(inGameState, _window.Width, _window.Height, cx, cy);
         if (hov is not { } h) { _hoverPrice = null; return; }
 
+        // Identified magic/rare: no market price, so show the keep/sell verdict from mod tiers instead.
+        var rares = _settings.GroundItems.Rares;
+        if (rares.Enabled && h.Identified && h.Rarity is Poe2Live.Rarity.Magic or Poe2Live.Rarity.Rare)
+        {
+            var aff = _live.ReadItemAffixesOf(h.Item);
+            if (aff.BaseMeta is { } hb && aff.Mods is { Length: > 0 } hm
+                && Pricing.RareItemScorer.Score(hb, hm, rares) is { } verdict)
+            {
+                if (rares.LearnPrices) _priceChecks.NoteHover(hb, aff.ItemLevel, hm);
+                var (worth, reason) = JudgeRare(hb, aff.ItemLevel, hm, verdict);
+                var head = UiText.T(worth ? "Worth keeping" : "Ordinary") + (reason.Length > 0 ? " · " + reason : "");
+                var hits = string.Join(" · ", verdict.Hits.Take(Math.Max(1, rares.MaxShownMods)));
+                _hoverPrice = new HoverPriceRender(new HoverPriceSpec(
+                    h.BoxX, h.BoxY, h.BoxW, h.BoxH, head, hits, worth));
+                return;
+            }
+        }
+
         // Uniques key off art (each has its own icon, and an unID unique's name is hidden); the rest off name.
         var isUnique = h.Rarity == Poe2Live.Rarity.Unique;
         var pr = isUnique ? _priceBook.TryByArt(h.Art)
@@ -1003,6 +1030,39 @@ public sealed class RadarApp : IDisposable
 
         _hoverPrice = new HoverPriceRender(new HoverPriceSpec(
             h.BoxX, h.BoxY, h.BoxW, h.BoxH, text, sub, highlight));
+    }
+
+    /// <summary>Final keep/sell call for a scored rare: the user's own price checks decide when this item was
+    /// checked or ≥3 similar ones were; until then the build fit decides. Reason = price and/or builds.</summary>
+    private (bool Worth, string Reason) JudgeRare(string baseMeta, int itemLevel, ItemModRoll[] mods, Pricing.RareItemScorer.Verdict v)
+    {
+        var rares = _settings.GroundItems.Rares;
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        var worth = v.Worth;
+        var parts = new List<string>(2);
+        if (rares.LearnPrices && _priceChecks.Lookup(baseMeta, itemLevel, mods) is { } est)
+        {
+            var bar = rares.MinKeepEx;
+            if (est.Exact)
+            {
+                // A real market price decides. A loose search is only a floor, and high asks from the few closest
+                // matches mean "look before you sell": neither can talk the item down.
+                if (est.Ex > 0) worth = est.Ex >= bar || (est.Floor && worth);
+                worth |= est.AskEx >= bar;
+                if (est.Ex > 0) parts.Add(string.Format(inv, UiText.T(est.Floor ? "at least {0}" : "checked {0}"), _priceBook.Format(est.Ex)));
+                if (est.AskEx > 0) parts.Add(string.Format(inv, UiText.T("closest {1} ask {0}"), _priceBook.Format(est.AskEx), est.AskCount));
+            }
+            else
+            {
+                // Similar items that disagree about the bar don't settle it: either signal is enough to keep.
+                if (est.Count >= 3) worth = est.Low >= bar || (est.High >= bar && (worth || est.Ex >= bar));
+                parts.Add(est.High >= est.Low * 2
+                    ? string.Format(inv, UiText.T("similar {0} to {1} ({2})"), _priceBook.Format(est.Low), _priceBook.Format(est.High), est.Count)
+                    : string.Format(inv, UiText.T("similar ~{0} ({1})"), _priceBook.Format(est.Ex), est.Count));
+            }
+        }
+        if (worth && v.Builds.Count > 0) parts.Add(string.Join("/", v.Builds.Take(2).Select(b => UiText.T(b))));
+        return (worth, string.Join(" · ", parts));
     }
 
     /// <summary>Strip a leading "&lt;count&gt;x " from a stack tag ("5x Chaos Orb" → "Chaos Orb") so the name
@@ -1426,6 +1486,7 @@ public sealed class RadarApp : IDisposable
         // Hover price — the item under the cursor in an item UI (inventory/stash/vendor), priced + published
         // as a spec the render thread anchors beside the game tooltip (its rect re-read live).
         UpdateHoverPrice(inGameState);
+        if (_settings.GroundItems.Rares.LearnPrices) _priceChecks.Poll();
 
         // Runeshape monolith rewards — resolve each in-world monolith device + price its offered rewards
         // (area-wide, before the panel is opened). Publishes its own _monoRender bundle.
@@ -1593,13 +1654,40 @@ public sealed class RadarApp : IDisposable
     {
         var labels = new List<ItemLabelSpec>();
         var cfg = _settings.GroundItems;
-        if (!cfg.Enabled || !_priceBook.IsLoaded) return labels;
-        // User-enabled value categories (group keys). Empty ⇒ nothing shows.
+        if (!cfg.Enabled) return labels;
+        // User-enabled value categories (group keys). Empty ⇒ no priced labels (rare scoring still runs).
         var enabled = cfg.Categories is { Count: > 0 }
             ? new HashSet<string>(cfg.Categories, StringComparer.OrdinalIgnoreCase) : null;
-        if (enabled is null) return labels;
         foreach (var e in _entities)
         {
+            // Magic/rare drops: no market price per drop. Identified → "worth picking up" from the mods'
+            // tiers (RareItemScorer); unidentified rare → flag a top base at high item level. Drawn
+            // world-projected, like the unID-unique reveal.
+            if (e.ItemBase is { } itemBase && e.Rarity is Poe2Live.Rarity.Magic or Poe2Live.Rarity.Rare)
+            {
+                if (!cfg.Rares.Enabled) continue;
+                if (e.ItemMods is { Count: > 0 } itemMods)
+                {
+                    if (Pricing.RareItemScorer.Score(itemBase, itemMods, cfg.Rares) is { } verdict
+                        && JudgeRare(itemBase, e.ItemLevel, itemMods.ToArray(), verdict).Worth
+                        && _live.TryBarComponents(e.Address, out var rareRender, out _))
+                    {
+                        var hits = string.Join(" · ", verdict.Hits.Take(Math.Max(1, cfg.Rares.MaxShownMods)));
+                        labels.Add(new ItemLabelSpec(rareRender, UiText.T("Worth picking up"), hits, Highlight: true, ShowName: true));
+                    }
+                }
+                else if (!e.ItemIdentified && e.Rarity == Poe2Live.Rarity.Rare && cfg.Rares.UnidTopBases
+                    && e.ItemLevel >= cfg.Rares.UnidMinItemLevel && ItemTierTable.Shared.IsTopBase(itemBase)
+                    && _live.TryBarComponents(e.Address, out var baseRender, out _))
+                {
+                    var title = string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                        UiText.T("ilvl {0} top base"), e.ItemLevel);
+                    labels.Add(new ItemLabelSpec(baseRender, title, e.ItemName is { Length: > 0 } bn ? GameLocale.ItemName(bn) : "",
+                        Highlight: false, ShowName: true));
+                }
+                continue;
+            }
+            if (enabled is null || !_priceBook.IsLoaded) continue;
             // Needs at least an art (uniques) or a rendered name (everything else) to resolve.
             if (e.ItemArt is not { Length: > 0 } && e.ItemName is not { Length: > 0 }) continue;
 

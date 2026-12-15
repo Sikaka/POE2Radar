@@ -528,6 +528,23 @@ public sealed class GroundItemSettings
         "Uniques", "Currency", "Runes", "SoulCores", "Essences", "Fragments",
         "UncutGems", "Delirium", "Tablets", "Idols", "Abyss", "Ritual",
     };
+    // Identified magic/rare drops: "worth picking up" label from mod tiers (see RareScoringSettings).
+    public RareScoringSettings Rares { get; set; } = new();
+}
+
+/// <summary>"Worth keeping / picking up" for identified magic/rare gear: how well its mods fit a popular build
+/// (Pricing/RareItemScorer), overridden by the user's own EE2 price checks (Pricing/PriceCheckHistory).</summary>
+public sealed class RareScoringSettings
+{
+    public bool Enabled { get; set; } = true;
+    public double MinScore { get; set; } = 7.0;   // build-fit points needed (a T1 mod is worth 1–5 points)
+    public double MinKeepEx { get; set; } = 5.0;  // once price checks exist: worth keeping from this many Exalted
+    public bool LearnPrices { get; set; } = true; // learn from Exiled-Exchange-2 price checks
+    public int MaxShownMods { get; set; } = 3;    // mods listed on the label
+    // Unidentified rares (mods unknown until identified): flag the best base of its kind at a high item
+    // level, where the top mod tiers can roll. Jewellery/belts/quivers never count as a top base.
+    public bool UnidTopBases { get; set; } = true;
+    public int UnidMinItemLevel { get; set; } = 82;
 }
 
 /// <summary>Hover price chip: while you hover an item in ANY item UI (inventory / stash / vendor / reward),
