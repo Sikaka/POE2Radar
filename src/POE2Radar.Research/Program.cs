@@ -189,6 +189,27 @@ if (HasFlag(args, "--exchange-panel3"))
 if (HasFlag(args, "--exchange-qty"))
     return RunExchangeQty(process, reader, TryGetIntArg(args, "--have") ?? 0, TryGetIntArg(args, "--want") ?? 0);
 
+if (HasFlag(args, "--ground-tags"))
+{
+    // Ground loot tags: text, rect, and which offset (on the tag or its ancestors) points at the dropped item's entity.
+    var (slotG, igsG, areaG, playerG) = ResolveChain(process, reader);
+    var liveG = new Poe2Live(reader, slotG);
+    var drops = liveG.Entities(areaG, playerG).Where(e => e.ItemName is { Length: > 0 } || e.ItemArt is { Length: > 0 }).ToList();
+    var byAddr = drops.ToDictionary(e => e.Address);
+    Console.WriteLine($"{drops.Count} dropped items");
+    foreach (var (el0, _, _) in liveG.ScanLootLabels(igsG))
+    {
+        var rect = liveG.TryUiElementRect(el0, 2560, 1440, out var rx, out var ry, out var rw, out var rh) ? $"({rx:0},{ry:0} {rw:0}x{rh:0})" : "(no rect)";
+        Console.WriteLine($"0x{el0:X} {rect} \"{ReadStdWString(reader, el0 + Poe2.UiElement.Text).Replace("\n", " / ")}\"");
+        var el = el0;
+        for (var up = 0; up < 4 && el != 0; up++, el = SafePtr(reader, el + Poe2.UiElement.Parent))
+            for (var off = 0; off < 0x800; off += 8)
+                if (byAddr.TryGetValue(SafePtr(reader, el + off), out var hit))
+                    Console.WriteLine($"    up{up} +0x{off:X} -> {hit.ItemName} {hit.Rarity} ilvl={hit.ItemLevel}");
+    }
+    return 0;
+}
+
 if (HasFlag(args, "--itemslots"))
 {
     // Item-slot field discovery: every visible UiElement, which offset points at a Metadata/Items entity?

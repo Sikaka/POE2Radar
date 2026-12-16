@@ -124,6 +124,7 @@ public sealed class OverlayRenderer : IDisposable
             else if (ctx.Active && ctx.InGame)
             {
                 DrawNameplates(rt, ctx);                   // world-space HP bars over hostile mobs
+                ResetTaken(ctx);
                 DrawItemLabels(rt, ctx);                   // priced unique drops over their loot icons
                 if (ctx.Map.IsVisible)
                     DrawMap(rt, ctx);                      // terrain + dots + on-map path polylines
@@ -537,6 +538,7 @@ public sealed class OverlayRenderer : IDisposable
     {
         if (ctx.CameraMatrix is not { } m || ctx.ItemLabels is not { Count: > 0 } labels) return;
         float W = ctx.WindowWidth, H = ctx.WindowHeight;
+        var onTag = new HashSet<int>();                        // tags that already carry one of our labels
         foreach (var it in labels)
         {
             var w = it.World;
@@ -548,14 +550,27 @@ public sealed class OverlayRenderer : IDisposable
             var sy = (0.5f - cy/cw/2f) * H;
             if (sx < 0 || sx > W || sy < 0 || sy > H) continue;
 
-            if (it.ShowName)
+            if (it.ShowName && OwnTag(ctx, it, sx, sy, onTag) is { } tag)
+            {
+                // The game shows this drop's tag: one line beside it (the tag already says what the item is).
+                var line = it.Value.Length == 0 || tag.Text.Contains(it.Value, StringComparison.Ordinal) ? it.Name : $"{it.Name} · {it.Value}";
+                const float lineH = 20f;
+                var beside = PlaceBeside(tag.X, tag.Y, tag.W, tag.H, 7.3f * TextUnits(line) + 10f, lineH, W);
+                rt.FillRectangle(beside, _bPanel!);
+                _bStyle!.Color = it.Highlight ? ColItemHi : ColItemText;
+                if (it.Highlight) rt.DrawRectangle(beside, _bStyle, 2f);
+                rt.DrawText(line, _tf!, new Rect(beside.Left + 5f, beside.Top + 2f, beside.Right - 2f, beside.Bottom - 1f),
+                    _bStyle, DrawTextOptions.Clip);
+            }
+            else if (it.ShowName)
             {
                 // UNIDENTIFIED unique: two stacked lines — resolved NAME over VALUE — on a backing panel
                 // (the game hides the unID name, so we reveal it). Border when high-value.
                 var text = $"{it.Name}\n{it.Value}";
                 var halfW = MathF.Max(48f, 4.5f * MathF.Max(TextUnits(it.Name), TextUnits(it.Value) + 3));
                 const float halfH = 19f;
-                var panel = new Vortice.RawRectF(sx - halfW, sy - halfH, sx + halfW, sy + halfH);
+                var panel = PlaceNear(sx - halfW, sy - halfH, 2f * halfW, 2f * halfH, H);
+                sy = panel.Top + halfH;
                 rt.FillRectangle(panel, _bPanel!);
                 if (it.Highlight) { _bStyle!.Color = ColItemHi; rt.DrawRectangle(panel, _bStyle, 2.5f); }
                 _bStyle!.Color = it.Highlight ? ColItemHi : ColItemText;
@@ -576,6 +591,84 @@ public sealed class OverlayRenderer : IDisposable
                     _bStyle, DrawTextOptions.Clip);
             }
         }
+    }
+
+    // Screen areas ground labels must not cover: the game's loot tags, then each label of ours once placed.
+    private readonly List<Vortice.RawRectF> _taken = new();
+
+    private void ResetTaken(RenderContext ctx)
+    {
+        _taken.Clear();
+        if (ctx.GroundTags is { } tags)
+            foreach (var t in tags) _taken.Add(new Vortice.RawRectF(t.X, t.Y, t.X + t.W, t.Y + t.H));
+    }
+
+    private Vortice.RawRectF? Blocking(in Vortice.RawRectF r)
+    {
+        foreach (var o in _taken)
+            if (r.Left < o.Right && r.Right > o.Left && r.Top < o.Bottom && r.Bottom > o.Top) return o;
+        return null;
+    }
+
+    /// <summary>The loot tag of a drop: the free tag naming its base that is closest to where the drop lies.</summary>
+    private static GroundTag? OwnTag(RenderContext ctx, ItemLabel it, float sx, float sy, HashSet<int> used)
+    {
+        if (ctx.GroundTags is not { } tags || it.TagText.Length == 0) return null;
+        var best = -1;
+        var bestD = ctx.WindowHeight * 0.35f;
+        for (var i = 0; i < tags.Count; i++)
+        {
+            var t = tags[i];
+            if (used.Contains(i) || !t.Text.Contains(it.TagText, StringComparison.Ordinal)) continue;
+            var d = MathF.Sqrt(MathF.Pow(t.X + t.W * 0.5f - sx, 2) + MathF.Pow(t.Y + t.H * 0.5f - sy, 2));
+            if (d < bestD) { bestD = d; best = i; }
+        }
+        if (best < 0) return null;
+        used.Add(best);
+        return tags[best];
+    }
+
+    /// <summary>A w×h box level with a tag, just right of it (else left), sliding outwards past whatever is there.</summary>
+    private Vortice.RawRectF PlaceBeside(float tx, float ty, float tw, float th, float w, float h, float screenW)
+    {
+        const float gap = 6f;
+        var top = ty + (th - h) * 0.5f;
+        Vortice.RawRectF Box(float x) => new(x, top, x + w, top + h);
+        Vortice.RawRectF? Slide(bool right)
+        {
+            var x = right ? tx + tw + gap : tx - gap - w;
+            for (var i = 0; i < 4 && x >= 0 && x + w <= screenW; i++)
+            {
+                var box = Box(x);
+                if (Blocking(box) is not { } o) return box;
+                x = right ? o.Right + gap : o.Left - gap - w;
+            }
+            return null;
+        }
+        var placed = Slide(true) ?? Slide(false) ?? Box(tx + tw + gap);
+        _taken.Add(placed);
+        return placed;
+    }
+
+    /// <summary>A w×h box at (x, y), moved up or down (whichever is nearer) until it covers nothing.</summary>
+    private Vortice.RawRectF PlaceNear(float x, float y, float w, float h, float screenH)
+    {
+        const float gap = 3f;
+        float? Slide(bool up)
+        {
+            var t = y;
+            for (var i = 0; i < 12 && t >= 0 && t + h <= screenH; i++)
+            {
+                if (Blocking(new Vortice.RawRectF(x, t, x + w, t + h)) is not { } o) return t;
+                t = up ? o.Top - gap - h : o.Bottom + gap;
+            }
+            return null;
+        }
+        var above = Slide(true); var below = Slide(false);
+        var top = above is { } a && below is { } b ? (y - a <= b - y ? a : b) : above ?? below ?? y;
+        var placed = new Vortice.RawRectF(x, top, x + w, top + h);
+        _taken.Add(placed);
+        return placed;
     }
 
     /// <summary>Approximate label width in half-width units: CJK / full-width glyphs count as 2.</summary>
@@ -637,13 +730,13 @@ public sealed class OverlayRenderer : IDisposable
     private void DrawLootTags(ID2D1RenderTarget rt, RenderContext ctx)
     {
         if (ctx.LootTags is not { Count: > 0 } labels) return;
-        const float gap = 6f, boxH = 18f;
+        const float boxH = 18f;
         foreach (var t in labels)
         {
-            var lx = t.X + t.W + gap;             // just past the tag's right edge
             var cy = t.Y + t.H * 0.5f;            // vertically centered on the tag
             var boxW = MathF.Max(40f, 7.5f * (t.Value.Length + 1));
-            var box = new Vortice.RawRectF(lx, cy - boxH * 0.5f, lx + boxW, cy + boxH * 0.5f);
+            var box = PlaceBeside(t.X, t.Y, t.W, t.H, boxW, boxH, ctx.WindowWidth);   // just past the tag's right edge
+            var lx = box.Left;
             rt.FillRectangle(box, _bPanel!);
             if (t.Highlight) { _bStyle!.Color = ColItemHi; rt.DrawRectangle(box, _bStyle, 2f); }
             _bStyle!.Color = t.Highlight ? ColItemHi : ColItemText;

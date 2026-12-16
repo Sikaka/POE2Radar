@@ -1530,11 +1530,11 @@ public sealed partial class Poe2Live
     /// (stash/vendor/reward) whose text happens to match a priced item name. Invisible subtrees are PRUNED.
     /// The caller matches each first line to a priced item by NAME (a loot tag's text IS the item name, so no
     /// item-entity link is needed) and reads the live rect via <see cref="TryUiElementRect"/>. Empty when not
-    /// in game or no items are on the ground. Bounded by <paramref name="maxNodes"/>. Allocates a fresh
+    /// in game or no items are on the ground. <c>Full</c> = the whole text (a rare's base is on line 2). Bounded by <paramref name="maxNodes"/>. Allocates a fresh
     /// list/queue/set per call → meant to run THROTTLED on the world thread, not per frame.</summary>
-    public List<(nint El, string Text)> ScanLootLabels(nint inGameState, int maxNodes = 20000)
+    public List<(nint El, string Text, string Full)> ScanLootLabels(nint inGameState, int maxNodes = 20000)
     {
-        var result = new List<(nint, string)>();
+        var result = new List<(nint, string, string)>();
         var container = ResolveGroundLabelContainer(inGameState);
         if (container == 0) return result;
         const uint visBit = 1u << Poe2.UiElement.FlagVisibleBit;
@@ -1560,7 +1560,7 @@ public sealed partial class Poe2Live
             if (text.Length < 2) continue;
             var nl = text.IndexOf('\n');
             var firstLine = (nl >= 0 ? text[..nl] : text).Trim();
-            if (firstLine.Length >= 2) result.Add((el, firstLine));
+            if (firstLine.Length >= 2) result.Add((el, firstLine, text));
         }
         return result;
     }

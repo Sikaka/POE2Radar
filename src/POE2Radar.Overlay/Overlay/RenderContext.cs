@@ -35,7 +35,12 @@ public readonly record struct HpBarTarget(Vector3 World, float Frac, float Width
 /// <summary><see cref="ShowName"/> = draw the resolved item NAME above the value (with a backing panel) —
 /// used for UNIDENTIFIED uniques, whose name the game hides. When false (identified uniques, runes,
 /// essences, currency…) only the value is drawn in a compact chip. <see cref="Highlight"/> adds a border.</summary>
-public readonly record struct ItemLabel(Vector3 World, string Name, string Value, bool Highlight, bool ShowName);
+/// <summary><see cref="TagText"/> = the base name as the game writes it, to find the drop's own loot tag.</summary>
+public readonly record struct ItemLabel(Vector3 World, string Name, string Value, bool Highlight, bool ShowName, string TagText = "");
+
+/// <summary>Live screen rect + text of one of the game's loot tags (priced or not): our ground labels attach to
+/// the tag of their drop and keep clear of all the others.</summary>
+public readonly record struct GroundTag(float X, float Y, float W, float H, string Text);
 
 /// <summary>One atlas node to highlight. <see cref="X"/>/<see cref="Y"/> are the node's canvas-space
 /// RelativePos; the renderer projects them to screen via the atlas transform (scale + offset).</summary>
@@ -210,6 +215,7 @@ public sealed record RenderContext(
     IReadOnlyList<RuneLabel>? RuneLabels = null,
     // Priced ritual tribute-shop reward labels (screen-space; drawn whenever the shop is open).
     IReadOnlyList<RitualLabel>? RitualRewards = null,
+    IReadOnlyList<GroundTag>? GroundTags = null,
     // Value chips drawn ON the game's own loot tags (screen-space rects, re-read live each frame). Covers
     // items the game already names; unidentified uniques use the world-projected ItemLabels instead.
     IReadOnlyList<LootTagLabel>? LootTags = null,

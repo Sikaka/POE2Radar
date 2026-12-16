@@ -99,9 +99,10 @@ public sealed class RadarApp : IDisposable
 
     // ── Ritual tribute-shop priced-reward labels: same lock-free published-record idiom. Built on the world
     //    thread (read the 5 reward tiles' item entities + price each), drawn by the render thread on each tile.
-    private sealed record RitualRender(bool Open, IReadOnlyList<RitualLabel> Labels)
+    //    Tiles = every offered reward's rect, priced or not (hover test, see VisibleRitualLabels).
+    private sealed record RitualRender(bool Open, IReadOnlyList<RitualLabel> Labels, IReadOnlyList<(float X, float Y, float W, float H)> Tiles)
     {
-        public static readonly RitualRender Closed = new(false, Array.Empty<RitualLabel>());
+        public static readonly RitualRender Closed = new(false, Array.Empty<RitualLabel>(), Array.Empty<(float, float, float, float)>());
     }
     private volatile RitualRender _ritualRender = RitualRender.Closed;
 
@@ -115,6 +116,9 @@ public sealed class RadarApp : IDisposable
         public static readonly LootTagRender Empty = new(Array.Empty<LootTagSpec>());
     }
     private volatile LootTagRender _lootTags = LootTagRender.Empty;
+    // Every loot tag on screen, priced or not, so our labels can keep clear of them (same idiom).
+    private volatile IReadOnlyList<(nint El, string Text, string Full)> _groundTags = Array.Empty<(nint, string, string)>();
+    private readonly List<GroundTag> _groundTagFrame = new();    // render-thread scratch (rebuilt per frame)
     private DateTime _nextLootScanUtc = DateTime.MinValue;        // world-thread scan throttle
     private const int LootScanThrottleMs = 200;                  // re-scan the UI tree ~5×/s (cheap, pruned)
     private readonly List<LootTagLabel> _lootTagFrame = new();   // render-thread scratch (rebuilt per frame)
@@ -177,7 +181,7 @@ public sealed class RadarApp : IDisposable
     // live world position is re-read every RENDER frame into _itemFrame so the label tracks smoothly
     // (dropped items bob, so a 30 Hz-sampled position aliases/jitters when projected at render rate —
     // same reason HP bars re-read per frame).
-    private readonly record struct ItemLabelSpec(nint Render, string Name, string Value, bool Highlight, bool ShowName);
+    private readonly record struct ItemLabelSpec(nint Render, string Name, string Value, bool Highlight, bool ShowName, string TagText);
     private readonly List<ItemLabel> _itemFrame = new();   // render-thread scratch (rebuilt per frame)
     private IReadOnlyList<Poe2Live.Landmark> _landmarks = Array.Empty<Poe2Live.Landmark>(); // world only
     private Poe2Live.TerrainData? _terrain;                 // world only
@@ -967,7 +971,21 @@ public sealed class RadarApp : IDisposable
             var color = p.Exalted < 0.5 ? 0xFFE06666u : p.Exalted >= 5.0 && !thin ? 0xFF66E066u : 0xFFE6C84Du;
             labels.Add(new RitualLabel(r.X, r.Y, r.W, r.H, text, color, p.Exalted >= cfg.HighlightMinEx && !thin));
         }
-        _ritualRender = new RitualRender(labels.Count > 0, labels);
+        _ritualRender = new RitualRender(labels.Count > 0, labels, rewards.ConvertAll(r => (r.X, r.Y, r.W, r.H)));
+    }
+
+    /// <summary>The altar labels to draw this frame. While a reward is hovered the game opens its tooltip over the
+    /// neighbouring tiles (its tribute cost sits right next to the tile), and the tooltip's own rect can't be read
+    /// reliably, so only the hovered tile keeps its label. Render thread, so it follows the cursor at once.</summary>
+    private IReadOnlyList<RitualLabel>? VisibleRitualLabels(RitualRender rit)
+    {
+        if (!rit.Open) return null;
+        if (!OverlayNative.GetCursorPos(out var pt)) return rit.Labels;
+        var (cx, cy) = ScreenToClientPoint(pt);
+        foreach (var t in rit.Tiles)
+            if (cx >= t.X && cx < t.X + t.W && cy >= t.Y && cy < t.Y + t.H)
+                return rit.Labels.Where(l => l.X == t.X && l.Y == t.Y).ToList();
+        return rit.Labels;
     }
 
     /// <summary>Scan the visible UI tree for loot-tag text (world thread, THROTTLED + invisible-subtree
@@ -983,9 +1001,11 @@ public sealed class RadarApp : IDisposable
         var cfg = _settings.GroundItems;
         var enabled = cfg.Categories is { Count: > 0 }
             ? new HashSet<string>(cfg.Categories, StringComparer.OrdinalIgnoreCase) : null;
-        if (!cfg.Enabled || !cfg.AnchorValuesToTags || !_priceBook.IsLoaded || enabled is null)
+        var priced = cfg.AnchorValuesToTags && _priceBook.IsLoaded && enabled is not null;
+        if (!cfg.Enabled)
         {
             if (!ReferenceEquals(_lootTags, LootTagRender.Empty)) _lootTags = LootTagRender.Empty;
+            if (_groundTags.Count > 0) _groundTags = Array.Empty<(nint, string, string)>();
             return;
         }
 
@@ -1005,7 +1025,8 @@ public sealed class RadarApp : IDisposable
         _nextLootScanUtc = now.AddMilliseconds(LootScanThrottleMs);
 
         var tags = _live.ScanLootLabels(inGameState);
-        if (tags.Count == 0)
+        _groundTags = tags;
+        if (tags.Count == 0 || !priced)
         {
             if (!ReferenceEquals(_lootTags, LootTagRender.Empty)) _lootTags = LootTagRender.Empty;
             return;
@@ -1013,7 +1034,7 @@ public sealed class RadarApp : IDisposable
 
         var specs = new List<LootTagSpec>();
         var seen = new HashSet<nint>();
-        foreach (var (el, text) in tags)
+        foreach (var (el, text, _) in tags)
         {
             if (!seen.Add(el)) continue;
             // The tag's text is the item name; stacks may read "5x Chaos Orb" — try the raw line, then the
@@ -1021,7 +1042,7 @@ public sealed class RadarApp : IDisposable
             var pr = _priceBook.TryByName(text) ?? _priceBook.TryByName(StripCount(text));
             if (pr is not { } p) continue;
             var group = CategoryGroup(p.Category);
-            if (!enabled.Contains(group)) continue;          // category group toggled off
+            if (!enabled!.Contains(group)) continue;          // category group toggled off
             if (p.Exalted < GroundFloor(group)) continue;    // below this bucket's value floor
             var value = _priceBook.Format(p.Exalted);
             var thin = Thin(p);
@@ -1300,7 +1321,7 @@ public sealed class RadarApp : IDisposable
             foreach (var s in snap.ItemLabels)
             {
                 if (!_liveRender.TryLiveBarAt(s.Render, 0, out var w, out _, out _)) continue;
-                _itemFrame.Add(new ItemLabel(w, s.Name, s.Value, s.Highlight, s.ShowName));
+                _itemFrame.Add(new ItemLabel(w, s.Name, s.Value, s.Highlight, s.ShowName, s.TagText));
             }
 
             // Loot-tag chips: re-read each matched tag's LIVE screen rect this frame on the render reader.
@@ -1312,6 +1333,13 @@ public sealed class RadarApp : IDisposable
                 if (!_liveRender.TryUiElementRect(s.El, _window.Width, _window.Height, out var rx, out var ry, out var rw, out var rh, requireFirstLine: s.TagText)) continue;
                 _lootTagFrame.Add(new LootTagLabel(rx, ry, rw, rh, s.Value, s.Highlight));
             }
+
+            // All the other tags too, but only when there is something of ours to keep clear of them.
+            _groundTagFrame.Clear();
+            if (_itemFrame.Count > 0 || _lootTagFrame.Count > 0)
+                foreach (var (el, first, full) in _groundTags)
+                    if (_liveRender.TryUiElementRect(el, _window.Width, _window.Height, out var gx, out var gy, out var gw, out var gh, requireFirstLine: first))
+                        _groundTagFrame.Add(new GroundTag(gx, gy, gw, gh, full));
 
             // Hover price bar: the world scan resolved the tooltip's content box (aligned + placed by the
             // renderer). Box positions are static while a tooltip is up, so no per-frame re-read is needed.
@@ -1353,7 +1381,7 @@ public sealed class RadarApp : IDisposable
                 }
             }
         }
-        else { if (_hpFrame.Count > 0) _hpFrame.Clear(); if (_itemFrame.Count > 0) _itemFrame.Clear(); if (_lootTagFrame.Count > 0) _lootTagFrame.Clear(); if (_atlasMarkFrame.Count > 0) _atlasMarkFrame.Clear(); _hoverFrame = null; }
+        else { if (_hpFrame.Count > 0) _hpFrame.Clear(); if (_itemFrame.Count > 0) _itemFrame.Clear(); if (_lootTagFrame.Count > 0) _lootTagFrame.Clear(); if (_groundTagFrame.Count > 0) _groundTagFrame.Clear(); if (_atlasMarkFrame.Count > 0) _atlasMarkFrame.Clear(); _hoverFrame = null; }
 
         // Zone-load guard: the world snapshot lags the live chain by up to one world pass, so right after a
         // zone change its entities/terrain/route still belong to the PREVIOUS area. Only draw them once the
@@ -1452,10 +1480,11 @@ public sealed class RadarApp : IDisposable
             // Rune-crafting reward prices (screen-space; only when the panel is open).
             RuneLabels: rr.Open ? rr.Labels : null,
             // Ritual tribute-shop reward prices (screen-space; only when the shop is open).
-            RitualRewards: rit.Open ? rit.Labels : null,
+            RitualRewards: VisibleRitualLabels(rit),
             // Loot-tag value chips (screen-space; rects re-read live each frame, so no zone-load gate needed —
             // a stale element just fails the rect read and drops out).
             LootTags: _lootTagFrame.Count > 0 ? _lootTagFrame : null,
+            GroundTags: _groundTagFrame.Count > 0 ? _groundTagFrame : null,
             HoverPrice: _hoverFrame,
             // Runeshape monoliths: value-coloured map markers + nearby reward panel (world-space).
             Monoliths: monoliths,
@@ -1787,7 +1816,7 @@ public sealed class RadarApp : IDisposable
                         && _live.TryBarComponents(e.Address, out var rareRender, out _))
                     {
                         var hits = string.Join(" · ", verdict.Hits.Take(Math.Max(1, cfg.Rares.MaxShownMods)));
-                        labels.Add(new ItemLabelSpec(rareRender, UiText.T("Worth picking up"), hits, Highlight: true, ShowName: true));
+                        labels.Add(new ItemLabelSpec(rareRender, UiText.T("Worth picking up"), hits, Highlight: true, ShowName: true, e.ItemName ?? ""));
                     }
                 }
                 else if (!e.ItemIdentified && e.Rarity == Poe2Live.Rarity.Rare && cfg.Rares.UnidTopBases
@@ -1797,7 +1826,7 @@ public sealed class RadarApp : IDisposable
                     var title = string.Format(System.Globalization.CultureInfo.InvariantCulture,
                         UiText.T("ilvl {0} top base"), e.ItemLevel);
                     labels.Add(new ItemLabelSpec(baseRender, title, e.ItemName is { Length: > 0 } bn ? GameLocale.ItemName(bn) : "",
-                        Highlight: false, ShowName: true));
+                        Highlight: false, ShowName: true, e.ItemName ?? ""));
                 }
                 continue;
             }
@@ -1829,7 +1858,7 @@ public sealed class RadarApp : IDisposable
             var value = _priceBook.Format(pr.Exalted);
             var thin = Thin(pr);
             if (thin) value += " ?";
-            labels.Add(new ItemLabelSpec(render, GameLocale.ItemName(pr.Name), value, pr.Exalted >= cfg.HighlightMinEx && !thin, ShowName: showName));
+            labels.Add(new ItemLabelSpec(render, GameLocale.ItemName(pr.Name), value, pr.Exalted >= cfg.HighlightMinEx && !thin, ShowName: showName, e.ItemName ?? ""));
         }
         return labels;
     }
