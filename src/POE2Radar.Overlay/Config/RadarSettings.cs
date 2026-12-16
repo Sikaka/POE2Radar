@@ -476,7 +476,7 @@ public sealed class TerrainSettings
 /// Ground-item value overlay: draws a dropped UNIQUE's resolved name + Exalted price over its in-world
 /// loot icon (so unidentified uniques reveal what they are), with a border when the value clears
 /// <see cref="HighlightMinEx"/>. Prices come from the PriceBook (poe.ninja). <see cref="League"/> blank =
-/// auto-detect the current league; set it to override. <see cref="MinQuantity"/> filters low-volume
+/// auto-detect the current league; set it to override. <see cref="MinSupply"/> filters low-volume
 /// mislistings out of the overlay.
 /// </summary>
 public sealed class MonolithSettings
@@ -517,10 +517,9 @@ public sealed class GroundItemSettings
     public double UniqueMinEx { get; set; } = 5.0;       // uniques floor
     public double CurrencyMinEx { get; set; } = 1.0;     // currency floor
     public double OtherMinEx { get; set; } = 1.0;        // floor for everything else (runes/essences/fragments/…)
-    // SHARED pricing-confidence threshold (ground overlay + hover): a price backed by a positive-but-lower
-    // listing count is FLAGGED with a "?" suffix rather than hidden, so a possible mislisting still shows but
-    // reads as uncertain. A reported volume of 0 = "no volume data" (many legit fungibles), never flagged.
-    public int MinQuantity { get; set; } = 2;
+    // SHARED pricing-confidence threshold (ground, hover, altar, runeforge): a price with fewer units for sale or
+    // recently traded is FLAGGED with a "?" and never highlighted, rather than hidden. 0 = never flag.
+    public int MinSupply { get; set; } = 10;
     public string League { get; set; } = "";             // SHARED price league (ground + hover); blank = auto-detect current league
     // Draw the value chip ON the game's own loot tag (game-computed rect → no projection, no jitter) for
     // everything the game already names (currency/runes/essences/fragments/identified uniques), matched by

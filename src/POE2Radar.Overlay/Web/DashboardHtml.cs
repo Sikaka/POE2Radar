@@ -640,8 +640,8 @@ internal static class DashboardHtml
             <div class="row"><div class="rl hint-row" data-i18n="pricingIntro">These apply to <b>everything priced</b> below &mdash; ground loot, hover, monolith &amp; ritual rewards. Prices come from poe.ninja for the detected league.</div></div>
             <div class="row"><div class="rl">Price league<small>leave blank to auto-detect your league (HC/SC/Standard) from the game</small></div>
               <input class="numin" type="text" id="giLeague" data-gi="league" placeholder="auto-detect" style="width:200px"></div>
-            <div class="row"><div class="rl">Low-listing warning<small>flag a price backed by fewer than N live listings with a &ldquo;?&rdquo; (possible mislisting). 0 = never flag</small></div>
-              <input class="numin" type="number" step="1" min="0" data-gi="minQuantity"></div>
+            <div class="row"><div class="rl">Thin market warning<small>fewer than N for sale or recently traded: add a &ldquo;?&rdquo; and don&rsquo;t highlight the price. 0 = never</small></div>
+              <input class="numin" type="number" step="1" min="0" data-gi="minSupply"></div>
             <div class="row"><div class="rl hint-row">Pricing status: <span id="priceStatus" style="color:var(--ink-dim)">&mdash;</span></div></div>
           </div>
 

@@ -9,10 +9,13 @@ namespace POE2Radar.Overlay.Pricing;
 /// Result of a price lookup. <see cref="Exalted"/> is the item's value in Exalted Orbs (PoE2's base
 /// economy unit). <see cref="Quantity"/> is the listing count / trade volume — a confidence signal:
 /// low-volume rows are often mislisted (a 2-listing leveling unique priced at 5000 div).
+/// <see cref="Supply"/> = how many are for sale (uniques) or recently changed hands (currency-like);
+/// -1 = unknown.
 /// </summary>
-public readonly record struct PriceResult(string Name, double Exalted, int Quantity, string Category)
+public readonly record struct PriceResult(string Name, double Exalted, int Quantity, string Category, int Supply = -1)
 {
-    public bool LowConfidence(int minQty) => Quantity < minQty;
+    /// <summary>An asking price hardly anyone pays: fewer than <paramref name="min"/> for sale or traded.</summary>
+    public bool Thin(int min) => Supply >= 0 && Supply < min;
 }
 
 /// <summary>
@@ -95,7 +98,7 @@ public sealed class PriceBook
     public DateTime LastFetchUtc => _lastFetchUtc;
     public int RefreshIntervalMinutes { get; set; } = 30;
 
-    private sealed record PricedItem(string Name, double Exalted, int Quantity, string Category);
+    private sealed record PricedItem(string Name, double Exalted, int Quantity, string Category, int Supply = -1);
 
     public PriceBook(string cachePath, string? leagueOverride = null)
     {
@@ -167,7 +170,7 @@ public sealed class PriceBook
     {
         if (string.IsNullOrWhiteSpace(artBasename)) return null;
         return _byArt.TryGetValue(artBasename.Trim(), out var p)
-            ? new PriceResult(p.Name, p.Exalted, p.Quantity, p.Category) : null;
+            ? new PriceResult(p.Name, p.Exalted, p.Quantity, p.Category, p.Supply) : null;
     }
 
     /// <summary>Look up any priced item (unique or currency) by display name. A fresh in-game market ratio
@@ -177,7 +180,7 @@ public sealed class PriceBook
         if (ResolveKey(name) is not { } key || !_byName.TryGetValue(key, out var p)) return null;
         var ex = p.Exalted;
         if (_market.TryGetValue(key, out var m) && DateTime.UtcNow - m.Utc < MarketTtl) ex = m.Exalted;
-        return new PriceResult(p.Name, ex, p.Quantity, p.Category);
+        return new PriceResult(p.Name, ex, p.Quantity, p.Category, p.Supply);
     }
 
     /// <summary>The <see cref="_byName"/> key for a display name. poe.ninja names are English; a Traditional-
@@ -370,7 +373,9 @@ public sealed class PriceBook
                 if (string.IsNullOrWhiteSpace(m.Name) || ln.PrimaryValue <= 0) continue;
                 var ex = ln.PrimaryValue * rate;
                 var qty = (int)Math.Clamp(ln.VolumePrimaryValue ?? 0, 0, int.MaxValue);
-                var item = new PricedItem(m.Name.Trim(), ex, qty, type);
+                // Volume is a value in Divines, so a cheap rune's rounds to 0: units traded is the real signal.
+                var units = ln.VolumePrimaryValue is { } vol ? (int)Math.Clamp(Math.Round(vol / ln.PrimaryValue), 0, int.MaxValue) : -1;
+                var item = new PricedItem(m.Name.Trim(), ex, qty, type, units);
                 Upsert(byName, Normalize(m.Name), item);
                 var art = ArtBasenameFromIcon(m.Image);
                 if (art != null) Upsert(byArt, art, item, preferVolume: true);
@@ -396,8 +401,9 @@ public sealed class PriceBook
             {
                 if (string.IsNullOrWhiteSpace(ln.Name) || ln.PrimaryValue <= 0) continue;
                 var ex = ln.PrimaryValue * rate;
-                var item = new PricedItem(ln.Name.Trim(), ex, ln.ListingCount ?? 0, type);
-                Upsert(byName, Normalize(ln.Name), item);
+                var item = new PricedItem(ln.Name.Trim(), ex, ln.ListingCount ?? 0, type, ln.ListingCount ?? -1);
+                // Variants share a name (rolls, corruption): the one most people sell is the likely one, not the dearest.
+                Upsert(byName, Normalize(ln.Name), item, preferVolume: true);
                 var art = ArtBasenameFromIcon(ln.Icon);
                 if (art != null) Upsert(byArt, art, item, preferVolume: true);
             }

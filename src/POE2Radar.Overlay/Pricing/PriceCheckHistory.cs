@@ -16,8 +16,13 @@ namespace POE2Radar.Overlay.Pricing;
 public sealed class PriceCheckHistory
 {
     /// <summary>One priced item. <see cref="Ex"/> = median of the cheapest listings, in Exalted Orbs.</summary>
-    public sealed record Entry(DateTime Utc, string League, string Base, int ItemLevel, string[] ModIds, int[][] Values, double Ex, int Total, int StatFilters = 0)
+    public sealed record Entry(DateTime Utc, string League, string Base, int ItemLevel, string[] ModIds, int[][] Values, double Ex, int Total, int StatFilters = 0, double? ListedDays = null)
     {
+        /// <summary>0–1, how much a market stands behind the price: full from 20 listings that sell within a day.
+        /// Asking prices that sit unsold (<see cref="ListedDays"/> = median wait of the cheapest) are too high.</summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        public double Liquidity => Math.Min(1, Math.Sqrt(Total / 20.0)) * Math.Clamp(Math.Pow(0.5, ((ListedDays ?? 0) - 1) / 3), 0.25, 1);
+
         /// <summary>Too few listings to call it a market price: one seller can ask anything.</summary>
         [System.Text.Json.Serialization.JsonIgnore] public bool Thin => Total < MinListings;
 
@@ -33,10 +38,16 @@ public sealed class PriceCheckHistory
     /// search, so worth at least <see cref="Ex"/>; <see cref="AskEx"/> = what the <see cref="AskCount"/> closest matches
     /// ask when they are too few to be a market (<see cref="Ex"/> is 0 when that is all there is). Otherwise Ex is the
     /// median of <see cref="Count"/> items priced from Low to High. <see cref="Confidence"/> (0–1) falls as checks age,
-    /// and is lower for few or disagreeing ones; <see cref="AgeDays"/> = age of the newest check behind it.</summary>
+    /// and is lower for few or disagreeing ones, few listings, or listings that don't sell; <see cref="AgeDays"/> = age
+    /// of the newest check behind it. <see cref="ListedDays"/> / <see cref="AskListedDays"/> = how long those listings
+    /// had been up, <see cref="Listings"/> = how many there were.</summary>
     public readonly record struct Estimate(double Ex, int Count, Basis Basis, double Low, double High, double Confidence,
-        double AgeDays, bool Floor = false, double AskEx = 0, int AskCount = 0)
+        double AgeDays, bool Floor = false, double AskEx = 0, int AskCount = 0,
+        int Listings = 0, double ListedDays = 0, double AskListedDays = 0)
     {
+        /// <summary>Nobody has paid this price for days, so the item is worth less.</summary>
+        public bool Unsold => ListedDays >= UnsoldDays;
+        public bool AskUnsold => AskListedDays >= UnsoldDays;
         public bool Exact => Basis == Basis.Exact;
         public Level Trust => Confidence >= 0.6 ? Level.High : Confidence >= 0.3 ? Level.Medium : Level.Low;
     }
@@ -60,6 +71,7 @@ public sealed class PriceCheckHistory
     private const int MinListings = 3;
     private const int LooseListings = 500;
     private const int CheapestListings = 5;                        // median of the N cheapest: shrugs off one bait price
+    private const double UnsoldDays = 3;
     private const int MinComboItems = 3, MaxCombosPerSlot = 5;
     private static readonly TimeSpan HoverWindow = TimeSpan.FromMinutes(10);
 
@@ -74,7 +86,7 @@ public sealed class PriceCheckHistory
     private volatile Model _model = Model.Empty;
     private volatile bool _building;
     private volatile int _ttlDays = 7;
-    // Prices move fast in a league: a plain check is high confidence for a day (0.6), medium until about day 2.4
+    // Prices move fast in a league: a check of a busy market is high confidence for a day (0.6), medium until about day 2.4
     // (0.3), then low until the TTL drops it.
     private const double HalfLifeDays = 1.357;
 
@@ -153,21 +165,27 @@ public sealed class PriceCheckHistory
             var r = doc.RootElement;
             var filters = r.GetProperty("statFilters").GetInt32();
             var ilvl = r.GetProperty("itemLevel").GetInt32();
-            var prices = new List<double>();
+            var prices = new List<(double Ex, double? Hours)>();
             foreach (var p in r.GetProperty("prices").EnumerateArray())
             {
                 var amount = p.GetProperty("amount").GetDouble();
-                if (amount > 0 && ToEx(p.GetProperty("currency").GetString() ?? "") is { } rate) prices.Add(amount * rate);
+                if (amount > 0 && ToEx(p.GetProperty("currency").GetString() ?? "") is { } rate)
+                    prices.Add((amount * rate, p.TryGetProperty("listedHours", out var h) && h.ValueKind == JsonValueKind.Number ? h.GetDouble() : null));
             }
             if (prices.Count == 0 || FindHovered(ilvl, r.GetProperty("rawText").GetString() ?? "") is not { } seen) return false;
             // A search on one mod or none prices the base, not this item (unless one mod is all it has).
             if (filters < Math.Min(2, seen.Mods.Length)) return false;
 
-            prices.Sort();
+            prices.Sort((a, b) => a.Ex.CompareTo(b.Ex));
+            var cheapest = prices.Take(CheapestListings).ToList();
+            var waits = cheapest.Where(p => p.Hours != null).Select(p => p.Hours!.Value / 24).Order().ToList();
+            // Many listings by one or two sellers are still one or two opinions.
+            var opinions = r.TryGetProperty("sellers", out var sel) && sel.TryGetInt32(out var n) ? Math.Min(n, prices.Count) : prices.Count;
             var entry = new Entry(DateTimeOffset.FromUnixTimeMilliseconds(r.GetProperty("ts").GetInt64()).UtcDateTime, r.GetProperty("league").GetString() ?? "", seen.Base, ilvl,
                 seen.Mods.Select(m => m.Id).ToArray(), seen.Mods.Select(m => m.Values).ToArray(),
-                Median(prices.Take(CheapestListings).ToList()),
-                prices.Count < MinListings ? prices.Count : r.GetProperty("total").GetInt32(), filters);
+                Median(cheapest.Select(p => p.Ex).ToList()),
+                opinions < MinListings ? opinions : r.GetProperty("total").GetInt32(), filters,
+                waits.Count > 0 ? Math.Round(Median(waits), 2) : null);
             Keep(entry);
             _version++;
             File.AppendAllText(_storePath, JsonSerializer.Serialize(entry) + "\n");
@@ -247,8 +265,9 @@ public sealed class PriceCheckHistory
             && e.Base == baseMeta && e.ItemLevel == itemLevel && SameMods(ToRolls(e), mods)));
         if ((market ?? closest) is { } best)
             return new Estimate(market?.Ex ?? 0, 1, Basis.Exact, market?.Ex ?? 0, market?.Ex ?? 0,
-                Recency(best.Utc) * (market == null ? 0.5 : market.Loose ? 0.6 : 1), (now - best.Utc).TotalDays,
-                market?.Loose == true, closest?.Ex ?? 0, closest?.Total ?? 0);
+                Recency(best.Utc) * best.Liquidity * (market?.Loose == true ? 0.6 : 1), (now - best.Utc).TotalDays,
+                market?.Loose == true, closest?.Ex ?? 0, closest?.Total ?? 0,
+                market?.Total ?? 0, market?.ListedDays ?? 0, closest?.ListedDays ?? 0);
 
         var mine = Features(baseMeta, mods, out var tiered);
         if (mine.Count < (tiered ? 2 : 1)) return null;
@@ -351,7 +370,7 @@ public sealed class PriceCheckHistory
             foreach (var g in entries.Where(e => e.Utc >= cutoff && e.League == league)
                          .GroupBy(e => $"{e.Base}|{e.ItemLevel}|{ModKey(ToRolls(e))}"))      // one vote per item, not per search
                 if (Judge(g).Market is { Loose: false } e && Features(e.Base, ToRolls(e), out var tiered) is { Count: > 0 } f)
-                    items.Add(new Item(e.Base, Slot(e.Base), tiered, f, e.Ex, Recency(e.Utc), e.Utc));
+                    items.Add(new Item(e.Base, Slot(e.Base), tiered, f, e.Ex, Recency(e.Utc) * e.Liquidity, e.Utc));
         }
         var combos = new List<Combo>();
         foreach (var slot in items.Where(x => x.Tiered).GroupBy(x => x.Slot))
