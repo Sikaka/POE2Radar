@@ -528,8 +528,10 @@ public sealed partial class Poe2Live
                 if (budget <= 0) { _sleepScanAt = now + 50; continue; } // finish categorizing next tick
                 budget--;
             }
-            if (Categorize(entity) == EntityCategory.Monster
-                || _meta.GetValueOrDefault(entity, "") is var m && (IsAbyssMarker(m) || m.Contains("AbyssJumpInteractable", StringComparison.Ordinal)))
+            var cat = Categorize(entity);
+            if (cat == EntityCategory.Monster
+                || cat == EntityCategory.Chest
+                || (_meta.GetValueOrDefault(entity, "") is var m && (IsAbyssMarker(m) || m.Contains("AbyssJumpInteractable", StringComparison.Ordinal))))
                 _sleepShown.Add((id, entity));
         }
     }
