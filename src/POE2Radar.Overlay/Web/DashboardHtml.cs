@@ -645,6 +645,26 @@ internal static class DashboardHtml
             <div class="row"><div class="rl hint-row">Pricing status: <span id="priceStatus" style="color:var(--ink-dim)">&mdash;</span></div></div>
           </div>
 
+          <!-- Popular builds behind the "Worth keeping" verdict on magic/rare gear. -->
+          <div class="card" style="grid-column:1/-1">
+            <h3>Popular Builds <span class="tag">&middot; MetaBot.GG</span></h3>
+            <div class="row"><div class="rl">What current builds want on gear<small>decides &ldquo;Worth keeping&rdquo; on magic and rare items you haven&rsquo;t price-checked</small></div>
+              <button class="addbtn" id="bgUpdate" style="width:auto;margin:0;padding:9px 16px">Update builds</button></div>
+            <div class="row"><div class="rl hint-row"><span id="bgState">&mdash;</span> <span id="bgWhen" data-noi18n-text></span></div></div>
+            <div class="chips" id="bgList"></div>
+            <div class="row"><div class="rl hint-row"><span>Build guides and ladder shares from</span> <a id="bgSource" href="https://metabot.gg/en/path-of-exile-2/builds" target="_blank" rel="noopener" style="color:var(--gold)">MetaBot.GG</a></div></div>
+          </div>
+
+          <!-- What the user's own Exiled-Exchange-2 checks say about mod combinations. -->
+          <div class="card" style="grid-column:1/-1">
+            <h3>Most Valuable Mod Combinations <span class="tag">&middot; from your price checks</span></h3>
+            <div class="row"><div class="rl">Price checks expire after (days)<small>confidence is high for a day, medium for the next, then low until it expires</small></div>
+              <input class="numin" type="number" step="1" min="1" max="90" id="ttlDays"></div>
+            <div class="row"><div class="rl hint-row"><span>Checked items in use:</span> <span id="lcItems" data-noi18n-text>0</span></div></div>
+            <div id="lcList"></div>
+            <div class="row"><div class="rl hint-row">A combination appears once 3 checked items of the same kind share it. Mods of the same tier count as equal.</div></div>
+          </div>
+
           <!-- Ground loot value labels. -->
           <div class="card">
             <h3>Ground Loot</h3>
@@ -674,6 +694,8 @@ internal static class DashboardHtml
               <input class="numin" type="number" step="0.1" min="0" data-gi="currencyMinEx"></div>
             <div class="row"><div class="rl">Other min<small>runes / essences / fragments / … (Ex)</small></div>
               <input class="numin" type="number" step="0.1" min="0" data-gi="otherMinEx"></div>
+            <div class="row"><div class="rl">Ritual altar min<small>hide prices under this in the ritual reward window (Ex), 0 = show all</small></div>
+              <input class="numin" type="number" step="0.1" min="0" data-gi="ritualMinEx"></div>
             <div class="row"><div class="rl">Highlight threshold<small>border/emphasis at or above this value (Ex)</small></div>
               <input class="numin" type="number" step="1" min="0" data-gi="highlightMinEx"></div>
             <div class="row"><div class="rl hint-row">Unidentified uniques reveal their NAME + value; everything else (identified uniques, currency, runes, essences, …) shows the value only.</div></div>
@@ -781,7 +803,7 @@ $$('.tab').forEach(t=>t.onclick=()=>{
   $$('.tab').forEach(x=>x.classList.toggle('on',x===t));
   $$('.view').forEach(v=>v.hidden = v.dataset.view!==activeTab);
   if(activeTab==='settings') loadSettings();
-  if(activeTab==='value'){ loadSettings(); pollPrices(); }
+  if(activeTab==='value'){ loadSettings(); pollPrices(); pollBuilds(); pollLearned(); }
   if(activeTab==='filters') loadFilters();
   if(activeTab==='landmarks') loadLandmarks();
   if(activeTab==='atlas'){ if(!atlasData) loadAtlas(); else renderAtlas(); }
@@ -797,7 +819,7 @@ async function tick(){
     setConn(true);
     try{ zone = await getJSON('/api/zone'); }catch(e){ zone=null; }
     renderState();
-    if(activeTab==='value') pollPrices();   // keep the league/status live (prices load a few s after launch)
+    if(activeTab==='value'){ pollPrices(); pollLearned(); }   // keep the league/status live (prices load a few s after launch)
   }catch(e){ setConn(false); }
 }
 
@@ -878,6 +900,52 @@ async function pollPrices(){
         ? `${p.league||'?'} — ${p.count||0} items loaded`
         : (p.status||'loading…');
       st.style.color = p.loaded ? 'var(--good, #3ddc97)' : 'var(--ink-dim)';
+    }
+  }catch(e){}
+}
+/* ── popular builds: status, update button, and a link to each source guide (required attribution) ── */
+let bgTimer=null, bgKey='';
+function renderBuilds(b){
+  const btn=$('#bgUpdate'), st=$('#bgState'), wh=$('#bgWhen'), list=$('#bgList'); if(!btn) return;
+  btn.disabled=b.busy;
+  st.textContent = b.busy ? 'Updating…' : b.error ? b.error : b.fetchedUtc ? 'Updated' : 'Using the builds that came with this version (2026-12-14)';
+  st.style.color = b.error ? 'var(--blood-bright)' : '';
+  wh.textContent = b.busy ? (b.total ? `${b.done}/${b.total}` : '') : b.fetchedUtc ? new Date(b.fetchedUtc).toLocaleString() : '';
+  const key=JSON.stringify(b.guides); if(key!==bgKey){
+    bgKey=key; list.textContent='';
+    for(const g of b.guides){
+      if(!/^https:\/\/metabot\.gg\//.test(g.url)) continue;
+      const a=document.createElement('a'); a.className='chip on'; a.href=g.url; a.target='_blank'; a.rel='noopener'; a.style.textDecoration='none';
+      const n=document.createElement('span'); n.textContent=g.name; a.append(n);
+      if(g.share!=null) a.append(` ${g.share}%`);
+      list.append(a);
+    }
+  }
+  clearTimeout(bgTimer); if(b.busy) bgTimer=setTimeout(pollBuilds,1000);
+}
+async function pollBuilds(){ try{ renderBuilds(await getJSON('/api/builds')); }catch(e){} }
+$('#bgUpdate').onclick=async()=>{
+  try{ const r=await fetch('/api/builds',{method:'POST'}); if(r.ok) renderBuilds(await r.json()); }catch(e){}
+};
+/* ── mod combinations learned from price checks ── */
+$('#ttlDays').onchange=e=>{ const v=Math.round(parseFloat(e.target.value)); if(v>=1&&v<=90&&gi){ gi.rares=gi.rares||{}; gi.rares.priceTtlDays=v; saveGround(); } };
+let lcKey='';
+async function pollLearned(){
+  try{
+    const l=await getJSON('/api/learned'); const t=$('#ttlDays');
+    if(gi&&gi.rares&&document.activeElement!==t) t.value=gi.rares.priceTtlDays;
+    $('#lcItems').textContent=l.items;
+    const key=JSON.stringify(l.slots); if(key===lcKey) return; lcKey=key;
+    const box=$('#lcList'); box.textContent='';
+    const el=(tag,txt,css)=>{ const n=document.createElement(tag); n.textContent=txt; if(css) n.style.cssText=css; return n; };
+    for(const s of l.slots){
+      box.append(el('div',s.slot.replace(/([a-z])([A-Z])/g,'$1 $2'),'margin:10px 0 2px;color:var(--gold)'));
+      for(const c of s.combos){
+        const row=el('div','','display:flex;gap:12px;padding:3px 0;flex-wrap:wrap');
+        row.append(el('span',`${c.mods}  (${c.tiers})`,'flex:1;min-width:220px'),el('span','~'+c.price,'color:var(--gold-bright)'),
+                   el('span',`${c.low} – ${c.high} · ×${c.count}`,'color:var(--ink-dim)'),el('span',c.confidence,'color:var(--ink-dim)'));
+        box.append(row);
+      }
     }
   }catch(e){}
 }

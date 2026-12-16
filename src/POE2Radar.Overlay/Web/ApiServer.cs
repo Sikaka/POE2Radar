@@ -55,6 +55,10 @@ public sealed class ApiServer : IDisposable
     private readonly Func<IReadOnlyList<string>> _knownMods;
     // PriceBook status provider ({league, count, status, exPerDivine, exPerChaos}) for the dashboard.
     private readonly Func<object>? _prices;
+    // Popular-build guides behind the rare verdicts: status + user-requested update.
+    private readonly Pricing.BuildGuides? _buildGuides;
+    // Mod combinations learned from the user's price checks, for the dashboard.
+    private readonly Func<object>? _learned;
     // Atlas map-data provider (catalog + current-region map set). Read-only, computed on demand (it
     // scans memory + caches), returns a JSON-ready object. Null when atlas reading is unavailable.
     private readonly Func<object>? _atlas;
@@ -84,7 +88,9 @@ public sealed class ApiServer : IDisposable
         Action<IReadOnlyList<long>>? atlasSelect = null,
         Action<IReadOnlyList<(string tag, string color, bool track, bool nav, bool arrow)>>? atlasHighlight = null,
         Func<object>? versionProvider = null,
-        int port = 7777)
+        int port = 7777,
+        Pricing.BuildGuides? buildGuides = null,
+        Func<object>? learnedProvider = null)
     {
         _state = state;
         _atlas = atlasProvider;
@@ -101,6 +107,8 @@ public sealed class ApiServer : IDisposable
         _tiles = tilesProvider;
         _knownMods = knownModsProvider;
         _prices = pricesProvider;
+        _buildGuides = buildGuides;
+        _learned = learnedProvider;
         _listener.Prefixes.Add($"http://localhost:{port}/");
     }
 
@@ -356,6 +364,21 @@ public sealed class ApiServer : IDisposable
             case "/api/prices":
                 // PriceBook status — league, loaded count, rates, last fetch (dashboard ground-item panel).
                 Write(ctx, 200, JsonSerializer.Serialize(_prices?.Invoke() ?? new { loaded = false, status = "pricing unavailable" }, Json));
+                break;
+
+            case "/api/builds":
+                // Popular builds used to judge rares. GET = status; POST = fetch the current guides (throttled).
+                if (_buildGuides == null) { Write(ctx, 404, JsonSerializer.Serialize(new { error = "unavailable" }, Json)); break; }
+                if (ctx.Request.HttpMethod == "POST")
+                {
+                    if (!IsLoopbackHost(ctx.Request)) { Write(ctx, 403, JsonSerializer.Serialize(new { error = "forbidden host" }, Json)); break; }
+                    _buildGuides.Refresh();
+                }
+                Write(ctx, 200, JsonSerializer.Serialize(_buildGuides.Status(), Json));
+                break;
+
+            case "/api/learned":
+                Write(ctx, 200, JsonSerializer.Serialize(_learned?.Invoke() ?? new { items = 0, slots = Array.Empty<object>() }, Json));
                 break;
 
             case "/api/version":
@@ -764,6 +787,9 @@ public sealed class ApiServer : IDisposable
             parsed.UniqueMinEx = Math.Max(0, parsed.UniqueMinEx);
             parsed.CurrencyMinEx = Math.Max(0, parsed.CurrencyMinEx);
             parsed.OtherMinEx = Math.Max(0, parsed.OtherMinEx);
+            parsed.RitualMinEx = Math.Max(0, parsed.RitualMinEx);
+            parsed.Rares ??= new();
+            parsed.Rares.PriceTtlDays = Math.Clamp(parsed.Rares.PriceTtlDays, 1, 90);
             parsed.MinQuantity = Math.Clamp(parsed.MinQuantity, 0, 100000);
             parsed.League = (parsed.League ?? "").Trim();
             parsed.Categories = (parsed.Categories ?? new())

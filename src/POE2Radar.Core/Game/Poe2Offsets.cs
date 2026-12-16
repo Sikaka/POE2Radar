@@ -247,7 +247,7 @@ public static class Poe2
     public static class BaseComponent
     {
         public const int NameRow        = 0x10; // → row carrying the rendered display name
-        public const int RowDisplayName = 0x30; // row + this → UTF-16 display base-type name
+        public const int RowDisplayName = 0x30; // row + this = StdWString display base-type name (inline when < 8 chars)
     }
 
     /// <summary>Mods component (on items) — rarity lives at a DIFFERENT offset than ObjectMagicProperties.

@@ -48,7 +48,7 @@ public sealed class PriceBook
     // share this endpoint's shape rather than the exchange one.
     private static readonly string[] UniqueTypes =
         { "UniqueWeapons", "UniqueArmours", "UniqueAccessories", "UniqueFlasks", "UniqueJewels",
-          "UniqueTablets", "PrecursorTablets" };
+          "UniqueCharms", "UniqueSanctumRelics", "UniqueTablets", "PrecursorTablets" };
 
     // poe.ninja "exchange" currency-like types. Superset of the old poe2scout set — includes
     // SoulCores (poe2scout's "ultimatum"), UncutGems (Uncut Skill/Spirit/Support Gem by level) and
@@ -59,7 +59,7 @@ public sealed class PriceBook
     // pool. Without it those rewards have no price and draw no overlay label.
     private static readonly string[] ExchangeTypes =
         { "Currency", "Runes", "Fragments", "Essences", "Expedition", "Verisium", "Breach", "Ritual",
-          "Delirium", "UncutGems", "Abyss", "SoulCores", "LineageSupportGems", "Idols" };
+          "Delirium", "UncutGems", "Abyss", "SoulCores", "LineageSupportGems", "Idols", "Forgemarks" };
 
     private const string NinjaExchange = "https://poe.ninja/poe2/api/economy/exchange/current/overview";
     private const string NinjaStashItem = "https://poe.ninja/poe2/api/economy/stash/current/item/overview";
@@ -198,7 +198,9 @@ public sealed class PriceBook
     // MarketTtl. Persisted next to the price cache so it survives restarts.
     private static readonly TimeSpan MarketTtl = TimeSpan.FromHours(12);
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, MarketObs> _market = new(StringComparer.OrdinalIgnoreCase);
-    private sealed record MarketObs(double Exalted, DateTime Utc);
+    /// <summary><c>Via</c> = the other item of the pair. Null in files written before thin items stopped
+    /// repricing liquid ones; those entries are dropped on load.</summary>
+    private sealed record MarketObs(double Exalted, DateTime Utc, string? Via = null);
     private string MarketPath => Path.Combine(Path.GetDirectoryName(_cachePath) ?? ".", "market_ratios.json");
     private DateTime _marketSavedUtc;
 
@@ -212,17 +214,21 @@ public sealed class PriceBook
         var haveKey = ResolveKey(haveName);
         if (wantKey == null || haveKey == null || string.Equals(wantKey, haveKey, StringComparison.OrdinalIgnoreCase)) return null;
 
-        // Value 1 unit of WANT = haveQty/wantQty units of HAVE (and vice versa). Exalted is the anchor; otherwise
-        // derive from whichever side we already value, preferring the one not being updated.
-        string target; double ex;
-        if (IsExalted(haveKey)) { target = wantKey; ex = haveQty / wantQty; }
-        else if (IsExalted(wantKey)) { target = haveKey; ex = wantQty / haveQty; }
-        else if (TryByName(haveKey) is { } hp) { target = wantKey; ex = hp.Exalted * haveQty / wantQty; }
+        // Value 1 unit of WANT = haveQty/wantQty units of HAVE (and vice versa). Exalted is the anchor; otherwise the
+        // more traded side is: its price is the reliable one (a thin Greater Chaos price once made Chaos 3.5 ex, not 5.8).
+        string target, via; double ex;
+        if (IsExalted(haveKey)) { (target, via) = (wantKey, haveKey); ex = haveQty / wantQty; }
+        else if (IsExalted(wantKey)) { (target, via) = (haveKey, wantKey); ex = wantQty / haveQty; }
+        else if (TryByName(haveKey) is { } hp && TryByName(wantKey) is { } wp)
+        {
+            if (wp.Quantity > hp.Quantity) { (target, via) = (haveKey, wantKey); ex = wp.Exalted * wantQty / haveQty; }
+            else { (target, via) = (wantKey, haveKey); ex = hp.Exalted * haveQty / wantQty; }
+        }
         else return null;
         if (ex <= 0 || double.IsNaN(ex) || double.IsInfinity(ex)) return null;
 
         var now = DateTime.UtcNow;
-        _market[target] = new MarketObs(ex, now);
+        _market[target] = new MarketObs(ex, now, via);
         if (string.Equals(target, "Divine Orb", StringComparison.OrdinalIgnoreCase)) ExPerDivine = ex;
         if (now - _marketSavedUtc > TimeSpan.FromSeconds(30)) { _marketSavedUtc = now; SaveMarket(); }
         return _byName.TryGetValue(target, out var p) ? p.Name : target;
@@ -238,7 +244,7 @@ public sealed class PriceBook
             var d = JsonSerializer.Deserialize<Dictionary<string, MarketObs>>(File.ReadAllText(MarketPath), Json);
             if (d == null) return;
             foreach (var (k, v) in d)
-                if (DateTime.UtcNow - v.Utc < MarketTtl) _market[k] = v;
+                if (v.Via != null && DateTime.UtcNow - v.Utc < MarketTtl) _market[k] = v;
         }
         catch { }
     }

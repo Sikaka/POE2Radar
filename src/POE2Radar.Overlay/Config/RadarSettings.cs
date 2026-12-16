@@ -534,6 +534,8 @@ public sealed class GroundItemSettings
         "Uniques", "Currency", "Runes", "SoulCores", "Essences", "Fragments",
         "UncutGems", "Delirium", "Tablets", "Idols", "Abyss", "Ritual",
     };
+    // Ritual altar shop: hide the price label of rewards worth less than this (0 = label everything priced).
+    public double RitualMinEx { get; set; } = 0;
     // Identified magic/rare drops: "worth picking up" label from mod tiers (see RareScoringSettings).
     public RareScoringSettings Rares { get; set; } = new();
 }
@@ -546,6 +548,7 @@ public sealed class RareScoringSettings
     public double MinScore { get; set; } = 7.0;   // build-fit points needed (a T1 mod is worth 1–5 points)
     public double MinKeepEx { get; set; } = 5.0;  // once price checks exist: worth keeping from this many Exalted
     public bool LearnPrices { get; set; } = true; // learn from Exiled-Exchange-2 price checks
+    public int PriceTtlDays { get; set; } = 7;   // price checks expire after this many days; they lose trust before that
     public int MaxShownMods { get; set; } = 3;    // mods listed on the label
     // Unidentified rares (mods unknown until identified): flag the best base of its kind at a high item
     // level, where the top mod tiers can roll. Jewellery/belts/quivers never count as a top base.

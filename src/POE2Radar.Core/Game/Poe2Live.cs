@@ -902,8 +902,8 @@ public sealed partial class Poe2Live
         if (baseComp != 0)
         {
             var nameRow = Ptr(baseComp + Poe2.BaseComponent.NameRow);
-            var namePtr = nameRow == 0 ? 0 : Ptr(nameRow + Poe2.BaseComponent.RowDisplayName);
-            if (namePtr != 0) { var s = _reader.ReadStringUtf16(namePtr, 64); if (!string.IsNullOrWhiteSpace(s)) name = s.Trim(); }
+            // A std::wstring, not a bare pointer: names under 8 characters (most Chinese ones) sit inline.
+            if (nameRow != 0 && ReadStdWString(nameRow + Poe2.BaseComponent.RowDisplayName) is { } s && !string.IsNullOrWhiteSpace(s)) name = s.Trim();
         }
 
         return (rarity, art, identified, name);
@@ -1496,7 +1496,8 @@ public sealed partial class Poe2Live
         for (long i = 0; i < n; i++)
         {
             var c = Ptr(first + (nint)(i * 8));
-            if (!ChildSpan(c, out var cf, out var cn) || cn is < 1 or > 16) continue;
+            // The Queen's altars offer more than the usual handful (17 seen live), so the cap is only a sanity bound.
+            if (!ChildSpan(c, out var cf, out var cn) || cn is < 1 or > 128) continue;
             var items = 0;
             for (long k = 0; k < cn; k++) if (TileItem(Ptr(cf + (nint)(k * 8))) != 0) items++;
             if (items >= 2 && items > bestItems && items * 2 >= cn) { best = c; bestItems = items; }

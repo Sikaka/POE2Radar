@@ -4,6 +4,7 @@ Ladder shares: poe.ninja PoE2 "Conquerors of Wraeclast" (2026-12-14, 116,288 cha
 Stat priorities: MetaBot's 1.0 build pages (weapon class, defences, ordered stats), cross-checked with
 poe-vault's per-slot affix tables (boots need movement speed, body armour wants spirit, +levels on amulets).
 The numeric weights are our own reading of those orderings, NOT published numbers. Edit and re-run per patch.
+The dashboard's "Update builds" button refreshes shares and guides at run time (BuildGuides.cs).
 
 Usage: python generate_build_profiles.py <poe2_item_tiers.json> <out build_profiles.json>
 """
@@ -176,6 +177,19 @@ def combos(b):
     if "sceptre" in b["weapons"]: return [("weapon", [["SpiritPct"], ["MinionLvl"], ["AllyDmg", "AllySpeed"]], 1.0, 2.5)]
     return ARMOUR_COMBOS + (CASTER(["SpellLvl", "ElemLvl"]) if "wand" in b["weapons"] else [("weapon", PHYS_PARTS, 1.0, 2.5)])
 
+# The guide facts (weapons|defences|damage|stats) each tuned profile was written from. When a dashboard update finds
+# the same facts it keeps the tuned weights; changed or new guides get weights from rules (RareItemScorer.FromGuide).
+GUIDE_KEYS = {
+    "Master at Arms": "Two Hand Swords|Life,Armour,Evasion,Leech|Physical,Lightning|Maximum Life,Elemental Resistances (to cap),Armour,Evasion,Attack Speed,Physical Damage,Life Leech,Area of Effect",
+    "Infiltrator": "Traps|Life,Evasion,Energy Shield|Fire,Chaos,Physical|Maximum Life,Elemental Resistances (to cap),Evasion,Energy Shield,Elemental Damage,Ignite / Flammability Magnitude,Cooldown Recovery Rate,Spirit",
+    "Acolyte of Chayula": "Quarterstaves|Life,Evasion,Energy Shield,Leech|Chaos,Physical|Maximum Life,Evasion,Energy Shield,Attack Speed,Physical Damage,Chaos Resistance,Elemental Resistances (to cap),Life Leech",
+    "Deadeye": "Bows,Quivers|Life,Evasion|Lightning|Maximum Life,Elemental Resistances (to cap),Evasion,+ Level of Projectile Skills,Attack Speed,Added flat damage,Elemental Damage,Movement Speed",
+    "Infernalist": "Staves|Life,Energy Shield|Fire|+ Level of Spell Skills,Energy Shield,Maximum Life,Elemental Resistances (to cap),Mana Regeneration,Cast Speed,Spell Damage,Spirit",
+    "Assassin": "Daggers|Life,Evasion,Energy Shield|Chaos,Physical|Maximum Life,Elemental Resistances (to cap),Evasion,Chaos Resistance,Chance to Poison,Attack Speed,Added flat damage,Spirit",
+    "Gemling Legionnaire": "Crossbows|Life,Armour,Evasion|Fire,Chaos|Maximum Life,Armour,Evasion,Elemental Resistances (to cap),Elemental Damage,Cooldown Recovery Rate,Area of Effect,+ Level of Projectile Skills",
+    "Knight": "One Hand Swords,Targes|Life,Armour,Block|Lightning,Physical|Maximum Life,Elemental Resistances (to cap),Armour,Block Chance,Attack Speed,Added flat damage,Elemental Damage,Chance to Shock",
+}
+
 out = []
 for b in BUILDS:
     slots = {}
@@ -184,11 +198,12 @@ for b in BUILDS:
         for g, w in wants.items():
             for t in expand(g): m[t] = max(m.get(t, 0), w)
         slots[slot] = dict(sorted(m.items()))
-    out.append(dict(name=b["name"], share=b["share"], defence=b["defence"], weapons=b["weapons"],
+    out.append(dict(name=b["name"], share=b["share"], guide=GUIDE_KEYS.get(b["name"], ""), defence=b["defence"], weapons=b["weapons"],
                     core=sorted(set().union(*(expand(g) for g in b["core"]))), slots=slots,
                     combos=[dict(slot=s, parts=[sorted(set().union(*(expand(g) for g in part))) for part in parts], two=two, all=full)
                             for s, parts, two, full in combos(b)]))
-json.dump(dict(league="Conquerors of Wraeclast", date="2026-12-14", builds=out),
+json.dump(dict(league="Conquerors of Wraeclast", date="2026-12-14", builds=out,
+               groups={g: sorted(expand(g)) for g in GROUPS}),
           open(sys.argv[2], "w", encoding="utf-8", newline="\n"), separators=(",", ":"))
 used = sorted({t for b in out for s in b["slots"].values() for t in s})
 print(len(out), "profiles,", len(used), "mod types"); print("\n".join(used))

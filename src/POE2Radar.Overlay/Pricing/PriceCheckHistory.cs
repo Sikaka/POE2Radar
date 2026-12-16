@@ -25,19 +25,42 @@ public sealed class PriceCheckHistory
         [System.Text.Json.Serialization.JsonIgnore] public bool Loose => Total >= LooseListings;
     }
 
-    /// <summary><see cref="Exact"/> = this very item was checked (<see cref="Floor"/>: only by a loose search, so
-    /// worth at least <see cref="Ex"/>; <see cref="AskEx"/>: what the <see cref="AskCount"/> closest matches ask when
-    /// they are too few to be a market; <see cref="Ex"/> is 0 when that is all there is). Otherwise <see cref="Ex"/> is the median of
-    /// <see cref="Count"/> similar items priced from <see cref="Low"/> to <see cref="High"/>.</summary>
-    public readonly record struct Estimate(double Ex, int Count, bool Exact, double Low, double High,
-        bool Floor = false, double AskEx = 0, int AskCount = 0);
+    /// <summary>Exact = this very item was checked. Same = items with the same mods at the same tiers. Similar =
+    /// close to that. Combo = inferred from what items sharing some of its mods were worth.</summary>
+    public enum Basis { Exact, Same, Similar, Combo }
 
-    private sealed record Seen(DateTime Utc, string Base, int ItemLevel, ItemModRoll[] Mods);
+    /// <summary>What an item is worth. For <see cref="Basis.Exact"/>: <see cref="Floor"/> = only checked by a loose
+    /// search, so worth at least <see cref="Ex"/>; <see cref="AskEx"/> = what the <see cref="AskCount"/> closest matches
+    /// ask when they are too few to be a market (<see cref="Ex"/> is 0 when that is all there is). Otherwise Ex is the
+    /// median of <see cref="Count"/> items priced from Low to High. <see cref="Confidence"/> (0–1) falls as checks age,
+    /// and is lower for few or disagreeing ones; <see cref="AgeDays"/> = age of the newest check behind it.</summary>
+    public readonly record struct Estimate(double Ex, int Count, Basis Basis, double Low, double High, double Confidence,
+        double AgeDays, bool Floor = false, double AskEx = 0, int AskCount = 0)
+    {
+        public bool Exact => Basis == Basis.Exact;
+        public Level Trust => Confidence >= 0.6 ? Level.High : Confidence >= 0.3 ? Level.Medium : Level.Low;
+    }
+
+    public enum Level { Low, Medium, High }
+
+    /// <summary>A mod combination and what items of one slot that have it were worth. <see cref="Band"/>: 1 = every
+    /// listed mod T1–T2, 2 = T1–T4.</summary>
+    public sealed record Combo(string Slot, string[] Mods, int Band, double Ex, double Low, double High, int Count, double Confidence);
+
+    /// <summary>One checked item, reduced to what prices depend on: mod types and tiers, not the exact rolls.</summary>
+    private sealed record Item(string Base, string Slot, bool Tiered, List<RareItemScorer.ValuedMod> Mods, double Ex, double Weight, DateTime Utc);
+
+    private sealed record Model(int Version, int Profiles, DateTime BuiltUtc, double TtlDays, List<Item> Items, List<Combo> Combos)
+    {
+        public static readonly Model Empty = new(-1, -1, DateTime.MinValue, 0, [], []);
+    }
+
+    private sealed record Seen(DateTime Utc, string Base, int ItemLevel, ItemModRoll[] Mods, string? Name);
 
     private const int MinListings = 3;
     private const int LooseListings = 500;
     private const int CheapestListings = 5;                        // median of the N cheapest: shrugs off one bait price
-    private static readonly TimeSpan MaxAge = TimeSpan.FromDays(14);
+    private const int MinComboItems = 3, MaxCombosPerSlot = 5;
     private static readonly TimeSpan HoverWindow = TimeSpan.FromMinutes(10);
 
     private readonly string _storePath, _ee2Path;
@@ -47,7 +70,22 @@ public sealed class PriceCheckHistory
     private long _offset = -1;
     private DateTime _nextPollUtc;
     private int _version;
-    private (string Key, int Version, Estimate? Result) _last = ("", -1, null);
+    private (string Key, Model? Model, int Version, Estimate? Result) _last = ("", null, -1, null);
+    private volatile Model _model = Model.Empty;
+    private volatile bool _building;
+    private volatile int _ttlDays = 7;
+    // Prices move fast in a league: a plain check is high confidence for a day (0.6), medium until about day 2.4
+    // (0.3), then low until the TTL drops it.
+    private const double HalfLifeDays = 1.357;
+
+    /// <summary>Checks older than this many days no longer count at all.</summary>
+    public int TtlDays { get => _ttlDays; set => _ttlDays = Math.Clamp(value, 1, 90); }
+
+    /// <summary>The most valuable mod combinations per slot (any thread).</summary>
+    public IReadOnlyList<Combo> Combos => _model.Combos;
+
+    /// <summary>Items still inside the TTL that the learned prices come from (any thread).</summary>
+    public int LiveItems => _model.Items.Count;
 
     public static string DefaultEe2Path => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "exiled-exchange-2", "apt-data", "price-checks.ndjson");
@@ -67,13 +105,14 @@ public sealed class PriceCheckHistory
 
     public int Count => _entries.Count;
 
-    /// <summary>Remember an identified item the cursor is on, so a following EE2 check can be paired with it.</summary>
-    public void NoteHover(string baseMeta, int itemLevel, ItemModRoll[] mods)
+    /// <summary>Remember an identified item the cursor is on, so a following EE2 check can be paired with it.
+    /// <paramref name="name"/> = its base-type name in the client's language.</summary>
+    public void NoteHover(string baseMeta, int itemLevel, ItemModRoll[] mods, string? name)
     {
         var now = DateTime.UtcNow;
         _recent.RemoveAll(s => now - s.Utc > HoverWindow
             || (s.Base == baseMeta && s.ItemLevel == itemLevel && SameMods(s.Mods, mods)));
-        _recent.Add(new Seen(now, baseMeta, itemLevel, mods));
+        _recent.Add(new Seen(now, baseMeta, itemLevel, mods, name));
         if (_recent.Count > 60) _recent.RemoveAt(0);
     }
 
@@ -112,8 +151,6 @@ public sealed class PriceCheckHistory
         {
             using var doc = JsonDocument.Parse(line);
             var r = doc.RootElement;
-            // A search on one mod or none prices the base, not this item.
-            if (r.GetProperty("statFilters").GetInt32() < 2) return false;
             var filters = r.GetProperty("statFilters").GetInt32();
             var ilvl = r.GetProperty("itemLevel").GetInt32();
             var prices = new List<double>();
@@ -123,6 +160,8 @@ public sealed class PriceCheckHistory
                 if (amount > 0 && ToEx(p.GetProperty("currency").GetString() ?? "") is { } rate) prices.Add(amount * rate);
             }
             if (prices.Count == 0 || FindHovered(ilvl, r.GetProperty("rawText").GetString() ?? "") is not { } seen) return false;
+            // A search on one mod or none prices the base, not this item (unless one mod is all it has).
+            if (filters < Math.Min(2, seen.Mods.Length)) return false;
 
             prices.Sort();
             var entry = new Entry(DateTimeOffset.FromUnixTimeMilliseconds(r.GetProperty("ts").GetInt64()).UtcDateTime, r.GetProperty("league").GetString() ?? "", seen.Base, ilvl,
@@ -162,8 +201,8 @@ public sealed class PriceCheckHistory
         return (market, closest);
     }
 
-    /// <summary>The hovered item the copied text describes: same item level, and most of its rolls present in
-    /// the text as whole numbers. The text is localized, so numbers are the only common ground.</summary>
+    /// <summary>The hovered item the copied text describes: same item level and base name, and most of its rolls
+    /// present in the text as whole numbers (the mod texts are localized, so numbers are the common ground).</summary>
     private Seen? FindHovered(int ilvl, string text)
     {
         var numbers = new HashSet<int>();
@@ -174,7 +213,10 @@ public sealed class PriceCheckHistory
         {
             var s = _recent[i];
             if (s.ItemLevel != ilvl || s.Mods.Length == 0) continue;
-            var hit = s.Mods.Count(m => m.Values.Length > 0 && m.Values.All(v => numbers.Contains(Math.Abs(v))));
+            // The copied text is in the client's language, like the name: rules out another item with the same numbers.
+            if (s.Name is { Length: > 0 } name && !text.Contains(name, StringComparison.Ordinal)) continue;
+            // A 0 is a stat the roll doesn't grant, so the text doesn't mention it ("1 additional Rogue Exile" = [1,0,0]).
+            var hit = s.Mods.Count(m => m.Values.Any(v => v != 0) && m.Values.All(v => v == 0 || numbers.Contains(Math.Abs(v))));
             var share = hit / (double)s.Mods.Length;
             if (share > bestShare) { best = s; bestShare = share; }
         }
@@ -185,53 +227,206 @@ public sealed class PriceCheckHistory
     public Estimate? Lookup(string baseMeta, int itemLevel, ItemModRoll[] mods)
     {
         if (_entries.Count == 0) return null;
+        RebuildIfDue();
+        var model = _model;
         var key = $"{baseMeta}|{itemLevel}|{ModKey(mods)}";
-        if (_last.Key == key && _last.Version == _version) return _last.Result;
-        var result = Compute(baseMeta, itemLevel, mods);
-        _last = (key, _version, result);
+        if (_last.Key == key && _last.Version == _version && ReferenceEquals(_last.Model, model)) return _last.Result;
+        var result = Compute(model, baseMeta, itemLevel, mods);
+        _last = (key, model, _version, result);
         return result;
     }
 
-    private Estimate? Compute(string baseMeta, int itemLevel, ItemModRoll[] mods)
+    private static double Recency(DateTime utc) => Math.Pow(0.5, Math.Max(0, (DateTime.UtcNow - utc).TotalDays) / HalfLifeDays);
+
+    private Estimate? Compute(Model model, string baseMeta, int itemLevel, ItemModRoll[] mods)
     {
-        var cutoff = DateTime.UtcNow - MaxAge;
+        var now = DateTime.UtcNow;
+        var cutoff = now.AddDays(-TtlDays);
         var league = _entries[^1].League;
-        var live = _entries.Where(e => e.Utc >= cutoff && e.League == league).ToList();
-        var (market, closest) = Judge(live.Where(e => e.Base == baseMeta && e.ItemLevel == itemLevel && SameMods(ToRolls(e), mods)));
-        if (market != null || closest != null)
-            return new Estimate(market?.Ex ?? 0, 1, true, market?.Ex ?? 0, market?.Ex ?? 0,
+        var (market, closest) = Judge(_entries.Where(e => e.Utc >= cutoff && e.League == league
+            && e.Base == baseMeta && e.ItemLevel == itemLevel && SameMods(ToRolls(e), mods)));
+        if ((market ?? closest) is { } best)
+            return new Estimate(market?.Ex ?? 0, 1, Basis.Exact, market?.Ex ?? 0, market?.Ex ?? 0,
+                Recency(best.Utc) * (market == null ? 0.5 : market.Loose ? 0.6 : 1), (now - best.Utc).TotalDays,
                 market?.Loose == true, closest?.Ex ?? 0, closest?.Total ?? 0);
 
-        var mine = RareItemScorer.ValuedMods(baseMeta, mods);
-        if (mine.Count < 2) return null;
-        var slot = Slot(baseMeta);
-        var near = live.Where(e => Slot(e.Base) == slot)
-            .GroupBy(e => $"{e.Base}|{e.ItemLevel}|{ModKey(ToRolls(e))}")      // one vote per item, not per search
-            .Select(g => Judge(g).Market)
-            .Where(e => e is { Loose: false } && Similar(mine, RareItemScorer.ValuedMods(e.Base, ToRolls(e))))
-            .Select(e => e!.Ex).OrderBy(x => x).ToList();
-        return near.Count == 0 ? null : new Estimate(Median(near), near.Count, false, near[0], near[^1]);
+        var mine = Features(baseMeta, mods, out var tiered);
+        if (mine.Count < (tiered ? 2 : 1)) return null;
+        var near = new List<(Item Item, double W, bool Same)>();
+        foreach (var it in model.Items)
+            if (it.Tiered == tiered && (tiered ? it.Slot == Slot(baseMeta) : it.Base == baseMeta) && Likeness(mine, it.Mods) is var like && like >= 0.8)
+                near.Add((it, it.Weight * like * like, it.Mods.Count == mine.Count && like > 0.999));
+        // Same mods at the same tiers cost about the same whatever the rolls: those items alone decide when there are any.
+        var same = near.Where(x => x.Same).ToList();
+        if (same.Count > 0) return Summarize(same.Select(x => (x.Item, x.W)).ToList(), Basis.Same, 0.5);
+        if (near.Count > 0) return Summarize(near.Select(x => (x.Item, x.W)).ToList(), Basis.Similar, 1.5);
+        if (!tiered) return null;
+
+        // Nothing alike was checked: the most specific, best supported combination this item contains.
+        var have = Labels(mine);
+        var combo = AllCombos(model.Items.Where(it => it.Tiered && it.Slot == Slot(baseMeta)).ToList(), have)
+            .OrderByDescending(c => c.Mods.Length).ThenBy(c => c.Band).ThenByDescending(c => c.Confidence).FirstOrDefault();
+        return combo == null ? null : new Estimate(combo.Ex, combo.Count, Basis.Combo, combo.Low, combo.High, combo.Confidence * 0.7, 0);
     }
 
-    /// <summary>Comparable price: the same key mods within one tier of each other (one missing key mod can
-    /// change the price many times over), and the mods overall ≥80% alike by weight.</summary>
-    private static bool Similar(List<RareItemScorer.ValuedMod> a, List<RareItemScorer.ValuedMod> b)
+    /// <summary>Weighted median + confidence: total evidence w (recency × search quality) against
+    /// <paramref name="half"/> (the evidence that earns 50%), cut when the prices disagree.</summary>
+    private static Estimate Summarize(List<(Item Item, double W)> items, Basis basis, double half)
     {
-        if (a.Count == 0 || b.Count == 0 || !KeysMatch(a, b) || !KeysMatch(b, a)) return false;
+        var mid = WeightedMedian(items.Select(x => (x.Item.Ex, x.W)).ToList());
+        var w = items.Sum(x => x.W);
+        return new Estimate(mid, items.Count, basis, items.Min(x => x.Item.Ex), items.Max(x => x.Item.Ex),
+            w / (w + half) * Agreement(items, mid), items.Min(x => (DateTime.UtcNow - x.Item.Utc).TotalDays));
+    }
+
+    // 1 when all prices agree, 0.5 when they are typically a factor of 4 off the median.
+    private static double Agreement(List<(Item Item, double W)> items, double mid)
+        => 1 / (1 + items.Sum(x => x.W * Math.Abs(Math.Log2(Math.Max(0.1, x.Item.Ex) / Math.Max(0.1, mid)))) / items.Sum(x => x.W) / 2);
+
+    private static double WeightedMedian(List<(double Ex, double W)> v)
+    {
+        v.Sort((a, b) => a.Ex.CompareTo(b.Ex));
+        double half = v.Sum(x => x.W) / 2, acc = 0;
+        for (var i = 0; i < v.Count; i++)
+        {
+            acc += v[i].W;
+            if (Math.Abs(acc - half) < 1e-9 && i + 1 < v.Count) return (v[i].Ex + v[i + 1].Ex) / 2;
+            if (acc > half) return v[i].Ex;
+        }
+        return v[^1].Ex;
+    }
+
+    /// <summary>The mods that decide a price. Gear: mods some build wants, with their tier. Jewels and tablets have
+    /// no tier table, so every mod counts and the number ending its id stands in for the tier.</summary>
+    private static List<RareItemScorer.ValuedMod> Features(string baseMeta, ItemModRoll[] mods, out bool tiered)
+    {
+        tiered = ItemTierTable.Shared.KnowsBase(baseMeta);
+        if (tiered) return RareItemScorer.ValuedMods(baseMeta, mods);
+        return mods.Select(m =>
+        {
+            var stem = m.Id.TrimEnd('0', '1', '2', '3', '4', '5', '6', '7', '8', '9');
+            return new RareItemScorer.ValuedMod(stem, int.TryParse(m.Id.AsSpan(stem.Length), out var n) ? n : 1, 3);
+        }).ToList();
+    }
+
+    /// <summary>0–1. The same key mods within one tier of each other are required (one missing key mod can change the
+    /// price many times over); then the shared share of the mods' weight, full only at the same tier.</summary>
+    private static double Likeness(List<RareItemScorer.ValuedMod> a, List<RareItemScorer.ValuedMod> b)
+    {
+        if (a.Count == 0 || b.Count == 0 || !KeysMatch(a, b) || !KeysMatch(b, a)) return 0;
         double shared = 0;
         foreach (var m in a)
             if (b.FindIndex(x => x.Type == m.Type) is >= 0 and var i)
                 shared += Math.Min(m.Weight, b[i].Weight) * Math.Abs(b[i].Tier - m.Tier) switch { 0 => 1.0, 1 => 0.9, 2 => 0.6, _ => 0 };
-        return shared / Math.Max(a.Sum(m => m.Weight), b.Sum(m => m.Weight)) >= 0.8;
+        return shared / Math.Max(a.Sum(m => m.Weight), b.Sum(m => m.Weight));
     }
 
     private static bool KeysMatch(List<RareItemScorer.ValuedMod> a, List<RareItemScorer.ValuedMod> b)
         => a.Where(m => m.Key).All(m => b.Any(x => x.Type == m.Type && Math.Abs(x.Tier - m.Tier) <= 1));
 
+    // ── learned combinations ──────────────────────────────────────────────────────────────────
+
+    /// <summary>Rebuild the learned prices in the background when checks, builds, TTL or (hourly) ages changed.</summary>
+    public void RebuildIfDue()
+    {
+        var m = _model;
+        if (_building || (m.Version == _version && m.Profiles == RareItemScorer.ProfilesVersion && m.TtlDays == TtlDays
+            && DateTime.UtcNow - m.BuiltUtc < TimeSpan.FromHours(1))) return;
+        _building = true;
+        var (snapshot, version) = (_entries.ToArray(), _version);
+        _ = Task.Run(() => { try { _model = Build(snapshot, version); } finally { _building = false; } });
+    }
+
+    /// <summary>The same, synchronously.</summary>
+    public void Rebuild() => _model = Build(_entries.ToArray(), _version);
+
+    private Model Build(Entry[] entries, int version)
+    {
+        var (profiles, ttl) = (RareItemScorer.ProfilesVersion, TtlDays);
+        var items = new List<Item>();
+        if (entries.Length > 0)
+        {
+            var cutoff = DateTime.UtcNow.AddDays(-ttl);
+            var league = entries[^1].League;
+            foreach (var g in entries.Where(e => e.Utc >= cutoff && e.League == league)
+                         .GroupBy(e => $"{e.Base}|{e.ItemLevel}|{ModKey(ToRolls(e))}"))      // one vote per item, not per search
+                if (Judge(g).Market is { Loose: false } e && Features(e.Base, ToRolls(e), out var tiered) is { Count: > 0 } f)
+                    items.Add(new Item(e.Base, Slot(e.Base), tiered, f, e.Ex, Recency(e.Utc), e.Utc));
+        }
+        var combos = new List<Combo>();
+        foreach (var slot in items.Where(x => x.Tiered).GroupBy(x => x.Slot))
+        {
+            var kept = new List<Combo>();
+            foreach (var c in AllCombos(slot.ToList(), null).OrderByDescending(c => c.Ex * c.Confidence).ThenBy(c => c.Mods.Length))
+            {
+                // The same items described with more or fewer mods is the same finding.
+                if (kept.Any(k => k.Mods.All(c.Mods.Contains) || c.Mods.All(k.Mods.Contains))) continue;
+                kept.Add(c);
+                if (kept.Count == MaxCombosPerSlot) break;
+            }
+            combos.AddRange(kept);
+        }
+        return new Model(version, profiles, DateTime.UtcNow, ttl, items, combos);
+    }
+
+    /// <summary>Best tier (T4 or better) per kind of mod: "+Life", "Ele Res", …</summary>
+    private static Dictionary<string, int> Labels(List<RareItemScorer.ValuedMod> mods)
+    {
+        var r = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var m in mods)
+            if (m.Tier <= 4 && RareItemScorer.Family(m.Type) is var f) r[f] = Math.Min(m.Tier, r.GetValueOrDefault(f, 99));
+        return r;
+    }
+
+    /// <summary>Every pair and triple of mods that ≥3 of one slot's items share, priced. Few items are pulled towards
+    /// the slot's usual price, so a lone lucky sale doesn't top the list. <paramref name="within"/> limits it to
+    /// combinations that item has.</summary>
+    private static List<Combo> AllCombos(List<Item> items, Dictionary<string, int>? within)
+    {
+        var found = new Dictionary<(string Mods, int Band), List<(Item, double)>>();
+        foreach (var it in items)
+        {
+            var have = Labels(it.Mods);
+            var names = have.Keys.Where(k => within == null || within.ContainsKey(k)).Order(StringComparer.Ordinal).ToArray();
+            void Note(params string[] set)
+            {
+                var key = string.Join('\n', set);
+                for (var band = 1; band <= 2; band++)
+                {
+                    if (band == 1 && set.Any(n => have[n] > 2 || within?[n] > 2)) continue;
+                    if (!found.TryGetValue((key, band), out var l)) found[(key, band)] = l = [];
+                    l.Add((it, it.Weight));
+                }
+            }
+            for (var a = 0; a < names.Length; a++)
+                for (var b = a + 1; b < names.Length; b++)
+                {
+                    Note(names[a], names[b]);
+                    for (var c = b + 1; c < names.Length; c++) Note(names[a], names[b], names[c]);
+                }
+        }
+        if (found.Count == 0) return [];
+        var usual = Math.Max(0.1, WeightedMedian(items.Select(x => (x.Ex, x.Weight)).ToList()));
+        return found.Where(f => f.Value.Count >= MinComboItems).Select(f =>
+        {
+            var e = Summarize(f.Value, Basis.Combo, 2);
+            var w = f.Value.Sum(x => x.Item2);
+            var ex = Math.Exp((w * Math.Log(Math.Max(0.1, e.Ex)) + Math.Log(usual)) / (w + 1));
+            return new Combo(items[0].Slot[(items[0].Slot.LastIndexOf('/') + 1)..], f.Key.Mods.Split('\n'), f.Key.Band, ex, e.Low, e.High, e.Count, e.Confidence);
+        }).ToList();
+    }
+
     private static string ModKey(ItemModRoll[] mods) => string.Join(',', mods.Select(m => m.Id + ":" + string.Join('/', m.Values)));
 
-    // "…/Weapons/TwoHandWeapons/Bows/FourBow1" → "…/Weapons/TwoHandWeapons/Bows"
-    private static string Slot(string baseMeta) => baseMeta[..Math.Max(0, baseMeta.LastIndexOf('/'))];
+    // "…/Weapons/TwoHandWeapons/Bows/FourBow1" → "…/Weapons/TwoHandWeapons/Bows". Quarterstaves share the caster
+    // staves' folder but are a melee weapon with other mods, so they get a slot of their own.
+    private static string Slot(string baseMeta)
+    {
+        var slot = baseMeta[..Math.Max(0, baseMeta.LastIndexOf('/'))];
+        if (slot.EndsWith("/Staves", StringComparison.Ordinal) && ItemTierTable.Shared.TagsOf(baseMeta)?.Contains("warstaff") == true)
+            return slot[..^"Staves".Length] + "Quarterstaves";
+        return slot.EndsWith("/Talisman", StringComparison.Ordinal) ? slot + "s" : slot;
+    }
 
     private static ItemModRoll[] ToRolls(Entry e)
         => e.ModIds.Select((id, i) => new ItemModRoll(id, i < e.Values.Length ? e.Values[i] : [])).ToArray();
