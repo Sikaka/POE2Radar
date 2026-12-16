@@ -234,7 +234,7 @@ public sealed partial class Poe2Live
     {
         if (areaInstance == _entCacheKey) return;
         _renderAddr.Clear(); _lifeAddr.Clear(); _lifeRetryAt.Clear(); _posAddr.Clear(); _ompAddr.Clear(); _chestAddr.Clear();
-        _category.Clear(); _meta.Clear(); _iconAddr.Clear(); _rarity.Clear(); _mods.Clear(); _itemIdent.Clear(); _itemAffix.Clear(); _idAt.Clear();
+        _category.Clear(); _meta.Clear(); _iconAddr.Clear(); _rarity.Clear(); _mods.Clear(); _itemIdent.Clear(); _itemAffix.Clear(); _idAt.Clear(); _abysses.Clear();
         _entCacheKey = areaInstance;
     }
 
@@ -430,18 +430,47 @@ public sealed partial class Poe2Live
         // Far monsters: the game moves entities outside the player's activity bubble (~150 grid) into a
         // second "sleeping" std::map, so the awake walk alone only shows packs once you're on top of them.
         ScanSleeping(areaInstance);
-        foreach (var (id, entity) in _sleepMonsters)
+        foreach (var (id, entity) in _sleepShown)
         {
             if (_awakeIds.Contains(id)) continue; // woke up — already drawn from the awake map
             // Freed or recycled since the last scan? Its id field no longer matches.
             if (!_reader.TryReadStruct<uint>(entity + Poe2.Entity.Id, out var liveId) || liveId != id) continue;
             if (BuildDot(id, entity) is { } dot) dots.Add(dot);
         }
+        RememberAbysses(dots);
         return dots;
     }
 
+    /// <summary>One segment of an abyss crack. The game marks its icon complete once you've walked it open.</summary>
+    public static bool IsAbyssCrack(string meta) => meta.EndsWith("/Abyss/AbyssCrack", StringComparison.Ordinal);
+    /// <summary>An abyss pit (where a crack ends). The game marks its icon complete when the pit closes.</summary>
+    public static bool IsAbyssPit(string meta) => meta.EndsWith("/Abyss/AbyssFinalNodeBase", StringComparison.Ordinal);
+
+    private readonly Dictionary<uint, EntityDot> _abysses = new();
+
+    /// <summary>Keep every abyss crack/pit seen this area on the list. The client drops them ~280 grid away,
+    /// and re-creates them with the completed flag cleared for a moment when you come back, so both the
+    /// position and "completed" are remembered here until the area changes.</summary>
+    private void RememberAbysses(List<EntityDot> dots)
+    {
+        _abyssPresent.Clear();
+        for (var i = 0; i < dots.Count; i++)
+        {
+            var d = dots[i];
+            if (!IsAbyssCrack(d.Metadata) && !IsAbyssPit(d.Metadata)) continue;
+            if (!d.IconComplete && _abysses.TryGetValue(d.Id, out var prev) && prev.IconComplete)
+                dots[i] = d = d with { IconComplete = true };
+            _abysses[d.Id] = d with { Address = 0 }; // the entity may be freed later — never read through it
+            _abyssPresent.Add(d.Id);
+        }
+        foreach (var (id, d) in _abysses)
+            if (!_abyssPresent.Contains(id)) dots.Add(d);
+    }
+
+    private readonly HashSet<uint> _abyssPresent = new();
+
     private readonly HashSet<uint> _awakeIds = new();
-    private readonly List<(uint id, nint entity)> _sleepMonsters = new();
+    private readonly List<(uint id, nint entity)> _sleepShown = new();
     private nint _sleepScanArea;
     private long _sleepScanAt;
     private const int SleepScanIntervalMs = 500;
@@ -449,7 +478,7 @@ public sealed partial class Poe2Live
     // Bound new categorizations per scan so entering a zone doesn't stall the world tick.
     private const int SleepCategorizeBudget = 1500;
 
-    /// <summary>Refresh the list of monsters in the sleeping entity map (every <see cref="SleepScanIntervalMs"/>,
+    /// <summary>Refresh the list of monsters and abyss markers in the sleeping entity map (every <see cref="SleepScanIntervalMs"/>,
     /// sooner while the first-time categorization is still catching up).</summary>
     private void ScanSleeping(nint areaInstance)
     {
@@ -457,7 +486,7 @@ public sealed partial class Poe2Live
         if (areaInstance == _sleepScanArea && now < _sleepScanAt) return;
         _sleepScanArea = areaInstance;
         _sleepScanAt = now + SleepScanIntervalMs;
-        _sleepMonsters.Clear();
+        _sleepShown.Clear();
 
         var map = areaInstance + AwakeOffset + (Poe2.AreaInstance.SleepingEntities - Poe2.AreaInstance.AwakeEntities);
         var head = Ptr(map);
@@ -487,7 +516,9 @@ public sealed partial class Poe2Live
                 if (budget <= 0) { _sleepScanAt = now + 50; continue; } // finish categorizing next tick
                 budget--;
             }
-            if (Categorize(entity) == EntityCategory.Monster) _sleepMonsters.Add((id, entity));
+            if (Categorize(entity) == EntityCategory.Monster
+                || _meta.GetValueOrDefault(entity, "") is var m && (IsAbyssCrack(m) || IsAbyssPit(m) || m.Contains("AbyssJumpInteractable", StringComparison.Ordinal)))
+                _sleepShown.Add((id, entity));
         }
     }
 
