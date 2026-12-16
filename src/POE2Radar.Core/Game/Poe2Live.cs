@@ -446,9 +446,13 @@ public sealed partial class Poe2Live
     /// <summary>An abyss pit (where a crack ends). The game marks its icon complete when the pit closes.</summary>
     public static bool IsAbyssPit(string meta) => meta.EndsWith("/Abyss/AbyssFinalNodeBase", StringComparison.Ordinal);
 
+    /// <summary>The way down to the Abyssal Depths. It opens on top of the last pit, whose own icon then never completes.</summary>
+    public static bool IsAbyssEntrance(string meta) => meta.EndsWith("/Abyss/AbyssSubAreaTransition", StringComparison.Ordinal);
+    private static bool IsAbyssMarker(string meta) => IsAbyssCrack(meta) || IsAbyssPit(meta) || IsAbyssEntrance(meta);
+
     private readonly Dictionary<uint, EntityDot> _abysses = new();
 
-    /// <summary>Keep every abyss crack/pit seen this area on the list. The client drops them ~280 grid away,
+    /// <summary>Keep every abyss crack/pit/entrance seen this area on the list. The client drops them ~280 grid away,
     /// and re-creates them with the completed flag cleared for a moment when you come back, so both the
     /// position and "completed" are remembered here until the area changes.</summary>
     private void RememberAbysses(List<EntityDot> dots)
@@ -457,7 +461,7 @@ public sealed partial class Poe2Live
         for (var i = 0; i < dots.Count; i++)
         {
             var d = dots[i];
-            if (!IsAbyssCrack(d.Metadata) && !IsAbyssPit(d.Metadata)) continue;
+            if (!IsAbyssMarker(d.Metadata)) continue;
             if (!d.IconComplete && _abysses.TryGetValue(d.Id, out var prev) && prev.IconComplete)
                 dots[i] = d = d with { IconComplete = true };
             _abysses[d.Id] = d with { Address = 0 }; // the entity may be freed later — never read through it
@@ -465,6 +469,14 @@ public sealed partial class Poe2Live
         }
         foreach (var (id, d) in _abysses)
             if (!_abyssPresent.Contains(id)) dots.Add(d);
+
+        foreach (var entrance in _abysses.Values)
+        {
+            if (!IsAbyssEntrance(entrance.Metadata)) continue;
+            for (var i = 0; i < dots.Count; i++)
+                if (IsAbyssPit(dots[i].Metadata) && System.Numerics.Vector2.DistanceSquared(dots[i].Grid, entrance.Grid) < 25f)
+                    dots[i] = dots[i] with { IconComplete = true };
+        }
     }
 
     private readonly HashSet<uint> _abyssPresent = new();
@@ -517,7 +529,7 @@ public sealed partial class Poe2Live
                 budget--;
             }
             if (Categorize(entity) == EntityCategory.Monster
-                || _meta.GetValueOrDefault(entity, "") is var m && (IsAbyssCrack(m) || IsAbyssPit(m) || m.Contains("AbyssJumpInteractable", StringComparison.Ordinal)))
+                || _meta.GetValueOrDefault(entity, "") is var m && (IsAbyssMarker(m) || m.Contains("AbyssJumpInteractable", StringComparison.Ordinal)))
                 _sleepShown.Add((id, entity));
         }
     }

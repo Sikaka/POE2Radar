@@ -417,6 +417,18 @@ public sealed class RadarApp : IDisposable
             _settings.AbyssLocationsSeeded = true; _settings.Save();
             Console.WriteLine("Display rules: seeded abyss crack/pit locations.");
         }
+        // One-time: the way down to the Abyssal Depths is an AbyssSubAreaTransition, which the stock rule missed.
+        if (!_settings.AbyssEntranceSeeded)
+        {
+            const string entrance = "AbyssSubAreaTransition";
+            var rules = _displayRules.All.ToList();
+            var rule = rules.Find(r => r.Name == "Abyss Entrance");
+            if (rule == null)
+                rules.Insert(rules.FindLastIndex(r => r.Hide) + 1, new DisplayRule { Name = "Abyss Entrance", Match = new() { entrance }, Shape = "Exclamation", Color = "#33CCCC", Size = 7f, Label = "Abyss Entrance" });
+            else if (!rule.Match.Contains(entrance)) rule.Match.Add(entrance);
+            _displayRules.Replace(rules);
+            _settings.AbyssEntranceSeeded = true; _settings.Save();
+        }
         // One-time: fold the built-in tracked-tile rules (WaygateDevice waygate, …) into existing configs.
         // Fresh configs already get these via DisplayRules.BuildDefault; this covers configs that predate them.
         // Additive + name-guarded so it never duplicates a rule and a user's deletion of one sticks.
@@ -2382,6 +2394,7 @@ public sealed class RadarApp : IDisposable
     {
         if (string.IsNullOrEmpty(metadata)) return "(entity)";
         if (Poe2Live.IsAbyssPit(metadata)) return UiText.T("Abyss Pit");
+        if (Poe2Live.IsAbyssEntrance(metadata)) return UiText.T("Abyss Entrance");
 
         // Prefer a curated friendly name from the entity-name table when one exists
         // (e.g. "Lightning Wraith"); fall back to the path-derived prettifier below.

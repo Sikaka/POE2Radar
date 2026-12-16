@@ -139,6 +139,8 @@ public sealed class RadarSettings
     // One-time guard: false until the abyss crack/pit location rules have been seeded (and the old default
     // that hid "AbyssCrack" lifted), so later user edits to either stick.
     public bool AbyssLocationsSeeded { get; set; }
+    // Same, for adding the Abyssal Depths entrance object to the "Abyss Entrance" rule.
+    public bool AbyssEntranceSeeded { get; set; }
 
     // One-time guard: false until the curated icon glyphs have been applied to the stock display rules
     // (Skull/Crown/Chest/MapPin/…). The migration only retouches rules still on their OLD default shape,
