@@ -1164,6 +1164,8 @@ public sealed class RadarApp : IDisposable
                 if (est.Ex > 0) worth = (est.Unsold ? est.Ex / 3 : est.Ex) >= bar || ((keeps || est.Ex >= bar) && worth);
                 worth |= ask >= bar;
                 if (est.Ex > 0) parts.Add(string.Format(inv, UiText.T(est.Floor ? "at least {0}" : "checked {0}"), P(est.Ex)));
+                // A far cheaper ask was left out, or the asks are too fresh to tell: show the lowest as well.
+                if (est.Ex > 0 && est.LowestAsk > 0 && est.LowestAsk <= est.Ex / 2) parts.Add(string.Format(inv, UiText.T("cheapest {0}"), P(est.LowestAsk)));
                 if (est.AskEx > 0) parts.Add(string.Format(inv, UiText.T("closest {1} ask {0}"), P(est.AskEx), est.AskCount));
                 var (waits, asks) = est.Ex > 0 ? (est.ListedDays, est.Unsold) : (est.AskListedDays, est.AskUnsold);
                 if (asks) parts.Add(string.Format(inv, UiText.T("unsold for {0}d"), (int)waits));

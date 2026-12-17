@@ -15,13 +15,16 @@ namespace POE2Radar.Overlay.Pricing;
 /// </summary>
 public sealed class PriceCheckHistory
 {
-    /// <summary>One priced item. <see cref="Ex"/> = median of the cheapest listings, in Exalted Orbs.</summary>
-    public sealed record Entry(DateTime Utc, string League, string Base, int ItemLevel, string[] ModIds, int[][] Values, double Ex, int Total, int StatFilters = 0, double? ListedDays = null)
+    /// <summary>One priced item. <see cref="Ex"/> = its price in Exalted Orbs (see <see cref="Rate"/>),
+    /// <see cref="LowEx"/> = the cheapest ask, <see cref="Agree"/> (0–1) = how close together the cheapest asks are.</summary>
+    public sealed record Entry(DateTime Utc, string League, string Base, int ItemLevel, string[] ModIds, int[][] Values, double Ex, int Total, int StatFilters = 0, double? ListedDays = null,
+        double? LowEx = null, double? Agree = null)
     {
-        /// <summary>0–1, how much a market stands behind the price: full from 20 listings that sell within a day.
-        /// Asking prices that sit unsold (<see cref="ListedDays"/> = median wait of the cheapest) are too high.</summary>
+        /// <summary>0–1, how much a market stands behind the price: full from 20 listings that sell within a day
+        /// and ask about the same.
+        /// Asking prices that sit unsold (<see cref="ListedDays"/> = how long that price has been up) are too high.</summary>
         [System.Text.Json.Serialization.JsonIgnore]
-        public double Liquidity => Math.Min(1, Math.Sqrt(Total / 20.0)) * Math.Clamp(Math.Pow(0.5, ((ListedDays ?? 0) - 1) / 3), 0.25, 1);
+        public double Liquidity => Math.Min(1, Math.Sqrt(Total / 20.0)) * Math.Clamp(Math.Pow(0.5, ((ListedDays ?? 0) - 1) / 3), 0.25, 1) * (Agree ?? 1);
 
         /// <summary>Too few listings to call it a market price: one seller can ask anything.</summary>
         [System.Text.Json.Serialization.JsonIgnore] public bool Thin => Total < MinListings;
@@ -40,10 +43,10 @@ public sealed class PriceCheckHistory
     /// median of <see cref="Count"/> items priced from Low to High. <see cref="Confidence"/> (0–1) falls as checks age,
     /// and is lower for few or disagreeing ones, few listings, or listings that don't sell; <see cref="AgeDays"/> = age
     /// of the newest check behind it. <see cref="ListedDays"/> / <see cref="AskListedDays"/> = how long those listings
-    /// had been up, <see cref="Listings"/> = how many there were.</summary>
+    /// had been up, <see cref="Listings"/> = how many there were, <see cref="LowestAsk"/> = the cheapest of them.</summary>
     public readonly record struct Estimate(double Ex, int Count, Basis Basis, double Low, double High, double Confidence,
         double AgeDays, bool Floor = false, double AskEx = 0, int AskCount = 0,
-        int Listings = 0, double ListedDays = 0, double AskListedDays = 0)
+        int Listings = 0, double ListedDays = 0, double AskListedDays = 0, double LowestAsk = 0)
     {
         /// <summary>Nobody has paid this price for days, so the item is worth less.</summary>
         public bool Unsold => ListedDays >= UnsoldDays;
@@ -70,7 +73,10 @@ public sealed class PriceCheckHistory
 
     private const int MinListings = 3;
     private const int LooseListings = 500;
-    private const int CheapestListings = 5;                        // median of the N cheapest: shrugs off one bait price
+    private const int CheapestListings = 5;                        // the asks that matter: what is dearer doesn't sell before them
+    private const double BaitGap = 3;                              // a lone ask this many times below the next is no price
+    private const int MaxBaits = 2;
+    private const double SameTime = 1.25;                          // ages within this factor (or an hour) are the same
     private const double UnsoldDays = 3;
     private const int MinComboItems = 3, MaxCombosPerSlot = 5;
     private static readonly TimeSpan HoverWindow = TimeSpan.FromMinutes(10);
@@ -80,6 +86,7 @@ public sealed class PriceCheckHistory
     private readonly List<Entry> _entries = new();
     private readonly List<Seen> _recent = new();
     private long _offset = -1;
+    private bool _rerated;
     private DateTime _nextPollUtc;
     private int _version;
     private (string Key, Model? Model, int Version, Estimate? Result) _last = ("", null, -1, null);
@@ -136,6 +143,7 @@ public sealed class PriceCheckHistory
         _nextPollUtc = now.AddSeconds(1);
         try
         {
+            RerateOld();
             var info = new FileInfo(_ee2Path);
             var len = info.Exists ? info.Length : 0;
             // Checks made before the radar started can't be paired with a hover: begin at the end.
@@ -157,6 +165,61 @@ public sealed class PriceCheckHistory
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return 0; }
     }
 
+    /// <summary>What a search says its item sells for: the cheapest ask, since dearer ones that are still up are
+    /// the ones nobody buys. Two exceptions: a lone ask far below the next one is a bait or a mistake, so the next one
+    /// counts; and when the asks went up at about the same time nothing shows yet which of them sell, so it is the
+    /// median of the cheapest few.</summary>
+    private static (double Ex, double LowEx, double Agree, double? ListedDays) Rate(List<(double Ex, double? Hours)> prices)
+    {
+        prices.Sort((a, b) => a.Ex.CompareTo(b.Ex));
+        var first = 0;
+        while (first < MaxBaits && prices.Count - first >= MinListings && prices[first + 1].Ex >= prices[first].Ex * BaitGap) first++;
+        var (ex, hours) = prices[first];
+        var near = prices.Skip(first).Take(CheapestListings).ToList();
+        var waits = near.Skip(1).Where(p => p.Hours != null).Select(p => p.Hours!.Value).Order().ToList();
+        if (hours is { } mine && waits.Count >= MinListings - 1
+            && Median(waits) is var others && (Math.Abs(others - mine) <= 1 || Math.Max(others, mine) <= Math.Min(others, mine) * SameTime))
+            (ex, hours) = (Median(near.Select(p => p.Ex).ToList()), Median(waits.Append(mine).Order().ToList()));
+        return (ex, prices[0].Ex, Math.Round(Agreement(prices.Take(CheapestListings).Select(p => (p.Ex, 1.0)).ToList(), ex), 2),
+            hours is { } h ? Math.Round(h / 24, 2) : null);
+    }
+
+    private List<(double Ex, double? Hours)> Prices(JsonElement record)
+    {
+        var prices = new List<(double Ex, double? Hours)>();
+        foreach (var p in record.GetProperty("prices").EnumerateArray())
+        {
+            var amount = p.GetProperty("amount").GetDouble();
+            if (amount > 0 && ToEx(p.GetProperty("currency").GetString() ?? "") is { } rate)
+                prices.Add((amount * rate, p.TryGetProperty("listedHours", out var h) && h.ValueKind == JsonValueKind.Number ? h.GetDouble() : null));
+        }
+        return prices;
+    }
+
+    /// <summary>Checks stored before <see cref="Rate"/> existed hold the median of the five cheapest: price them again
+    /// from EE2's own record of the same check. Once per run, as soon as currency rates are known.</summary>
+    private void RerateOld()
+    {
+        if (_rerated || ToEx("divine") is null || ToEx("chaos") is null) return;
+        _rerated = true;
+        var old = new Dictionary<long, int>();
+        for (var i = 0; i < _entries.Count; i++)
+            if (_entries[i].LowEx == null) old[new DateTimeOffset(_entries[i].Utc).ToUnixTimeMilliseconds()] = i;
+        if (old.Count == 0 || !File.Exists(_ee2Path)) return;
+        using var fs = new FileStream(_ee2Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(fs);
+        while (reader.ReadLine() is { } line)
+            try
+            {
+                using var doc = JsonDocument.Parse(line);
+                if (!old.TryGetValue(doc.RootElement.GetProperty("ts").GetInt64(), out var i) || Prices(doc.RootElement) is not { Count: > 0 } prices) continue;
+                var rate = Rate(prices);
+                _entries[i] = _entries[i] with { Ex = rate.Ex, LowEx = rate.LowEx, Agree = rate.Agree, ListedDays = rate.ListedDays };
+                _version++;
+            }
+            catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException) { /* not a check */ }
+    }
+
     private bool Learn(string line)
     {
         try
@@ -165,27 +228,19 @@ public sealed class PriceCheckHistory
             var r = doc.RootElement;
             var filters = r.GetProperty("statFilters").GetInt32();
             var ilvl = r.GetProperty("itemLevel").GetInt32();
-            var prices = new List<(double Ex, double? Hours)>();
-            foreach (var p in r.GetProperty("prices").EnumerateArray())
-            {
-                var amount = p.GetProperty("amount").GetDouble();
-                if (amount > 0 && ToEx(p.GetProperty("currency").GetString() ?? "") is { } rate)
-                    prices.Add((amount * rate, p.TryGetProperty("listedHours", out var h) && h.ValueKind == JsonValueKind.Number ? h.GetDouble() : null));
-            }
+            var prices = Prices(r);
             if (prices.Count == 0 || FindHovered(ilvl, r.GetProperty("rawText").GetString() ?? "") is not { } seen) return false;
             // A search on one mod or none prices the base, not this item (unless one mod is all it has).
             if (filters < Math.Min(2, seen.Mods.Length)) return false;
 
-            prices.Sort((a, b) => a.Ex.CompareTo(b.Ex));
-            var cheapest = prices.Take(CheapestListings).ToList();
-            var waits = cheapest.Where(p => p.Hours != null).Select(p => p.Hours!.Value / 24).Order().ToList();
+            var rate = Rate(prices);
             // Many listings by one or two sellers are still one or two opinions.
             var opinions = r.TryGetProperty("sellers", out var sel) && sel.TryGetInt32(out var n) ? Math.Min(n, prices.Count) : prices.Count;
             var entry = new Entry(DateTimeOffset.FromUnixTimeMilliseconds(r.GetProperty("ts").GetInt64()).UtcDateTime, r.GetProperty("league").GetString() ?? "", seen.Base, ilvl,
                 seen.Mods.Select(m => m.Id).ToArray(), seen.Mods.Select(m => m.Values).ToArray(),
-                Median(cheapest.Select(p => p.Ex).ToList()),
+                rate.Ex,
                 opinions < MinListings ? opinions : r.GetProperty("total").GetInt32(), filters,
-                waits.Count > 0 ? Math.Round(Median(waits), 2) : null);
+                rate.ListedDays, rate.LowEx, rate.Agree);
             Keep(entry);
             _version++;
             File.AppendAllText(_storePath, JsonSerializer.Serialize(entry) + "\n");
@@ -267,7 +322,7 @@ public sealed class PriceCheckHistory
             return new Estimate(market?.Ex ?? 0, 1, Basis.Exact, market?.Ex ?? 0, market?.Ex ?? 0,
                 Recency(best.Utc) * best.Liquidity * (market?.Loose == true ? 0.6 : 1), (now - best.Utc).TotalDays,
                 market?.Loose == true, closest?.Ex ?? 0, closest?.Total ?? 0,
-                market?.Total ?? 0, market?.ListedDays ?? 0, closest?.ListedDays ?? 0);
+                market?.Total ?? 0, market?.ListedDays ?? 0, closest?.ListedDays ?? 0, market?.LowEx ?? 0);
 
         var mine = Features(baseMeta, mods, out var tiered);
         if (mine.Count < (tiered ? 2 : 1)) return null;
@@ -295,12 +350,12 @@ public sealed class PriceCheckHistory
         var mid = WeightedMedian(items.Select(x => (x.Item.Ex, x.W)).ToList());
         var w = items.Sum(x => x.W);
         return new Estimate(mid, items.Count, basis, items.Min(x => x.Item.Ex), items.Max(x => x.Item.Ex),
-            w / (w + half) * Agreement(items, mid), items.Min(x => (DateTime.UtcNow - x.Item.Utc).TotalDays));
+            w / (w + half) * Agreement(items.Select(x => (x.Item.Ex, x.W)).ToList(), mid), items.Min(x => (DateTime.UtcNow - x.Item.Utc).TotalDays));
     }
 
     // 1 when all prices agree, 0.5 when they are typically a factor of 4 off the median.
-    private static double Agreement(List<(Item Item, double W)> items, double mid)
-        => 1 / (1 + items.Sum(x => x.W * Math.Abs(Math.Log2(Math.Max(0.1, x.Item.Ex) / Math.Max(0.1, mid)))) / items.Sum(x => x.W) / 2);
+    private static double Agreement(List<(double Ex, double W)> items, double mid)
+        => 1 / (1 + items.Sum(x => x.W * Math.Abs(Math.Log2(Math.Max(0.1, x.Ex) / Math.Max(0.1, mid)))) / items.Sum(x => x.W) / 2);
 
     private static double WeightedMedian(List<(double Ex, double W)> v)
     {
