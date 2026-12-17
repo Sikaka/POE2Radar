@@ -3,21 +3,9 @@ using System.Collections.Generic;
 namespace POE2Radar.Core.Game;
 
 /// <summary>
-/// Reads the in-game Currency Exchange (Kalguur market) order book so the overlay can show depth + recommend
-/// a sell ratio. The panel is a UI element — a direct child of GameUi — holding two inline <c>std::vector</c>
-/// headers: <see cref="Poe2Offsets.CurrencyExchange.WantedStockVec"/> ("I Want" side) and
-/// <see cref="Poe2Offsets.CurrencyExchange.OfferedStockVec"/> ("I Have" side). Each points to a heap array of
-/// stride-0x10 <see cref="StockEntry"/> records. The vector HEADERS are stable inline in the panel; only their
-/// begin/end churn as orders fill, so we read them LIVE (no stale-pointer race).
-///
-/// <para>Layout cross-referenced 1:1 from the PoE1 ExileApi <c>CurrencyExchangePanel</c> (via the user's POEMCP
-/// live-eval) and validated live in PoE2 2026-06-29. Ratio = Get/Give (derived, not stored). The final entry
-/// of each side is the <c>{Get=0,Give=0,ListedCount=n}</c> "everything-below" rest bucket.</para>
-///
-/// <para>The panel is resolved STRUCTURALLY — scan GameUi's visible children for one carrying valid stock
-/// vectors at both offsets — rather than by a (drift-prone) child index or a non-unique flag fingerprint.
-/// Self-healing across patches as long as the two entry offsets hold; re-discover with Research
-/// <c>--exchange-panel3</c>.</para>
+/// Reads the live Currency Exchange. The panel references its ratio label immediately after
+/// its two stock vectors. This lets us identify a one-sided market without relying on English
+/// text, or accepting arbitrary UI elements with a single vector of numbers.
 /// </summary>
 public sealed class Poe2CurrencyExchange
 {
@@ -55,8 +43,9 @@ public sealed class Poe2CurrencyExchange
         var panel = ResolvePanel(inGameState);
         if (panel == 0) return Book.Closed;
         var offered = ReadStock(panel + Poe2.CurrencyExchange.OfferedStockVec);
-        var wanted = ReadStock(panel + Poe2.CurrencyExchange.WantedStockVec);
-        if (offered.Count == 0 && wanted.Count == 0) return Book.Closed;
+        var wanted = IsStockVec(panel + Poe2.CurrencyExchange.WantedStockVec)
+            ? ReadStock(panel + Poe2.CurrencyExchange.WantedStockVec) : new List<StockEntry>();
+        if (offered.Count == 0) return Book.Closed;
         return new Book(offered, wanted, true, ReadHaveQty(panel), panel);
     }
 
@@ -70,7 +59,8 @@ public sealed class Poe2CurrencyExchange
         var child = Ptr(first + (nint)(idx * 8));
         if (child == 0) return 0;
         var text = ReadStdWString(child + Poe2.UiElement.Text).Trim();
-        return int.TryParse(text, out var q) && q > 0 ? q : 0;
+        return int.TryParse(text, System.Globalization.NumberStyles.AllowThousands,
+            System.Globalization.CultureInfo.InvariantCulture, out var q) && q > 0 ? q : 0;
     }
 
     private string ReadStdWString(nint addr)
@@ -85,28 +75,35 @@ public sealed class Poe2CurrencyExchange
 
     private nint ResolvePanel(nint inGameState)
     {
-        // Fast path: revalidate the cached panel (still visible + still carries an offered stock vector).
-        if (_panel != 0 && Visible(_panel) && IsStockVec(_panel + Poe2.CurrencyExchange.OfferedStockVec))
+        var gameUi = Ptr(inGameState + Poe2.InGameState.UiRoot);
+        if (gameUi == 0) return 0;
+        if (_panel != 0 && Ptr(_panel + Poe2.UiElement.Parent) == gameUi && Matches(_panel))
             return _panel;
         _panel = 0;
-        var gameUi = Ptr(inGameState + Poe2.InGameState.UiRoot);
-        if (gameUi == 0 || !Children(gameUi, out var first, out var n)) return 0;
+        if (!Children(gameUi, out var first, out var n)) return 0;
         for (long i = 0; i < n; i++)
         {
             var child = Ptr(first + (nint)(i * 8));
-            if (child == 0 || !Visible(child)) continue;          // panel-open gate (hidden children skipped)
-            if (IsStockVec(child + Poe2.CurrencyExchange.OfferedStockVec)
-                && IsStockVec(child + Poe2.CurrencyExchange.WantedStockVec))
-                return _panel = child;
+            if (child != 0 && Matches(child)) return _panel = child;
         }
         return 0;
+    }
+
+    private bool Matches(nint panel)
+    {
+        if (!Visible(panel) || !Children(panel, out var first, out var n) ||
+            n <= Poe2.CurrencyExchange.RatioLabelChild) return false;
+        var label = Ptr(panel + Poe2.CurrencyExchange.RatioLabel);
+        return label != 0 && label == Ptr(first + Poe2.CurrencyExchange.RatioLabelChild * 8)
+            && Ptr(label + Poe2.UiElement.Parent) == panel
+            && IsStockVec(panel + Poe2.CurrencyExchange.OfferedStockVec);
     }
 
     /// <summary>True when the std::vector at <paramref name="vecAddr"/> looks like a real stock list: a clean
     /// stride-0x10 array with ≥1 priced order (Get&gt;0 &amp;&amp; Give&gt;0 &amp;&amp; ListedCount&gt;0) among its first entries.</summary>
     private bool IsStockVec(nint vecAddr)
     {
-        if (!_reader.TryReadStruct<StdVector>(vecAddr, out var v) || v.First == 0) return false;
+        if (!_reader.TryReadStruct<StdVector>(vecAddr, out var v) || v.First == 0 || v.End < v.Last) return false;
         var bytes = (long)v.Last - (long)v.First;
         if (bytes <= 0 || bytes > 0x80000 || bytes % Poe2.CurrencyExchange.EntryStride != 0) return false;
         var count = bytes / Poe2.CurrencyExchange.EntryStride;
@@ -123,7 +120,7 @@ public sealed class Poe2CurrencyExchange
     private List<StockEntry> ReadStock(nint vecAddr)
     {
         var result = new List<StockEntry>();
-        if (!_reader.TryReadStruct<StdVector>(vecAddr, out var v) || v.First == 0) return result;
+        if (!_reader.TryReadStruct<StdVector>(vecAddr, out var v) || v.First == 0 || v.End < v.Last) return result;
         var bytes = (long)v.Last - (long)v.First;
         if (bytes <= 0 || bytes > 0x80000 || bytes % Poe2.CurrencyExchange.EntryStride != 0) return result;
         var count = (int)(bytes / Poe2.CurrencyExchange.EntryStride);

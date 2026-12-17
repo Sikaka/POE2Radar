@@ -1,52 +1,24 @@
 namespace POE2Radar.Core.Game;
 
 /// <summary>
-/// Read-only reader for the PoE2 Atlas. Exposes (a) the map-archetype CATALOG + current-region map set
-/// (for the dashboard's Atlas tab), and (b) the LIVE NODE GRAPH — atlas nodes are UiElements (one
-/// vtable subclass) carrying per-node id/biome/content/flags/completion + a live screen-space position
-/// (see <see cref="ReadNodes"/>). Node offsets validated live 2026-06-07 (resources/additional offsets.txt
-/// + atlas-research-notes.md).
-///
-/// <para><b>Catalog</b> — an array of 0x18-byte entries <c>{int32 id; IntPtr parsedObj (stride 0x300);
-/// IntPtr idStr → UTF-16 "MapXxx"}</c>. The display name follows the code inline in the dat row.
-/// 139 entries seen live (all biomes, towers, uniques, Citadel/uber-boss maps).</para>
-///
-/// <para><b>Region set</b> — a 0x18-byte array <c>{IntPtr record; IntPtr archetype (a catalog parsedObj);
-/// IntPtr sharedConst}</c>: one entry per map type present in the current atlas view.</para>
-///
-/// <para>Addresses are session-specific, so both structures are LOCATED by signature scan over the
-/// game-data arena and cached (re-validated cheaply on each read; re-scanned only if the cache goes
-/// stale). The catalog signature — a run of entries whose idStr reads "Map…" — is unambiguous.</para>
+/// WorldAreas.dat provides the catalog. Only live Endgame widgets establish node presence,
+/// coordinates, and connectivity. Never synthesize a node from a catalog entry.
 /// </summary>
 public sealed class Poe2Atlas
 {
     private readonly MemoryReader _reader;
-    private readonly object _lock = new();
-
-    private volatile int _catalogBaseLo, _catalogBaseHi; // first catalog entry split into two ints for volatile access (0 = not located)
-    private int _catalogCount;
-    private volatile bool _scanning;     // a background locate is in flight
-    private nint _scanLo, _scanHi;       // game-heap slab to scan (derived from the live chain anchor)
-
-    private nint CatalogBase
-    {
-        get => (nint)(((long)(uint)_catalogBaseHi << 32) | (uint)_catalogBaseLo);
-        set { _catalogBaseLo = (int)(long)value; _catalogBaseHi = (int)((long)value >> 32); }
-    }
-
-    private const int Stride = 0x18;
-    private static readonly byte[] MapPrefix = { 0x4D, 0x00, 0x61, 0x00, 0x70, 0x00 }; // "Map" UTF-16LE
 
     public Poe2Atlas(MemoryReader reader) => _reader = reader;
 
     /// <summary>One map archetype: its internal code ("MapSteppe"), display name ("Steppe"), an id
-    /// (tracks roughly with tier/level), and the address of its parsed runtime object.</summary>
+    /// (the WorldAreas row index), and the address of its parsed runtime object.</summary>
     public readonly record struct MapType(int Id, string Code, string Name, string Kind, long ParsedObj, long IdStr);
 
     /// <summary>Archetype class derived from the code — drives "valuable map" filtering. (Per-node rolled
     /// content like a boss modifier isn't reachable; this is the map TYPE's inherent class.)</summary>
     public static string Classify(string code)
     {
+        if (code.StartsWith("Conquerors_Castle_", StringComparison.Ordinal)) return "Castle";
         if (code.Contains("Citadel", StringComparison.Ordinal)) return "Citadel";
         if (code.Contains("UberBoss", StringComparison.Ordinal)) return "Boss";
         if (code.Contains("HildaCampsite", StringComparison.Ordinal) || code.Contains("Wildwood", StringComparison.Ordinal)) return "Unique";
@@ -65,176 +37,46 @@ public sealed class Poe2Atlas
         bool Located, long CatalogAddr, int CatalogCount,
         IReadOnlyList<MapType> Catalog, IReadOnlyList<RegionMap> Region, string Note);
 
-    /// <summary>Locate (cached) + read the catalog and current-region map set. Thread-safe; safe to call
-    /// from the API thread concurrently with the tick loop (independent reads on the same handle).
-    /// <para><paramref name="anchor"/> is any live in-arena address (e.g. the current AreaInstance): the
-    /// catalog lives in the same heap slab, so we scan the 1 TB-aligned slab containing the anchor —
-    /// robust to ASLR across sessions. Pass 0 only as a last resort (scans every readable region).</para></summary>
-    public AtlasData Read(nint anchor = 0)
+    /// <summary>Read the loaded WorldAreas table through the current AreaInstance. A prefix
+    /// scan also finds MapKeyTier item records, so validate the file and the active row instead.</summary>
+    public AtlasData Read(nint anchor = 0, IReadOnlyList<AtlasNodeLive>? nodes = null)
     {
-        var baseAddr = CatalogBase;
-        // Cache hit: re-validate cheaply, then walk (fast). No scan.
-        if (baseAddr != 0 && IsCatalogEntry(baseAddr) && IsCatalogEntry(baseAddr + Stride))
+        var region = (nodes ?? Array.Empty<AtlasNodeLive>()).Where(n => n.MapCode.Length > 0)
+            .DistinctBy(n => n.MapCode).Select(n => new RegionMap(n.MapCode, n.MapName, n.Kind, n.Element)).ToList();
+        AtlasData Missing() => new(false, 0, 0, Array.Empty<MapType>(), region, "WorldAreas table unavailable.");
+        if (anchor == 0) return Missing();
+        var file = Ptr(anchor + Poe2.AreaInstance.WorldAreasFile);
+        var current = Ptr(anchor + Poe2.AreaInstance.AreaInfoPtr);
+        if (file == 0 || current == 0) return Missing();
+        var path = Ptr(file + Poe2.AreaInfo.FileName);
+        if (path == 0 || !string.Equals(_reader.ReadStringUtf16(path, 64), "Data/Balance/WorldAreas.dat",
+            StringComparison.OrdinalIgnoreCase)) return Missing();
+        var table = Ptr(file + Poe2.AreaInfo.Table);
+        if (table == 0 || !_reader.TryReadStruct<StdVector>(table, out var rows)) return Missing();
+        const int stride = Poe2.AreaInfo.WorldAreaStride;
+        var bytes = (long)rows.Last - rows.First;
+        if (!IsCanon(rows.First) || !IsCanon(rows.Last) || rows.Last > rows.End || bytes <= 0 ||
+            bytes > stride * 8192 || bytes % stride != 0 || current < rows.First || current >= rows.Last ||
+            (current - rows.First) % stride != 0) return Missing();
+
+        var catalog = new List<MapType>();
+        var liveCodes = region.Select(r => r.Code).ToHashSet(StringComparer.Ordinal);
+        for (int i = 0; i < bytes / stride; i++)
         {
-            var catalog = WalkCatalog(baseAddr, _catalogCount);
-            if (catalog.Count == 0) { CatalogBase = 0; return NotLocated("Catalog cache stale; refresh to re-scan."); }
-            var byParsed = new Dictionary<nint, MapType>(catalog.Count);
-            foreach (var m in catalog) byParsed[(nint)m.ParsedObj] = m;
-            var region = ReadRegion(byParsed, baseAddr);
-            var note = region.Count == 0 ? "Current-region map set not located (catalog still valid)." : "";
-            return new AtlasData(true, (long)baseAddr, catalog.Count, catalog, region, note);
+            var row = rows.First + i * stride;
+            var id = Ptr(row + Poe2.AreaInfo.Code);
+            if (id == 0) continue;
+            var code = _reader.ReadStringUtf16(id, 96);
+            if (!code.StartsWith("Map", StringComparison.Ordinal) &&
+                !code.StartsWith("Conquerors_", StringComparison.Ordinal) && !liveCodes.Contains(code)) continue;
+            var label = Ptr(row + Poe2.AreaInfo.Name);
+            var name = label == 0 ? "" : _reader.ReadStringUtf16(label, 96).Trim();
+            if (name.Length == 0) continue;
+            catalog.Add(new MapType(i, code, name, Classify(code), row, id));
         }
-
-        // Not located yet — kick off (or report) a one-time BACKGROUND scan. The slab scan is seconds-
-        // long, so it must not block the API thread; the dashboard polls/refreshes until it's ready.
-        if (_scanning) return NotLocated("Scanning game memory for the atlas catalog… (one-time, ~1–2 min) — refresh shortly.");
-        if (anchor == 0) return NotLocated("Not in game / no anchor yet — open the Atlas, then refresh.");
-
-        var lo = (nint)((long)anchor & ~0xFF_FFFF_FFFFL);          // 1 TB-aligned slab containing the anchor
-        var hi = (nint)((long)lo + 0x100_0000_0000L);
-        lock (_lock)
-        {
-            if (_scanning || CatalogBase != 0) return Read(anchor); // another thread won the race
-            _scanning = true;
-        }
-        System.Threading.Tasks.Task.Run(() =>
-        {
-            try
-            {
-                _scanLo = lo; _scanHi = hi;
-                // The catalog (loaded at startup) is typically BELOW the live AreaInstance — scan there
-                // first (roughly halves the work), then above only if needed.
-                if (!ScanForCatalog(lo, anchor)) ScanForCatalog(anchor, hi);
-            }
-            finally { _scanning = false; }
-        });
-        return NotLocated("Scanning game memory for the atlas catalog… (one-time, ~1–2 min) — refresh shortly.");
+        if (catalog.Count == 0 || Ptr(anchor + Poe2.AreaInstance.AreaInfoPtr) != current) return Missing();
+        return new AtlasData(true, rows.First, catalog.Count, catalog, region, "");
     }
-
-    private static AtlasData NotLocated(string note)
-        => new(false, 0, 0, Array.Empty<MapType>(), Array.Empty<RegionMap>(), note);
-
-    /// <summary>An address is a catalog entry iff +0x08 and +0x10 are canonical heap pointers and the
-    /// +0x10 target begins "Map" in UTF-16.</summary>
-    private bool IsCatalogEntry(nint e)
-    {
-        var obj = Ptr(e + 0x08);
-        var idStr = Ptr(e + 0x10);
-        if (obj == 0 || idStr == 0) return false;
-        Span<byte> b = stackalloc byte[6];
-        return _reader.TryReadBytes(idStr, b) == 6 && b.SequenceEqual(MapPrefix);
-    }
-
-    /// <summary>Scan [lo,hi) for a run of ≥8 consecutive catalog entries; on a hit, walk to the run's
-    /// bounds and cache base + count. Cheap-prunes candidates on the in-buffer pointer shape before
-    /// the (syscall) idStr deref.</summary>
-    private bool ScanForCatalog(nint lo, nint hi)
-    {
-        var chunk = new byte[1 << 20];
-        var overlap = Stride * 9;
-        foreach (var (regionBase, regionSize) in _reader.Process.EnumerateReadableRegions(privateOnly: false))
-        {
-            if ((long)regionBase + regionSize <= (long)lo || (long)regionBase >= (long)hi) continue;
-            long off = 0;
-            while (off < regionSize)
-            {
-                var toRead = (int)Math.Min(chunk.Length, regionSize - off);
-                var read = _reader.TryReadBytes(regionBase + (nint)off, chunk.AsSpan(0, toRead));
-                if (read <= 0) break;
-                for (var i = 0; i + Stride * 8 <= read; i += 8)
-                {
-                    // Cheap prune (no syscall — all from the buffer): a catalog entry starts with a small
-                    // int32 id, then two canonical heap pointers. Random data rarely matches all three.
-                    var id = BitConverter.ToInt32(chunk, i);
-                    if (id is < 0 or > 4096) continue;
-                    if (!IsCanon((nint)BitConverter.ToInt64(chunk, i + 0x08))) continue;
-                    if (!IsCanon((nint)BitConverter.ToInt64(chunk, i + 0x10))) continue;
-                    var baseAddr = regionBase + (nint)(off + i);
-                    if (!IsCatalogEntry(baseAddr)) continue;
-                    // Confirm a run (≥6 more) before committing.
-                    var ok = true;
-                    for (var k = 1; k <= 6 && ok; k++) ok = IsCatalogEntry(baseAddr + (nint)(k * Stride));
-                    if (!ok) continue;
-                    // Walk to the true start + count.
-                    var start = baseAddr;
-                    while (IsCatalogEntry(start - Stride)) start -= Stride;
-                    var count = 0;
-                    for (var e = start; count < 20000 && IsCatalogEntry(e); e += Stride) count++;
-                    _catalogCount = count; CatalogBase = start;
-                    return true;
-                }
-                if (read != toRead) break;
-                if (toRead < chunk.Length) break;
-                off += chunk.Length - overlap;
-            }
-        }
-        return false;
-    }
-
-    private List<MapType> WalkCatalog(nint start, int count)
-    {
-        var list = new List<MapType>(count);
-        for (var i = 0; i < count; i++)
-        {
-            var e = start + (nint)(i * Stride);
-            if (!IsCatalogEntry(e)) break;
-            _reader.TryReadStruct<int>(e, out var id);
-            var obj = Ptr(e + 0x08);
-            var idStr = Ptr(e + 0x10);
-            var code = _reader.ReadStringUtf16(idStr, 64);
-            list.Add(new MapType(id, code, Prettify(code), Classify(code), (long)obj, (long)idStr));
-        }
-        return list;
-    }
-
-    // ── current region ────────────────────────────────────────────────────────
-
-    /// <summary>Read the current-region map array: a 0x18-stride run of {record, archetype∈catalog,
-    /// sharedConst}. Returns the longest such run. Bounded to a window around the catalog (the array +
-    /// records live near it), so this stays fast enough to run on every read.</summary>
-    private List<RegionMap> ReadRegion(Dictionary<nint, MapType> byParsed, nint catalogBase)
-    {
-        var winLo = (long)catalogBase - 0x1000_0000L; // ±256 MB around the catalog
-        var winHi = (long)catalogBase + 0x1000_0000L;
-        var best = new List<RegionMap>();
-        var chunk = new byte[1 << 20];
-        var overlap = Stride * 32;
-        foreach (var (regionBase, regionSize) in _reader.Process.EnumerateReadableRegions(privateOnly: false))
-        {
-            if ((long)regionBase + regionSize <= winLo || (long)regionBase >= winHi) continue;
-            long off = 0;
-            while (off < regionSize)
-            {
-                var toRead = (int)Math.Min(chunk.Length, regionSize - off);
-                var read = _reader.TryReadBytes(regionBase + (nint)off, chunk.AsSpan(0, toRead));
-                if (read <= 0) break;
-                for (var i = 0; i + Stride <= read; i += 8)
-                {
-                    var rec = (nint)BitConverter.ToInt64(chunk, i);
-                    var arch = (nint)BitConverter.ToInt64(chunk, i + 0x08);
-                    var shared = (nint)BitConverter.ToInt64(chunk, i + 0x10);
-                    if (!IsCanon(rec) || !IsCanon(shared) || !byParsed.ContainsKey(arch)) continue;
-                    // Found a candidate entry — measure the run from here (entries share `shared`).
-                    var run = new List<RegionMap>();
-                    for (var e = regionBase + (nint)(off + i); run.Count < 20000; e += Stride)
-                    {
-                        var r = Ptr(e); var a = Ptr(e + 0x08); var s = Ptr(e + 0x10);
-                        if (!IsCanon(r) || s != shared || !byParsed.TryGetValue(a, out var mt)) break;
-                        run.Add(new RegionMap(mt.Code, mt.Name, mt.Kind, (long)r));
-                    }
-                    if (run.Count > best.Count) best = run;
-                    // Skip past this run to avoid re-measuring its interior.
-                    if (run.Count > 1) i += (run.Count - 1) * Stride;
-                }
-                if (read != toRead) break;
-                if (toRead < chunk.Length) break;
-                off += chunk.Length - overlap;
-            }
-        }
-        return best.Count >= 8 ? best : new List<RegionMap>(); // require a real run, not a coincidence
-    }
-
-    // ── helpers ─────────────────────────────────────────────────────────────
 
     /// <summary>Derive a readable display name from the internal code: strip the "Map" prefix and common
     /// qualifiers, then space out CamelCase / underscores. "MapRustbowl"→"Rustbowl";
@@ -413,7 +255,7 @@ public sealed class Poe2Atlas
         }
         if (matched < 8) { Invalidate(); return false; }          // canvas no longer the node container
         AllTagsResolved = allCached;   // true once every node's tags are cached (seed defaults only then)
-        EnsureGraph();                 // (re)read the connection-edge vector once per canvas (cached)
+        EnsureGraph(outNodes);                 // (re)read the connection-edge vector once per canvas (cached)
         return true;
     }
 
@@ -432,9 +274,12 @@ public sealed class Poe2Atlas
         _currentNodeGrid = null;
     }
 
+    private int _graphGridCount;
+
     private void ClearGraph()
     {
         _graph.Clear();
+        _graphGridCount = 0;
         _graphBegin = 0;
         _graphEnd = 0;
     }
@@ -450,7 +295,7 @@ public sealed class Poe2Atlas
     /// <c>{ int unknown; StdTuple2D&lt;int&gt; source@+0x04; StdTuple2D&lt;int&gt; target@+0x0C }</c>. Bulk-reads
     /// the whole vector in one pass (cheap, ~300 edges). No-op when already built for this canvas. Caller
     /// holds <see cref="_nodeLock"/>.</summary>
-    private void EnsureGraph()
+    private void EnsureGraph(List<AtlasNodeLive> nodes)
     {
         var begin = Ptr(_nodeCanvas + Poe2.AtlasGraph.ConnectionsVec);
         if (begin == 0 || !_reader.TryReadStruct<nint>(_nodeCanvas + Poe2.AtlasGraph.ConnectionsVec + 8, out var end))
@@ -458,7 +303,7 @@ public sealed class Poe2Atlas
             ClearGraph();
             return;
         }
-        if (begin == _graphBegin && end == _graphEnd) return;
+        if (begin == _graphBegin && end == _graphEnd && nodes.Count == _graphGridCount) return;
         ClearGraph();
         var bytes = (long)end - (long)begin;
         if (bytes <= 0 || bytes % Poe2.AtlasGraph.EdgeStride != 0) return;
@@ -466,8 +311,7 @@ public sealed class Poe2Atlas
         if (count is <= 0 or > 200000) return;
         var buf = new byte[count * Poe2.AtlasGraph.EdgeStride];
         if (_reader.TryReadBytes(begin, buf) < buf.Length) return;
-        _graphBegin = begin;
-        _graphEnd = end;
+        var grids = nodes.Select(n => n.Grid).ToHashSet();
         for (var i = 0; i < count; i++)
         {
             var o = i * Poe2.AtlasGraph.EdgeStride;
@@ -475,10 +319,15 @@ public sealed class Poe2Atlas
             var sy = BitConverter.ToInt32(buf, o + Poe2.AtlasGraph.EdgeSourceOff + 4);
             var dx = BitConverter.ToInt32(buf, o + Poe2.AtlasGraph.EdgeTargetOff);
             var dy = BitConverter.ToInt32(buf, o + Poe2.AtlasGraph.EdgeTargetOff + 4);
+            if (!grids.Contains((sx, sy)) || !grids.Contains((dx, dy))) continue;
             if (sx == dx && sy == dy) continue;
             AddEdge((sx, sy), (dx, dy));
             AddEdge((dx, dy), (sx, sy));
         }
+        if (_graph.Count == 0) return;
+        _graphBegin = begin;
+        _graphEnd = end;
+        _graphGridCount = grids.Count;
     }
 
     private void AddEdge((int, int) a, (int, int) b)
@@ -542,12 +391,9 @@ public sealed class Poe2Atlas
         return null;
     }
 
-    // Per-node content BADGES: node[0][0] children, each child's +0x300 → "[Code|Display]" UTF-16 string.
-    // The GameHelper Atlas-main reference reads this at child+0x290; on OUR build it's child+0x300 (validated
-    // live 2026-06-20 via the F10 discovery dump: n00[0]+0x300='[DeadlyMapBoss|Deadly Map Boss]'). This badge
-    // list carries the boss TIER ("Deadly Map Boss") that the +0x310 headline row collapses to the generic
-    // "Powerful Map Boss" — so it's what makes Deadly/Twinned/etc. trackable + navigable.
-    private const int BadgeContentStr = 0x300;
+    // Steam 27464856: the badge carries the specific tier (e.g. Deadly Map Boss)
+    // even when the headline just says Powerful Map Boss.
+    private const int BadgeContentStr = 0x2C8;
 
     /// <summary>Read + parse a node's content-badge display names (no lock — caller holds <see cref="_nodeLock"/>,
     /// e.g. ResolveTags via ReadCanvasNodes). Returns the display portion of each "[Code|Display]" badge.</summary>
@@ -764,7 +610,7 @@ public sealed class Poe2Atlas
             }
         }
 
-        // CONTENT BADGES (node[0][0] children, +0x300 → "[Code|Display]"): the boss-TIER badge "Deadly Map
+        // CONTENT BADGES (node[0][0] children, +0x2C8 → "[Code|Display]"): the boss-TIER badge "Deadly Map
         // Boss" and any other per-node content the headline collapses. Always read (a node can have a badge
         // with a null +0x310 row), de-duped against the headline/mechanic tags above.
         foreach (var bc in BadgeContentsNoLock(el))

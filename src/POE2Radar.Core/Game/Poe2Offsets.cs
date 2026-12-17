@@ -40,25 +40,25 @@ public static class Poe2
     public static class InGameState
     {
         public const int AreaInstanceData = 0x290; // 1.0 Steam: area pointer on the state interface (+0x2A0 on its owner)
-        public const int UiRoot           = 0x308; // 1.0 Steam candidate: in-game UI getter; validate map subtree
+        public const int UiRoot           = 0x308; // Steam 27464856: World, map and currency panels
         public const int Camera           = 0x328; // 1.0 Steam candidate: camera controller; validate projection separately
-        public const int WorldData        = 0x310; // (GH2-drift) → WorldData (area name + camera) — TBD
-        public const int UiRootStructPtr  = 0x340; // (GH2-drift) reads 0 here — TBD
+        public const int WorldData        = Camera;
+        public const int UiRootStructPtr  = UiRoot;
     }
 
     public static class UiRootStruct
     {
-        public const int UiRootPtr = 0x5A8; // (GH2)
-        public const int GameUiPtr = 0xBF0; // (GH2)
+        public const int UiRootPtr = 0xB8; // parent of GameUi
     }
 
-    /// <summary>Per-area container for metadata, player, entity maps, and terrain.</summary>
+    /// <summary>AreaInstance owns a row reference and its WorldAreas.dat file holder.</summary>
     public static class AreaInstance
     {
+        public const int WorldAreasFile   = 0x0B0;
         public const int AreaInfoPtr      = 0x0A8;  // 1.0 Steam: row pointer consumed by the area transition logger
         public const int LocalPlayers     = 0x5D0;  // 1.0 Steam: vector of local-player entities; first inline entry at +0x5E8
         public const int ServerDataPtr    = 0x5C8;  // 1.0 Steam: server-data accessors read this field
-        public const int AwakeEntities    = 0x750;  // 1.0 Steam candidate: first entity-tree sentinel
+        public const int AwakeEntities    = 0x750;  // Steam 27464856: awake entities, including the local player
         public const int SleepingEntities = 0x760;  // 1.0 Steam candidate: second entity-tree sentinel
         public const int TerrainMetadata  = 0x940;  // 1.0 Steam: inline terrain constructor; grid vectors retain 0xD0..0x118
         public const int CurrentAreaLevel = 0x0CC;  // 1.0 Steam: byte read by the "Generating level" log
@@ -73,6 +73,9 @@ public static class Poe2
     /// </summary>
     public static class AreaInfo
     {
+        public const int WorldAreaStride = 0x2E0;
+        public const int FileName = 0x08;
+        public const int Table = 0x28;
         public const int Code = 0x00; // ✓ → UTF-16 area code (e.g. "P3_3")
         public const int Name = 0x08; // ✓ → UTF-16 display name (e.g. "Glacial Tarn")
     }
@@ -445,16 +448,18 @@ public static class Poe2
         public const int TgtPath = 0x08; // ✓ StdWString — full tile .tdt path (e.g. .../Feature/arena_01.tdt)
     }
 
-    // ── Map UI — GH2, not yet live-checked ──
+    // Steam 27464856: distinct parents, confirmed by walking up from both (0,-20) elements.
+    // Runtime discovery still uses DefaultShift to avoid hardcoding this UI hierarchy.
     public static class ImportantUi
     {
-        public const int MapParentPtr = 0x738; // (GH2) from UiRoot/GameUi
+        public const int LargeMapParent = 0x9C8;
+        public const int MiniMapParent = 0x808;
     }
 
     public static class MapParent
     {
-        public const int LargeMapPtr = 0x50; // (GH2)
-        public const int MiniMapPtr  = 0x58; // (GH2)
+        public const int LargeMapPtr = 0x300;
+        public const int MiniMapPtr  = 0x28;
     }
 
     /// <summary>
@@ -462,6 +467,7 @@ public static class Poe2
     /// </summary>
     public static class MapUiElement
     {
+        public const int Pins         = 0x308; // Steam 1.0: vector of 28-byte native map markers.
         public const int Shift        = 0x350; // ✓ StdTuple2D<float>. 2026-09-05 league patch shifted -0x18 (was 0x368).
         public const int DefaultShift = 0x358; // ✓ StdTuple2D<float> (0,-20). 2026-09-05 league patch shifted -0x18 (was 0x370).
         public const int Zoom         = 0x394; // Steam 1.0: tracks the Map Zoom slider (0.5 to 1.5).
@@ -512,32 +518,21 @@ public static class Poe2
         public const int NameWString = UiElement.Text;  // visible row's kid[0]: inline std::wstring "<count>x <name>" — always the generic Text field; keep it derived so it can't drift apart from it.
     }
 
-    /// <summary>The world Entity currently under the cursor — monsters, NPCs, doodads, ground items
-    /// included; <c>0</c> when nothing (or only UI) is hovered. A 3-hop pointer chain off InGameState
-    /// (community, documented for v0.5.4): <c>host = *(InGameState + <see cref="HostFromInGameState"/>)</c>
-    /// → <c>sub = *(host + <see cref="SubFromHost"/>)</c> → <c>entity = *(sub + <see cref="EntityFromSub"/>)</c>.
-    /// Verified live 2026-06-29 (Research <c>--mouseover --hunt</c>: of 504 candidate offset combos this was
-    /// the ONLY one whose resolved entity tracks the cursor) — still correct post-2026-06-25 patch (no shift).
-    /// Cheap ground-truth for "what is the user pointing at", invaluable for mapping entities/elements.</summary>
+    /// <summary>Steam 27464856. Resolved the hovered Ange NPC and cleared on moving to UI.</summary>
     public static class MouseOver
     {
-        public const int HostFromInGameState = 0x310; // ✓ → host object. 2026-09-05 league patch shifted +0x10 (was 0x300 — note the NEW UiRoot is 0x300, so a stale value here silently walks the UI root instead).
+        public const int HostFromInGameState = 0x2F0;
         public const int SubFromHost         = 0x3F0; // ✓ → sub object
         public const int EntityFromSub       = 0xA8;  // ✓ → hovered Entity (0 when nothing/UI hovered)
     }
 
-    /// <summary>The Currency Exchange panel (Kalguur market). The panel is a UI element — a direct child of
-    /// GameUi (<c>InGameState+0x300</c>) — holding TWO inline <c>std::vector</c> headers (begin/end/cap) that
-    /// each point to a heap array of stock entries. Cross-referenced 1:1 from the PoE1 ExileApi
-    /// <c>CurrencyExchangePanel</c> (PoE1 offsets 0x430/0x448; PoE2 shifted to 0x478/0x490) and validated live
-    /// 2026-06-29 (Research <c>--exchange-panel3</c>): Exalted-want/Chaos-have @ 50:1 → offered[0] Get=50 Give=1.
-    /// The panel is resolved STRUCTURALLY (scan GameUi's visible children for one with valid stock vectors at
-    /// both offsets) rather than by index — self-healing across patches. Stock vectors update their begin/end
-    /// in place as orders fill, so read them LIVE. See <see cref="Poe2CurrencyExchange"/>.</summary>
+    /// <summary>Steam 27464856. The market can have available orders with an empty reverse vector.</summary>
     public static class CurrencyExchange
     {
-        public const int WantedStockVec  = 0x478; // ✓ StdVector<StockEntry> — the "I Want" side
-        public const int OfferedStockVec = 0x490; // ✓ StdVector<StockEntry> — the "I Have" / offered side
+        public const int WantedStockVec  = 0x478; // reverse orders, optional
+        public const int OfferedStockVec = 0x490; // live tooltip: want amount, have amount, stock in want units
+        public const int RatioLabel      = 0x4A8;
+        public const int RatioLabelChild = 14;
         // StockEntry (stride 0x10): the ratio is Get/Give (derived, not stored). Last entry {0,0,n} = "< rest".
         public const int EntryStride      = 0x10;
         public const int EntryGet         = 0x0; // u16 — amount received
@@ -605,7 +600,7 @@ public static class Poe2
         public const int Biome       = 0x356;
         public const int MapNodeId   = 0x358; // node index, which can repeat across regions
         public const int Current     = 0x35C; // set on the Atlas node showing the player marker
-        public const int ContentVec  = 0x350; // (community) StdVector begin (content list); End @ +0x358
+        public const int ContentVec  = 0x388; // Steam 27464856: pairs of 32-bit stat IDs and values
 
         /// <summary>Alternate node-DATA model (GameHelper2): <c>*(*(node+0x10)+0x20)</c> → a struct with
         /// biome <c>+0x2CE</c> / status byte <c>+0x2CF</c> (bit0 accessible, bit1 completed) / mapId at
@@ -623,17 +618,10 @@ public static class Poe2
         public const int DataMapId   = 0x290;  // ✓ live 2026-09-05 — ptr chain → UTF-16 "MapXxx" (the ROLLED map). 2026-09-05: was 0x2A0.  // ptr chain → UTF-16 "MapXxx"
     }
 
-    /// <summary>Atlas CONNECTION GRAPH (✓ live 2026-06-08, GameHelper2-sourced). The node canvas (the
-    /// parent holding the most node-class children — POE2Radar's detected <c>_nodeCanvas</c>) carries a
-    /// <c>StdVector</c> of edges at <c>+0x5A8</c>. Each edge is 20 bytes: <c>{ int unknown; StdTuple2D&lt;int&gt;
-    /// source; StdTuple2D&lt;int&gt; target }</c> — source @ +0x04, target @ +0x0C, both in node grid
-    /// coords (<see cref="AtlasNode.GridPos"/>). Live: 291 edges, 100% endpoints on real grid positions,
-    /// avg degree 2.9 / max 5 (a real sparse atlas graph). This is what enables "route from the player's
-    /// current node to a target node in the fewest hops" (A* over the graph, per GH2's FindShortestPathAStar).
-    /// Re-discover after a patch with <c>POE2Radar.Research --atlas-graph</c>.</summary>
+    /// <summary>Steam 27464856. Validated all 1,007 source/target pairs against the live node grids.</summary>
     public static class AtlasGraph
     {
-        public const int ConnectionsVec = 0x5E8; // Steam 1.0 canvas StdVector<edge>; end at +0x5F0
+        public const int ConnectionsVec = 0x5F8;
         public const int EdgeStride     = 20;
         public const int EdgeSourceOff  = 0x04;  // StdTuple2D<int>
         public const int EdgeTargetOff  = 0x0C;  // StdTuple2D<int>

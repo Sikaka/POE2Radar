@@ -19,15 +19,16 @@ quality-of-life feature.
   **HP bars** over monsters.
 - **Tile landmarks** — static features pulled from terrain tile data (boss arenas, area
   transitions, …), shown the moment you enter an area, with community-curated friendly names.
-- **Atlas overlay** — on the open Atlas, highlights and labels nodes by content/map type, draws
-  off-screen arrows to tracked maps, and auto-routes: shortest-hop route lines from where you are
-  to every tracked tile, with hop counts. Track boss tiers (Deadly, Twinned, …), special maps
-  (Citadels, Towers, Unique maps), and any content type; biome-coloured borders on tracked labels.
+- **Atlas overlay** — highlights maps and content, including Deadly Map Boss, Citadels and
+  Conquerors castles. Routes start from accessible maps. Castle matches use live area codes
+  and remain experimental until confirmed on a Conquerors Atlas.
+- **Currency Exchange** — shows stock and a whole-lot fill estimate in the game's
+  **I Want / I Have** order. Empty reverse markets are supported.
 - **Loot values** — prices dropped items from poe.ninja and draws the value on the drop / its loot
   tag, including revealing what **unidentified uniques** are. Filter by category and value floor.
-- **League reward values** — see what a reward is worth before you commit: value chips on every
-  **Ritual** tribute-shop tile, a **Runeshape monolith's** best reward and rune count shown on the
-  map *before* you open it, and prices on the **Runeforge** (Runeshape Combinations) panel.
+- **League reward values** — Ritual tribute-shop prices remain available. Expedition monolith
+  predictions and Runeforge prices are off by default on 1.0 pending validation. The **Monolith
+  Rewards** switch enables experimental prices. Encounter markers and navigation work independently.
 - **Monster threat detection** — flags dangerous rare/magic monster mods and auras.
 - **Navigation** — pick any landmark, POI, or entity as a destination and the overlay draws a
   smoothed A* route to it: on the in-game map when it's open, or as waypoints on the world ground
@@ -90,6 +91,9 @@ Three projects:
   entity/tile/UI probes, an area-change watcher). Never linked into the overlay binary.
 
 ## Offsets & patches
+
+See the [patch notes](docs/poe2-1.0-recovery.md) for Steam build `27464856`, including live
+Atlas, exchange and hover checks, plus the original launch recovery procedure.
 
 PoE2 memory offsets drift with game patches. Validated offsets live in `Game/Poe2Offsets.cs`
 (each marked `✓` when confirmed live). After a patch that breaks reads, use the `POE2Radar.Research`

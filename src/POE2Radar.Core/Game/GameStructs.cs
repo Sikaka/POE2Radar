@@ -43,6 +43,9 @@ public struct VitalStruct
     [FieldOffset(0x2C)] public int Max;
     [FieldOffset(0x30)] public int Current;
 
+    public readonly bool IsEmpty => Max == 0 && Current == 0 &&
+        ReservedFlat == 0 && ReservedFraction == 0 && Regen == 0f;
+
     public readonly bool LooksValid()
     {
         if (Max <= 0 || Max > 10_000_000) return false;
