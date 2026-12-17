@@ -15,15 +15,23 @@ observations come from the running Steam client. All offsets are hexadecimal.
 | Atlas catalog | The previous prefix scan picked up 16 MapKeyTier item rows. Area +B0 is the WorldAreas.dat holder. Check its file name at +08 and read the row vector through +28. Its 558 rows used stride 2E0. Verify that the current area row at area +A8 belongs to the vector. The code and localized name pointers are at +00 and +08. |
 | Atlas nodes | The character had 670 distinct grids at node +348 and 126 distinct area codes via node +320. The canvas vector moved from +5E8 to +5F8. All 1,007 edges had both endpoints on known grids, covering 669 nodes. Each edge spans 20 decimal bytes with endpoints at +04 and +0C. A badge child's name moved to +2C8. This restored three Deadly Map Boss tags. Four routes were published from accessible nodes. No player marker was available in the hideout. |
 | Exchange | Panel +490 held the visible depth ladder. Reverse +478 was empty. Validate the +4A8 ratio label against child 14 and read quantity from child 8 (decimal indices). At 324 Exalted per Chaos the top row held 2,592 Exalted, enough for eight Chaos. The other four rates were 164, 163, 160 and 157. Skip the zero/zero remainder. No order was submitted. The reverse market still needs its own live check. |
-| Expedition | The reference recipe file and ours agree after parsing all 34 runes, 321 recipes and 175 weights. That does not validate the patch's station layout or market prices. Monolith and Runeforge prices default off until an actual encounter can be checked. Keep encounter markers and ignore the minimum-value gate while pricing is off. |
+| Expedition | Verified live in a level 80 Sacred Reservoir encounter across 3 monoliths (`N=4/5/6`). `Expedition2Runes.dat` row stride moved from `68` to `7C` (`span = 1078` across 34 rows); `ReadMonolith` now uses `7C` and self-heals from the table span if a future patch shifts row width. Decoded anchors (`Moon=18 @ hole 1`, `Power=32 @ hole 5`, `Adaptive=7 @ hole 1`) matched row strings and `expedition2_recipes.json`. Device `N=6 Power @ hole 5` predicted `1x Sovereign Alloy` and `1x Void Flux`, matching `--runeforge`'s 2 live visible rows 1-to-1; poe.ninja prices (`Verisium`, `Expedition`, `Runes`) resolved cleanly. Monolith and Runeforge pricing re-enabled by default. |
 
 ### Castle identification
 
-Match the internal prefix `Conquerors_Castle_` on a loaded node. The table below lists
-WorldAreas records. Their existence establishes names only. The Early Access Atlas had zero
-matching nodes and one `MapUberBoss_JadeCitadel` (The Jade Isles) at grid (0, −26).
-Keep the Castle filter available at count zero. Ordinary Fortress, Stronghold and Hive
-Fortress nodes must never qualify from their names alone.
+Match the internal prefix `Conquerors_Castle_` on a loaded node. Verified live on the
+Conquerors Atlas on December 17 (`--atlas-live`, `--atlas-graph`, `--atlas-gates`, `/api/atlas`):
+676/676 live nodes resolved, 956 connection edges (100% endpoint match), and 6 loaded
+`Conquerors_Castle_*` nodes (`Rathmire Castle` at `(34, -4)`, `Lazarin Castle` at `(37, -19)`,
+`Morukoa Castle` at `(22, -26)`, completed `The Last Bastion` at `(18, -6)`, and fogged
+`Frozen Lake` at `(48, -28)` / `The Sanguar Sanctuary` at `(52, -26)`), plus one
+`MapUberBoss_JadeCitadel` (`The Jade Isles`) at `(0, -26)`. All 6 uncompleted tracked targets
+routed cleanly from the 67 accessible frontier nodes (hops `1, 2, 2, 3, 5, 6`), and on-screen
+rings, routes, and off-screen arrows aligned visually.
+Keep the Castle filter available at count zero. Ordinary `MapStronghold` (8), `MapFortress` (6),
+`ChayulaLeague_Tower` / Hive Fortress (2), `Conquerors_FaridunGates_Endgame` / Impenetrable
+Fortress (1), and `Conquerors_Endgame_Recruit` / Recruitment Outpost (88) all stayed out of
+`Castle`.
 
 | Code suffix | In-game area name |
 | --- | --- |
@@ -33,12 +41,7 @@ Fortress nodes must never qualify from their names alone.
 | Vampire, Vampire_Arena | Frozen Lake, The Sanguar Sanctuary |
 
 Run `dotnet run --project tests/MarketAndAtlas -c Release` for offline checks.
-With the Endgame tab visible, Research `--atlas-live` prints loaded counts and grid
-coordinates by code. Use `--atlas-graph` to validate connectivity and `--atlas-gates`
-to check how many names resolved. Cross-check the dashboard's `/api/atlas` node list
-against the Conquerors Atlas before treating castle routing as verified. For prices,
-compare `--exchange-read` against Market Ratio and use `--monolith` and `--runeforge`
-at the same Expedition encounter before re-enabling predictions.
+For prices, compare `--exchange-read` against Market Ratio with populated reverse orders.
 
 ## Original launch observations
 

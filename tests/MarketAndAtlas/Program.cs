@@ -27,7 +27,13 @@ Check(ExchangeGuide.Fill(expensive, 2000) == "Spend 1,461 → get 3  ·  539 lef
 foreach (var suffix in new[] { "Ezomyte", "Maraketh", "Karui", "EzomytePvP", "MarakethPvP",
                               "KaruiPvP", "Vampire", "Vampire_Arena", "Unclaimed" })
     Check(Poe2Atlas.Classify("Conquerors_Castle_" + suffix) == "Castle", suffix);
-foreach (var code in new[] { "MapStronghold", "MapFortress", "Conquerors_EstateSiege", "ChayulaLeague_Tower" })
+foreach (var code in new[] { "MapStronghold", "MapFortress", "Conquerors_EstateSiege", "ChayulaLeague_Tower",
+                              "Conquerors_FaridunGates_Endgame", "Conquerors_Endgame_Recruit" })
     Check(Poe2Atlas.Classify(code) != "Castle", code);
 Check(Poe2Atlas.Classify("MapUberBoss_JadeCitadel") == "Citadel", "Jade Isles");
-Console.WriteLine("Exchange and Atlas regression checks passed.");
+var powerOffers = RuneMonolithCatalog.Instance.Offers(32, 4, 6, false, 80);
+Check(powerOffers.Count == 2 && powerOffers.Any(o => o.Name == "Sovereign Alloy") &&
+      powerOffers.Any(o => o.Name == "Void Flux"), "Monolith Power @ hole 5 offers");
+Check(RuneMonolithCatalog.Instance.Offers(-1, 0, 6, false, 80).Count == 0,
+      "Failed anchor decode must not fall back to unique offers");
+Console.WriteLine("Exchange, Atlas, and Monolith regression checks passed.");

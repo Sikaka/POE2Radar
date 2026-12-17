@@ -202,6 +202,7 @@ public sealed class RadarSettings
 
     // ── Runeshape-monolith reward overlay: value-coloured map icon + N badge + nearby reward panel. ──
     public bool ExpeditionPricingResetV1 { get; set; }
+    public bool ExpeditionPricingRestoredV1 { get; set; }
     public MonolithSettings Monoliths { get; set; } = new();
 
     // ── Currency Exchange (Kalguur market) order-book depth overlay: top-right panel with the best
@@ -437,7 +438,7 @@ public sealed class TerrainSettings
 /// </summary>
 public sealed class MonolithSettings
 {
-    public bool Enabled { get; set; }
+    public bool Enabled { get; set; } = true;
     // Value tiers (best offered reward, Exalted): green ≥ HighlightMinEx, yellow from 0.6×, neutral below.
     public double HighlightMinEx { get; set; } = 30.0;
     public double MinRewardEx { get; set; } = 1.0;       // hide reward rows below this (panel + dashboard)

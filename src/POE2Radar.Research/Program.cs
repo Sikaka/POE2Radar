@@ -3864,6 +3864,44 @@ static int RunMonolith(ProcessHandle process, MemoryReader reader)
             : m.AnchorIdx >= 0 ? $"anchor={catalog.RuneName(m.AnchorIdx)} (idx {m.AnchorIdx}) @ hole {m.AnchorPos + 1}"
             : "anchor decode FAILED";
         Console.WriteLine($"   ✓ N={m.HoleCount} holes   {kind}   collected={m.Collected}");
+        if (m.AnchorIdx < 0 && !m.IsUnique)
+        {
+            var sm = ResolveComponentAddr(reader, device, "StateMachine");
+            var first = sm != 0 ? SafePtr(reader, sm + Poe2.StateMachine.ListenerVec) : 0;
+            if (first != 0 && reader.TryReadStruct<nint>(sm + Poe2.StateMachine.ListenerVec + 8, out var last))
+            {
+                var count = ((long)last - first) / 8;
+                for (long i = 0; i < count && count is > 0 and <= 256; i++)
+                {
+                    var node = SafePtr(reader, first + (nint)(i * 8));
+                    var sub = node != 0 ? SafePtr(reader, node) : 0;
+                    if (sub == 0) continue;
+                    var st = sub - Poe2.RuneStation.ListenerSub;
+                    if (SafePtr(reader, st + Poe2.RuneStation.Owner) != device) continue;
+                    var rp = SafePtr(reader, st + Poe2.RuneStation.AnchorRef);
+                    var hd = SafePtr(reader, st + Poe2.RuneStation.AnchorHolder);
+                    var fn = hd != 0 ? SafePtr(reader, hd + 0x08) : 0;
+                    var fnStr = fn != 0 ? reader.ReadStringUtf16(fn, 64) : "";
+                    var p1 = hd != 0 ? SafePtr(reader, hd + 0x28) : 0;
+                    StdVector tv = default;
+                    if (p1 != 0) reader.TryReadStruct<StdVector>(p1, out tv);
+                    var tb = tv.First;
+                    var delta = (long)rp - (long)tb;
+                    var span = (long)tv.Last - (long)tv.First;
+                    var r0 = rp != 0 ? SafePtr(reader, rp) : 0;
+                    var r0s = r0 != 0 ? reader.ReadStringUtf16(r0, 48) : "";
+                    var r8 = rp != 0 ? SafePtr(reader, rp + 8) : 0;
+                    var r8s = r8 != 0 ? reader.ReadStringUtf16(r8, 48) : "";
+                    Console.WriteLine($"   [diag] station=0x{st:X} rowPtr=0x{rp:X} holder=0x{hd:X} file='{fnStr}'");
+                    Console.WriteLine($"   [diag] table=0x{tb:X}..0x{tv.Last:X} span=0x{span:X} ({span}) delta=0x{delta:X} ({delta}) pos={m.AnchorPos}");
+                    Console.WriteLine($"   [diag] row[+0]='{r0s}' row[+8]='{r8s}'");
+                    for (int stride = 0x30; stride <= 0x100; stride += 4)
+                        if (span > 0 && span % stride == 0 && span / stride is >= 20 and <= 80 && delta >= 0 && delta % stride == 0)
+                            Console.WriteLine($"   [diag]   candidate stride=0x{stride:X} ({stride}) -> rows={span / stride} idx={delta / stride}");
+                    break;
+                }
+            }
+        }
 
         var offers = catalog.Offers(m.AnchorIdx, m.AnchorPos, m.HoleCount, m.IsUnique, areaLevel);
         Console.WriteLine($"   offers {offers.Count} recipe(s):");

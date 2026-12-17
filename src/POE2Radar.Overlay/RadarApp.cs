@@ -324,11 +324,11 @@ public sealed class RadarApp : IDisposable
                 _settings.Styles, _settings.ShowMonsters, _watched.All));
             Console.WriteLine($"Display rules: seeded {_displayRules.Count} from legacy config (first run).");
         }
-        // Suspend pre-1.0 reward predictions once. The dashboard can opt back in independently.
-        if (!_settings.ExpeditionPricingResetV1)
+        // One-time restore for configs disabled by v0.19.3 before Expedition monolith/runeforge validation.
+        if (!_settings.ExpeditionPricingRestoredV1)
         {
-            _settings.Monoliths.Enabled = false;
-            _settings.ExpeditionPricingResetV1 = true;
+            if (_settings.ExpeditionPricingResetV1) _settings.Monoliths.Enabled = true;
+            _settings.ExpeditionPricingRestoredV1 = true;
             _settings.Save();
         }
         if (!_settings.SupplyEstimateRuleSeeded)

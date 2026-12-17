@@ -20,15 +20,15 @@ quality-of-life feature.
 - **Tile landmarks** — static features pulled from terrain tile data (boss arenas, area
   transitions, …), shown the moment you enter an area, with community-curated friendly names.
 - **Atlas overlay** — highlights maps and content, including Deadly Map Boss, Citadels and
-  Conquerors castles. Routes start from accessible maps. Castle matches use live area codes
-  and remain experimental until confirmed on a Conquerors Atlas.
+  Conquerors castles. Routes start from accessible maps, with Castle matching verified live on
+  the Conquerors Atlas.
 - **Currency Exchange** — shows stock and a whole-lot fill estimate in the game's
   **I Want / I Have** order. Empty reverse markets are supported.
 - **Loot values** — prices dropped items from poe.ninja and draws the value on the drop / its loot
   tag, including revealing what **unidentified uniques** are. Filter by category and value floor.
-- **League reward values** — Ritual tribute-shop prices remain available. Expedition monolith
-  predictions and Runeforge prices are off by default on 1.0 pending validation. The **Monolith
-  Rewards** switch enables experimental prices. Encounter markers and navigation work independently.
+- **League reward values** — Ritual tribute-shop prices, Expedition monolith reward predictions,
+  and Runeforge panel prices (all validated live on 1.0). Encounter markers and navigation work
+  independently if pricing is toggled off.
 - **Monster threat detection** — flags dangerous rare/magic monster mods and auras.
 - **Navigation** — pick any landmark, POI, or entity as a destination and the overlay draws a
   smoothed A* route to it: on the in-game map when it's open, or as waypoints on the world ground

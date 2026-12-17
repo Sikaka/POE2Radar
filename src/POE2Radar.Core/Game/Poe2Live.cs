@@ -507,14 +507,21 @@ public sealed partial class Poe2Live
         var rowPtr = Ptr(station + Poe2.RuneStation.AnchorRef);
         if (rowPtr == 0) return new MonolithState(true, holes, -1, -1, true, collected); // anchor-less → "unique"
 
-        // anchor rune index = (rowPtr − tableBase)/RuneStride; tableBase is per-area (deref holder+0x28).
+        // anchor rune index = (rowPtr − tableBase)/stride; table vector lives at *(holder+0x28).
         var holder = Ptr(station + Poe2.RuneStation.AnchorHolder);
         var p1 = Ptr(holder + 0x28);
-        if (p1 == 0 || !_reader.TryReadStruct<long>(p1, out var tableBase) || tableBase == 0)
+        if (p1 == 0 || !_reader.TryReadStruct<StdVector>(p1, out var table) || table.First == 0)
             return new MonolithState(true, holes, -1, pos, false, collected); // station ok, anchor decode failed
-        var delta = (long)rowPtr - tableBase;
-        var idx = (delta >= 0 && delta % Poe2.RuneStation.RuneStride == 0)
-            ? (int)(delta / Poe2.RuneStation.RuneStride) : -1;
+        var stride = (long)Poe2.RuneStation.RuneStride;
+        var span = (long)table.Last - table.First;
+        // Self-heal if a patch shifts Expedition2Runes.dat row width while keeping the 34-row table intact.
+        if (span > 0 && span != stride * Poe2.RuneStation.RuneCount &&
+            span % Poe2.RuneStation.RuneCount == 0 &&
+            span / Poe2.RuneStation.RuneCount is >= 0x30 and <= 0x180)
+            stride = span / Poe2.RuneStation.RuneCount;
+        var delta = (long)rowPtr - table.First;
+        var idx = (delta >= 0 && delta % stride == 0)
+            ? (int)(delta / stride) : -1;
         if (idx < 0 || idx >= Poe2.RuneStation.RuneCount) idx = -1;
         return new MonolithState(true, holes, idx, pos, false, collected);
     }

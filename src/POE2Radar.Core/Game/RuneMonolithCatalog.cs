@@ -49,14 +49,14 @@ public sealed class RuneMonolithCatalog
     public List<Offer> Offers(int anchorIdx, int anchorPos, int holeCount, bool isUnique, int areaLevel)
     {
         var result = new List<Offer>();
-        if (holeCount <= 0) return result;
+        if (holeCount <= 0 || (!isUnique && anchorIdx < 0)) return result;
 
         foreach (var rec in _recipes)
         {
             if (rec.size > holeCount) continue;
             if (areaLevel > 0 && rec.maxLevel > 0 && (areaLevel < rec.minLevel || areaLevel > rec.maxLevel)) continue;
 
-            if (isUnique || anchorIdx < 0)
+            if (isUnique)
             {
                 // Anchor-less monolith: the game's offer builder bypasses the anchor + partial gates.
                 result.Add(ToOffer(rec));
