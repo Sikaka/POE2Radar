@@ -28,7 +28,6 @@ public sealed class HiddenEntities
     {
         _filePath = filePath;
         Load();
-        if (_patterns.Count == 0) _patterns.Add("AbyssCrack"); // sensible default (persisted on first Save)
         Rebuild();
         Save();
     }

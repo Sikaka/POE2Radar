@@ -1,0 +1,93 @@
+name: Auto Beta Release
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: auto-beta-release
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute next beta tag
+        id: ver
+        shell: pwsh
+        run: |
+          $baseVersions = @([version]"0.0.0")
+
+          # 1) .csproj içindeki Version değerini oku
+          [xml]$csproj = Get-Content "src/POE2Radar.Overlay/POE2Radar.Overlay.csproj"
+          $projVerRaw = ($csproj.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1)
+          if ($projVerRaw -match '^(\d+\.\d+\.\d+)') {
+            $baseVersions += [version]$matches[1]
+          }
+
+          # 2) Esas (parent) reponun son kararlı vX.Y.Z tag'ını oku
+          $parentUrl = "${{ github.event.repository.parent.clone_url }}"
+          if (-not [string]::IsNullOrWhiteSpace($parentUrl)) {
+            $remoteTags = git ls-remote --tags --refs $parentUrl 2>$null
+            foreach ($line in $remoteTags) {
+              if ($line -match 'refs/tags/v(\d+\.\d+\.\d+)$') {
+                $baseVersions += [version]$matches[1]
+              }
+            }
+          }
+
+          # En yüksek ana sürümü seç
+          $base = ($baseVersions | Sort-Object -Descending | Select-Object -First 1).ToString()
+
+          # 3) Bu fork'taki mevcut -beta.N numaralarının en büyüğünü bul
+          $maxBeta = 0
+          foreach ($t in (git tag -l "v$base-beta.*")) {
+            if ($t -match '^v\d+\.\d+\.\d+-beta\.(\d+)$') {
+              $n = [int]$matches[1]
+              if ($n -gt $maxBeta) { $maxBeta = $n }
+            }
+          }
+
+          $nextBeta = $maxBeta + 1
+          $tag = "v$base-beta.$nextBeta"
+          $ver = "$base-beta.$nextBeta"
+          Write-Host "Using tag: $tag"
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "ver=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Publish single-file exe
+        shell: pwsh
+        run: |
+          dotnet publish src/POE2Radar.Overlay/POE2Radar.Overlay.csproj `
+            -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:Version=${{ steps.ver.outputs.ver }} `
+            -o publish
+          Compress-Archive -Path publish\* -DestinationPath "POE2Radar-${{ steps.ver.outputs.tag }}-win-x64.zip" -Force
+
+      - name: Push tag
+        shell: pwsh
+        run: |
+          git tag "${{ steps.ver.outputs.tag }}"
+          git push origin "${{ steps.ver.outputs.tag }}"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: ${{ steps.ver.outputs.tag }}
+          files: POE2Radar-${{ steps.ver.outputs.tag }}-win-x64.zip

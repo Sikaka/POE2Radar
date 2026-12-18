@@ -409,7 +409,7 @@ internal static class DashboardHtml
         <div class="panel-grid">
           <div class="card" style="grid-column:1/-1">
             <h3>Display Rules <span class="tag">&middot; one ordered ruleset &mdash; first match wins</span></h3>
-            <div class="row"><div class="rl hint-row">The single source of truth for how every entity draws. Each entity is matched <b>top&ndash;to&ndash;bottom</b>; the <b>first enabled rule that matches</b> decides everything &mdash; its icon &amp; color, whether it&rsquo;s hidden, whether it shows an HP bar, and whether it&rsquo;s auto-pathed. Reorder with &#9650;/&#9660; to change precedence. A rule matches on any mix of <i>type, metadata terms, monster mods (auras/buffs), rarity, reaction, life, chest/POI/encounter state</i>; a blank condition means &ldquo;any&rdquo;. No more conflicting filters &mdash; if two rules could match, the higher one wins.</div></div>
+            <div class="row"><div class="rl hint-row" data-i18n="drIntro">The single source of truth for how every entity draws. Each entity is matched <b>top&ndash;to&ndash;bottom</b>; the <b>first enabled rule that matches</b> decides everything &mdash; its icon &amp; color, whether it&rsquo;s hidden, whether it shows an HP bar, and whether it&rsquo;s auto-pathed. Reorder with &#9650;/&#9660; to change precedence. A rule matches on any mix of <i>type, metadata terms, monster mods (auras/buffs), rarity, reaction, life, chest/POI/encounter state</i>; a blank condition means &ldquo;any&rdquo;. No more conflicting filters &mdash; if two rules could match, the higher one wins.</div></div>
             <div id="drList"></div>
             <div class="controls" style="margin:8px 0 0">
               <button class="addbtn" id="drPick" style="width:auto;margin:0;padding:9px 16px">+ Add from game data…</button>
@@ -418,7 +418,7 @@ internal static class DashboardHtml
           </div>
           <div class="card" style="grid-column:1/-1">
             <h3>Hidden <span class="tag">&middot; cull entirely from radar, list &amp; nav</span></h3>
-            <div class="row"><div class="rl hint-row">A stronger cut than a Hide rule: entities whose metadata contains a pattern (or matches a <code>*</code>/<code>?</code> glob) are removed <i>everywhere</i> &mdash; overlay, entity list, and navigation &mdash; before the display rules even run.</div></div>
+            <div class="row"><div class="rl hint-row" data-i18n="hiddenIntro">A stronger cut than a Hide rule: entities whose metadata contains a pattern (or matches a <code>*</code>/<code>?</code> glob) are removed <i>everywhere</i> &mdash; overlay, entity list, and navigation &mdash; before the display rules even run.</div></div>
             <div id="hideList" class="controls" style="margin:8px 0 14px"></div>
             <div class="controls" style="margin:0">
               <input type="search" id="hidePattern" placeholder="pattern or glob to hide (e.g. AbyssCrack, *Daemon*)">
@@ -433,7 +433,7 @@ internal static class DashboardHtml
         <div class="panel-grid">
           <div class="card" style="grid-column:1/-1">
             <h3>Landmarks <span class="tag">&middot; curated map labels &mdash; view, fix, share</span></h3>
-            <div class="row"><div class="rl hint-row">The built-in &ldquo;known&rdquo; map features (boss arenas, exits, loot, waypoints&hellip;), labelled per area. Rename a wrong label, add your own, or hide a bad entry. <b>Export</b> a corrected list to share or submit for baking into a release; <b>Import</b> to load one. (For how a tile <i>draws</i> — icon/color/hide — use a Tile rule on the Rules tab; this is just the labels.)</div></div>
+            <div class="row"><div class="rl hint-row" data-i18n="lmIntro">The built-in &ldquo;known&rdquo; map features (boss arenas, exits, loot, waypoints&hellip;), labelled per area. Rename a wrong label, add your own, or hide a bad entry. <b>Export</b> a corrected list to share or submit for baking into a release; <b>Import</b> to load one. (For how a tile <i>draws</i> — icon/color/hide — use a Tile rule on the Rules tab; this is just the labels.)</div></div>
             <div class="controls" style="margin:6px 0 12px">
               <input type="search" id="lmSearch" placeholder="filter by area / tile / label…">
               <button class="chip on" id="lmAreaOnly">This area only</button>
@@ -466,7 +466,7 @@ internal static class DashboardHtml
             </h3>
 
             <!-- help popover (collapsed by default) -->
-            <div id="atlasHelpBox" hidden class="hint-row" style="margin:0 0 10px;padding:9px 11px;border:1px solid var(--line);border-radius:6px;line-height:1.6">
+            <div id="atlasHelpBox" hidden class="hint-row" data-i18n="atlasHelp" style="margin:0 0 10px;padding:9px 11px;border:1px solid var(--line);border-radius:6px;line-height:1.6">
               Open the Atlas in-game, then <b>Refresh</b>. Each row is a map type or rolled content read from memory.
               Per row toggle <b>&#9745; Highlight</b> (ring it in-game), <b style="color:#3ddc97">&#8674; Nav</b> (draw a route to it),
               <b style="color:#e0b341">&#10148; Arrow</b> (edge pointer when off-screen) &mdash; independent. Click any column header to sort.
@@ -530,6 +530,11 @@ internal static class DashboardHtml
         <div class="panel-grid">
           <div class="card">
             <h3>Radar Display</h3>
+            <div class="row"><div class="rl">Language<small>dashboard, overlay &amp; game names &mdash; English or 繁體中文 (reloads this page)</small></div>
+              <select class="numin selin" id="langSel" data-set="language">
+                <option value="en">English</option>
+                <option value="zh-TW">繁體中文</option>
+              </select></div>
             <div class="row"><div class="rl">Show terrain<small>walkable-terrain bitmap</small></div>
               <label class="sw"><input type="checkbox" data-set="showTerrain"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Show player blip<small>blue dot marking your own position</small></div>
@@ -547,7 +552,7 @@ internal static class DashboardHtml
           </div>
           <div class="card">
             <h3>Monster HP Bars <span class="tag">&middot; by rarity</span></h3>
-            <div class="row"><div class="rl hint-row">Toggle the bar on/off per rarity with the <b>On</b> checkbox &mdash; uncheck all to disable HP bars entirely, or leave only the rarities you want. The rest sets the bar <i>geometry</i> per rarity.</div></div>
+            <div class="row"><div class="rl hint-row" data-i18n="hpIntro">Toggle the bar on/off per rarity with the <b>On</b> checkbox &mdash; uncheck all to disable HP bars entirely, or leave only the rarities you want. The rest sets the bar <i>geometry</i> per rarity.</div></div>
             <div class="hpgrid">
               <span class="hph">On</span><span class="hph">Rarity</span><span class="hph">Width</span><span class="hph">Border</span><span class="hph">Thick</span>
               <input type="checkbox" data-set="hpBarNormal">
@@ -633,12 +638,35 @@ internal static class DashboardHtml
           <!-- Shared pricing config: applies to BOTH the ground overlay and the hover chip. -->
           <div class="card" style="grid-column:1/-1">
             <h3>General Pricing <span class="tag">&middot; poe.ninja</span></h3>
-            <div class="row"><div class="rl hint-row">These apply to <b>everything priced</b> below &mdash; ground loot, hover, monolith &amp; ritual rewards. Prices come from poe.ninja for the detected league.</div></div>
+            <div class="row"><div class="rl hint-row" data-i18n="pricingIntro">These apply to <b>everything priced</b> below &mdash; ground loot, hover, monolith &amp; ritual rewards. Prices come from poe.ninja for the detected league.</div></div>
             <div class="row"><div class="rl">Price league<small>leave blank to auto-detect your league (HC/SC/Standard) from the game</small></div>
               <input class="numin" type="text" id="giLeague" data-gi="league" placeholder="auto-detect" style="width:200px"></div>
-            <div class="row"><div class="rl">Low-listing warning<small>flag a price backed by fewer than N live listings with a &ldquo;?&rdquo; (possible mislisting). 0 = never flag</small></div>
-              <input class="numin" type="number" step="1" min="0" data-gi="minQuantity"></div>
+            <div class="row"><div class="rl">Thin market warning<small>fewer than N for sale or recently traded: add a &ldquo;?&rdquo; and don&rsquo;t highlight the price. 0 = never</small></div>
+              <input class="numin" type="number" step="1" min="0" data-gi="minSupply"></div>
             <div class="row"><div class="rl hint-row">Pricing status: <span id="priceStatus" style="color:var(--ink-dim)">&mdash;</span></div></div>
+          </div>
+
+          <!-- Popular builds behind the "Worth keeping" verdict on magic/rare gear. -->
+          <div class="card" style="grid-column:1/-1">
+            <h3>Popular Builds <span class="tag">&middot; MetaBot.GG</span></h3>
+            <div class="row"><div class="rl">What current builds want on gear<small>decides &ldquo;Worth keeping&rdquo; on magic and rare items you haven&rsquo;t price-checked</small></div>
+              <button class="addbtn" id="bgUpdate" style="width:auto;margin:0;padding:9px 16px">Update builds</button></div>
+            <div class="row"><div class="rl hint-row"><span id="bgState">&mdash;</span> <span id="bgWhen" data-noi18n-text></span></div></div>
+            <div class="chips" id="bgList"></div>
+            <div class="row"><div class="rl hint-row"><span>Build guides and ladder shares from</span> <a id="bgSource" href="https://metabot.gg/en/path-of-exile-2/builds" target="_blank" rel="noopener" style="color:var(--gold)">MetaBot.GG</a></div></div>
+          </div>
+
+          <!-- What the user's own Exiled-Exchange-2 checks say about mod combinations. -->
+          <div class="card" style="grid-column:1/-1">
+            <h3>Most Valuable Mod Combinations <span class="tag">&middot; from your price checks</span></h3>
+            <div class="row"><div class="rl">Price checks expire after (days)<small>confidence is high for a day, medium for the next, then low until it expires</small></div>
+              <input class="numin" type="number" step="1" min="1" max="90" id="ttlDays"></div>
+            <div class="row"><div class="rl">Worth keeping from<small>magic and rare items priced below this are never marked worth keeping, whatever their mods</small></div>
+              <span style="display:flex;gap:6px"><input class="numin" type="number" step="0.5" min="0.1" id="keepBar" style="width:80px">
+              <select class="numin selin" id="keepUnit"><option value="chaos">Chaos</option><option value="ex">Exalted</option></select></span></div>
+            <div class="row"><div class="rl hint-row"><span>Checked items in use:</span> <span id="lcItems" data-noi18n-text>0</span></div></div>
+            <div id="lcList"></div>
+            <div class="row"><div class="rl hint-row">A combination appears once 3 checked items of the same kind share it. Mods of the same tier count as equal.</div></div>
           </div>
 
           <!-- Ground loot value labels. -->
@@ -670,6 +698,8 @@ internal static class DashboardHtml
               <input class="numin" type="number" step="0.1" min="0" data-gi="currencyMinEx"></div>
             <div class="row"><div class="rl">Other min<small>runes / essences / fragments / … (Ex)</small></div>
               <input class="numin" type="number" step="0.1" min="0" data-gi="otherMinEx"></div>
+            <div class="row"><div class="rl">Ritual altar min<small>hide prices under this in the ritual reward window (Ex), 0 = show all</small></div>
+              <input class="numin" type="number" step="0.1" min="0" data-gi="ritualMinEx"></div>
             <div class="row"><div class="rl">Highlight threshold<small>border/emphasis at or above this value (Ex)</small></div>
               <input class="numin" type="number" step="1" min="0" data-gi="highlightMinEx"></div>
             <div class="row"><div class="rl hint-row">Unidentified uniques reveal their NAME + value; everything else (identified uniques, currency, runes, essences, …) shows the value only.</div></div>
@@ -722,6 +752,51 @@ internal static class DashboardHtml
 <script>
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
+
+/* ── i18n: English is the source; for zh-TW the table from /api/i18n (Localization/zh-TW.json + atlas
+   names) is applied to every text node / title / placeholder, including ones rendered later (a
+   MutationObserver re-applies it). Paragraphs with markup are swapped whole via data-i18n keys. Values
+   inside inputs (rule names, labels — user data) are never touched. ── */
+let I18N={lang:'en',text:{},html:{},game:{},patterns:[]};
+const _ws=s=>s.replace(/\s+/g,' ').trim();
+function T(s){
+  if(I18N.lang==='en'||s==null) return s;
+  const str=String(s), k=_ws(str); if(!k) return str;
+  let v=I18N.text[k]; if(v==null) v=I18N.game[k];
+  if(v==null) for(const [rx,rep] of I18N.patterns){ if(rx.test(k)){ v=k.replace(rx,rep); break; } }
+  if(v==null) return str;
+  const lead=str.match(/^\s*/)[0], trail=str.match(/\s*$/)[0];
+  return lead+v+trail;
+}
+function i18nNode(n){
+  if(n.nodeType===3){
+    const p=n.parentNode; if(!p||/^(SCRIPT|STYLE|TEXTAREA)$/.test(p.nodeName)||p.closest('[data-noi18n-text]')) return;
+    const v=T(n.nodeValue); if(v!==n.nodeValue) n.nodeValue=v; return;
+  }
+  if(n.nodeType!==1||/^(SCRIPT|STYLE|TEXTAREA)$/.test(n.nodeName)) return;
+  if(n.dataset&&n.dataset.i18n&&I18N.html[n.dataset.i18n]!=null){ if(!n._i18n){ n._i18n=1; n.innerHTML=I18N.html[n.dataset.i18n]; } return; }
+  for(const a of ['title','placeholder']){ const o=n.getAttribute&&n.getAttribute(a); if(o){ const v=T(o); if(v!==o) n.setAttribute(a,v); } }
+  for(const c of n.childNodes) i18nNode(c);
+}
+async function initI18n(){
+  try{
+    const r=await getJSON('/api/i18n');
+    if(r&&r.lang&&r.lang!=='en'){
+      I18N={lang:r.lang,text:{},html:(r.ui&&r.ui.html)||{},game:r.game||{},
+            patterns:((r.ui&&r.ui.patterns)||[]).map(([p,x])=>[new RegExp(p),x])};
+      for(const [k,v] of Object.entries((r.ui&&r.ui.text)||{})) I18N.text[_ws(k)]=v;
+      document.documentElement.lang=r.lang;
+      document.title=T('POE2Radar — Console');
+      i18nNode(document.body);
+      new MutationObserver(ms=>{ for(const m of ms){
+        if(m.type==='characterData') i18nNode(m.target);
+        else if(m.type==='attributes') i18nNode(m.target);
+        else m.addedNodes.forEach(i18nNode);
+      }}).observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['title','placeholder']});
+    }
+  }catch(e){}
+}
+
 let state=null, zone=null;
 let activeTab='filters';
 let atlasData=null, atlasView='region', atlasSel=new Set(), atlasHl=null, atlasNav=null, atlasArrow=null, atlasHlSelOnly=false, atlasGroup='all';
@@ -732,7 +807,7 @@ $$('.tab').forEach(t=>t.onclick=()=>{
   $$('.tab').forEach(x=>x.classList.toggle('on',x===t));
   $$('.view').forEach(v=>v.hidden = v.dataset.view!==activeTab);
   if(activeTab==='settings') loadSettings();
-  if(activeTab==='value'){ loadSettings(); pollPrices(); }
+  if(activeTab==='value'){ loadSettings(); pollPrices(); pollBuilds(); pollLearned(); }
   if(activeTab==='filters') loadFilters();
   if(activeTab==='landmarks') loadLandmarks();
   if(activeTab==='atlas'){ if(!atlasData) loadAtlas(); else renderAtlas(); }
@@ -740,7 +815,7 @@ $$('.tab').forEach(t=>t.onclick=()=>{
 
 /* ── polling (left rail vitals/zone/census) ── */
 async function getJSON(u){ const r=await fetch(u,{cache:'no-store'}); if(!r.ok) throw 0; return r.json(); }
-function setConn(live){ $('#conn').classList.toggle('live',live); $('#connTxt').textContent = live?'live':'offline'; }
+function setConn(live){ $('#conn').classList.toggle('live',live); $('#connTxt').textContent = T(live?'live':'offline'); }
 
 async function tick(){
   try{
@@ -748,7 +823,7 @@ async function tick(){
     setConn(true);
     try{ zone = await getJSON('/api/zone'); }catch(e){ zone=null; }
     renderState();
-    if(activeTab==='value') pollPrices();   // keep the league/status live (prices load a few s after launch)
+    if(activeTab==='value'){ pollPrices(); pollLearned(); }   // keep the league/status live (prices load a few s after launch)
   }catch(e){ setConn(false); }
 }
 
@@ -829,6 +904,63 @@ async function pollPrices(){
         ? `${p.league||'?'} — ${p.count||0} items loaded`
         : (p.status||'loading…');
       st.style.color = p.loaded ? 'var(--good, #3ddc97)' : 'var(--ink-dim)';
+    }
+  }catch(e){}
+}
+/* ── popular builds: status, update button, and a link to each source guide (required attribution) ── */
+let bgTimer=null, bgKey='';
+function renderBuilds(b){
+  const btn=$('#bgUpdate'), st=$('#bgState'), wh=$('#bgWhen'), list=$('#bgList'); if(!btn) return;
+  btn.disabled=b.busy;
+  st.textContent = b.busy ? 'Updating…' : b.error ? b.error : b.fetchedUtc ? 'Updated' : 'Using the builds that came with this version (2026-12-14)';
+  st.style.color = b.error ? 'var(--blood-bright)' : '';
+  wh.textContent = b.busy ? (b.total ? `${b.done}/${b.total}` : '') : b.fetchedUtc ? new Date(b.fetchedUtc).toLocaleString() : '';
+  const key=JSON.stringify(b.guides); if(key!==bgKey){
+    bgKey=key; list.textContent='';
+    for(const g of b.guides){
+      if(!/^https:\/\/metabot\.gg\//.test(g.url)) continue;
+      const a=document.createElement('a'); a.className='chip on'; a.href=g.url; a.target='_blank'; a.rel='noopener'; a.style.textDecoration='none';
+      const n=document.createElement('span'); n.textContent=g.name; a.append(n);
+      if(g.share!=null) a.append(` ${g.share}%`);
+      list.append(a);
+    }
+  }
+  clearTimeout(bgTimer); if(b.busy) bgTimer=setTimeout(pollBuilds,1000);
+}
+async function pollBuilds(){ try{ renderBuilds(await getJSON('/api/builds')); }catch(e){} }
+$('#bgUpdate').onclick=async()=>{
+  try{ const r=await fetch('/api/builds',{method:'POST'}); if(r.ok) renderBuilds(await r.json()); }catch(e){}
+};
+/* ── mod combinations learned from price checks ── */
+$('#ttlDays').onchange=e=>{ const v=Math.round(parseFloat(e.target.value)); if(v>=1&&v<=90&&gi){ gi.rares=gi.rares||{}; gi.rares.priceTtlDays=v; saveGround(); } };
+function saveKeepBar(){
+  const v=parseFloat($('#keepBar').value); if(!(v>0)||!gi) return;
+  gi.rares=gi.rares||{};
+  if($('#keepUnit').value==='chaos'){ gi.rares.minKeepChaos=v; } else { gi.rares.minKeepChaos=0; gi.rares.minKeepEx=v; }
+  saveGround();
+}
+$('#keepBar').onchange=saveKeepBar; $('#keepUnit').onchange=saveKeepBar;
+let lcKey='';
+async function pollLearned(){
+  try{
+    const l=await getJSON('/api/learned'); const t=$('#ttlDays');
+    if(gi&&gi.rares&&document.activeElement!==t) t.value=gi.rares.priceTtlDays;
+    const kb=$('#keepBar'), ku=$('#keepUnit');
+    if(gi&&gi.rares&&document.activeElement!==kb&&document.activeElement!==ku){
+      const c=gi.rares.minKeepChaos>0; ku.value=c?'chaos':'ex'; kb.value=c?gi.rares.minKeepChaos:gi.rares.minKeepEx;
+    }
+    $('#lcItems').textContent=l.items;
+    const key=JSON.stringify(l.slots); if(key===lcKey) return; lcKey=key;
+    const box=$('#lcList'); box.textContent='';
+    const el=(tag,txt,css)=>{ const n=document.createElement(tag); n.textContent=txt; if(css) n.style.cssText=css; return n; };
+    for(const s of l.slots){
+      box.append(el('div',s.slot.replace(/([a-z])([A-Z])/g,'$1 $2'),'margin:10px 0 2px;color:var(--gold)'));
+      for(const c of s.combos){
+        const row=el('div','','display:flex;gap:12px;padding:3px 0;flex-wrap:wrap');
+        row.append(el('span',`${c.mods}  (${c.tiers})`,'flex:1;min-width:220px'),el('span','~'+c.price,'color:var(--gold-bright)'),
+                   el('span',`${c.low} – ${c.high} · ×${c.count}`,'color:var(--ink-dim)'),el('span',c.confidence,'color:var(--ink-dim)'));
+        box.append(row);
+      }
     }
   }catch(e){}
 }
@@ -1078,7 +1210,7 @@ const DR_SELECTS=[['rarity','Rarity',['Normal','Magic','Rare','Unique']],['react
 async function saveDrules(){ try{ await fetch('/api/display-rules',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({rules:drules})}); flashF(); }catch(e){} }
 async function loadDrules(){ try{ const r=await getJSON('/api/display-rules'); drules=r.rules||[]; }catch(e){ drules=[]; } renderDrules(); }
 function drSel(f,l,o,cur){ return `<label class="drsel">${l}<select class="dr-cond" data-f="${f}"><option value=""${!cur?' selected':''}>any</option>`
-  +o.map(x=>`<option${cur===x?' selected':''}>${x}</option>`).join('')+`</select></label>`; }
+  +o.map(x=>`<option value="${x}"${cur===x?' selected':''}>${x}</option>`).join('')+`</select></label>`; }
 /* Concise matcher→action summary shown on the collapsed row so the list stays scannable. */
 function drSummary(r){
   const p=[];
@@ -1510,7 +1642,7 @@ function renderAtlasNodes(d, f){
       +'<span class="amono">('+n.x+','+n.y+')</span></div>';
   }).join('');
   $('#atlasList').innerHTML=head+body
-    +'<div class="hint-row" style="margin-top:10px"><b>Click a node row to highlight it in-game</b> (drives the overlay’s atlas highlight — use it to confirm positions / calibrate). Click again to deselect. Showing '+Math.min(list.length,1200)+' of '+list.length+' nodes.</div>';
+    +'<div class="hint-row" style="margin-top:10px">'+(I18N.html.atlasNodeHint||'<b>Click a node row to highlight it in-game</b> (drives the overlay’s atlas highlight — use it to confirm positions / calibrate). Click again to deselect.')+' '+Math.min(list.length,1200)+' / '+list.length+'</div>';
   $$('#atlasList .nrow[data-el]').forEach(row=>row.onclick=()=>{
     const el=row.dataset.el;
     if(atlasSel.has(el)) atlasSel.delete(el); else atlasSel.add(el);
@@ -1538,15 +1670,15 @@ function renderState(){
   $('#kAreaName').textContent=areaName||s.areaCode||'—';
   $('#kArea').textContent=s.areaCode||'—';
   const act=s.areaAct||0;
-  $('#kAlvl').textContent=(act?'Act '+act+' · ':'')+(s.areaLevel?('lvl '+s.areaLevel):'—');
-  $('#kMap').textContent=s.mapVisible?'yes':'no';
-  $('#kFlask').textContent=(s.autoFlask?'on':'off')+(s.flask?' · '+s.flask:'');
-  const fs=$('#flaskState'); if(fs) fs.textContent=(s.autoFlask?'ON':'OFF')+(s.flask?' · '+s.flask:'');
+  $('#kAlvl').textContent=(act?T('Act '+act)+' · ':'')+(s.areaLevel?T('lvl '+s.areaLevel):'—');
+  $('#kMap').textContent=T(s.mapVisible?'yes':'no');
+  $('#kFlask').textContent=T(s.autoFlask?'on':'off')+(s.flask?' · '+T(s.flask):'');
+  const fs=$('#flaskState'); if(fs) fs.textContent=T(s.autoFlask?'ON':'OFF')+(s.flask?' · '+T(s.flask):'');
   $('#cEnt').textContent=s.entityCount||0;
   $('#cPoi').textContent=s.poiCount||0;
   $('#cMon').textContent=(s.counts&&s.counts.Monster)||0;
   $('#cLm').textContent=s.landmarkCount||0;
-  $('#areaChip').innerHTML = (areaName||s.areaCode||'—') + ' <b>·</b> ' + (s.inGame?'in game':'town/menu');
+  $('#areaChip').innerHTML = esc(areaName||s.areaCode||'—') + ' <b>·</b> ' + T(s.inGame?'in game':'town/menu');
 
   // Runeshape monoliths (from /state): each monolith's value-tier header (best ex · anchor · N holes)
   // with its priced reward rows. Sorted server-side by value; hidden when the area has none.
@@ -1586,9 +1718,13 @@ async function checkVersion(){
 }
 
 wireSettings(); wireHpBars(); wireTerrain(); wireGround(); wireHover(); wireMono(); wireExchange();
-loadIcons().then(()=>{ loadSettings(); loadFilters(); }); // Rules is the default tab
-tick(); setInterval(tick, 1000);
-checkVersion();
+// Language switch: persist, then reload so every view re-renders in the new language.
+$('#langSel').onchange=async e=>{ await saveSetting('language', e.target.value); location.reload(); };
+initI18n().then(()=>{
+  loadIcons().then(()=>{ loadSettings(); loadFilters(); }); // Rules is the default tab
+  tick(); setInterval(tick, 1000);
+  checkVersion();
+});
 </script>
 </body>
 </html>

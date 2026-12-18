@@ -1,6 +1,8 @@
+using System.Runtime.InteropServices;
 using POE2Radar.Core;
 using POE2Radar.Overlay;
 
+ConsoleQuickEdit.Disable();
 Console.WriteLine("POE2Radar — map/radar overlay");
 Console.WriteLine("=============================");
 
@@ -36,3 +38,26 @@ app.Run();
 
 Console.WriteLine("Done.");
 return 0;
+
+/// <summary>A click in the console window starts a QuickEdit text selection, which blocks every
+/// Console.WriteLine until it's cleared — freezing the render and world threads (radar stops, /state
+/// shows inGame=false, fps=0). Turn QuickEdit off so a stray click can't hang the overlay.</summary>
+static partial class ConsoleQuickEdit
+{
+    private const int StdInputHandle = -10;
+    private const uint EnableQuickEditMode = 0x0040;
+    private const uint EnableExtendedFlags = 0x0080;
+
+    [LibraryImport("kernel32.dll")] private static partial nint GetStdHandle(int nStdHandle);
+    [LibraryImport("kernel32.dll")] [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetConsoleMode(nint hConsoleHandle, out uint lpMode);
+    [LibraryImport("kernel32.dll")] [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetConsoleMode(nint hConsoleHandle, uint dwMode);
+
+    public static void Disable()
+    {
+        var handle = GetStdHandle(StdInputHandle);
+        if (handle == 0 || handle == -1 || !GetConsoleMode(handle, out var mode)) return;
+        SetConsoleMode(handle, (mode & ~EnableQuickEditMode) | EnableExtendedFlags);
+    }
+}

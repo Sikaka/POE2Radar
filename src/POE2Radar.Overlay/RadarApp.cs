@@ -5,6 +5,7 @@ using POE2Radar.Core;
 using POE2Radar.Core.Game;
 using POE2Radar.Overlay.Config;
 using POE2Radar.Overlay.Input;
+using POE2Radar.Overlay.Localization;
 using POE2Radar.Overlay.Native;
 using POE2Radar.Overlay.Navigation;
 using POE2Radar.Overlay.Web;
@@ -35,6 +36,7 @@ public sealed class RadarApp : IDisposable
     private readonly Poe2Live _liveApi;           // HTTP/API thread
     private readonly Poe2Atlas _atlas;
     private readonly Poe2Runeforge _runeforge;    // world thread (reads the rune-crafting reward panel)
+    private readonly Pricing.BuildGuides _buildGuides;   // popular builds for the rare verdicts (dashboard button)
     private readonly Poe2CurrencyExchange _exchange; // world thread (reads the currency-exchange order book)
     private readonly OverlayWindow _window;
     private readonly OverlayRenderer _renderer;
@@ -98,9 +100,10 @@ public sealed class RadarApp : IDisposable
 
     // ── Ritual tribute-shop priced-reward labels: same lock-free published-record idiom. Built on the world
     //    thread (read the 5 reward tiles' item entities + price each), drawn by the render thread on each tile.
-    private sealed record RitualRender(bool Open, IReadOnlyList<RitualLabel> Labels)
+    //    Tiles = every offered reward's rect, priced or not (hover test, see VisibleRitualLabels).
+    private sealed record RitualRender(bool Open, IReadOnlyList<RitualLabel> Labels, IReadOnlyList<(float X, float Y, float W, float H)> Tiles)
     {
-        public static readonly RitualRender Closed = new(false, Array.Empty<RitualLabel>());
+        public static readonly RitualRender Closed = new(false, Array.Empty<RitualLabel>(), Array.Empty<(float, float, float, float)>());
     }
     private volatile RitualRender _ritualRender = RitualRender.Closed;
 
@@ -108,23 +111,27 @@ public sealed class RadarApp : IDisposable
     //    priced item by name, and publishes a spec per match (the tag's UiElement address + value). The
     //    RENDER thread re-reads each element's LIVE screen rect (game-computed → smooth) and draws on it.
     //    Same lock-free published-record idiom as the runeforge/HP-bar pipelines. ──
-    private readonly record struct LootTagSpec(nint El, string TagText, string Value, bool Highlight);
+    private readonly record struct LootTagSpec(nint El, string TagText, string Value, bool Highlight, PriceTier Tier = PriceTier.None);
     private sealed record LootTagRender(IReadOnlyList<LootTagSpec> Specs)
     {
         public static readonly LootTagRender Empty = new(Array.Empty<LootTagSpec>());
     }
     private volatile LootTagRender _lootTags = LootTagRender.Empty;
+    // Every loot tag on screen, priced or not, so our labels can keep clear of them (same idiom).
+    private volatile IReadOnlyList<(nint El, string Text, string Full)> _groundTags = Array.Empty<(nint, string, string)>();
+    private readonly List<GroundTag> _groundTagFrame = new();    // render-thread scratch (rebuilt per frame)
     private DateTime _nextLootScanUtc = DateTime.MinValue;        // world-thread scan throttle
     private const int LootScanThrottleMs = 200;                  // re-scan the UI tree ~5×/s (cheap, pruned)
     private readonly List<LootTagLabel> _lootTagFrame = new();   // render-thread scratch (rebuilt per frame)
 
     // ── Hover price: the item under the cursor in an item UI (inventory/stash/vendor). Scanned at world
-    //    rate (cursor-in-rect walk → +0x4F8 item → price + the item SLOT rect), published as a spec the
+    //    rate (cursor-in-rect walk → +0x4E0 item → price + the item SLOT rect), published as a spec the
     //    render thread draws as a value chip anchored to the item icon. Stacks get two lines: the stack
     //    TOTAL (Text) and the per-unit breakdown (Sub); Sub is empty for singles. ──
     private readonly record struct HoverPriceSpec(float BoxX, float BoxY, float BoxW, float BoxH,
-        string Text, string Sub, bool Highlight);
+        string Text, string Sub, bool Highlight, PriceTier Tier = PriceTier.None);
     private sealed record HoverPriceRender(HoverPriceSpec Spec);  // reference wrapper (nullable struct can't be volatile)
+    private readonly Pricing.PriceCheckHistory _priceChecks;     // rare prices learned from EE2 checks (world thread)
     private volatile HoverPriceRender? _hoverPrice;               // null = nothing priced under the cursor
     private DateTime _nextHoverScanUtc = DateTime.MinValue;
     private const int HoverScanThrottleMs = 120;                 // ~8×/s (pruned visible-tree walk)
@@ -175,7 +182,7 @@ public sealed class RadarApp : IDisposable
     // live world position is re-read every RENDER frame into _itemFrame so the label tracks smoothly
     // (dropped items bob, so a 30 Hz-sampled position aliases/jitters when projected at render rate —
     // same reason HP bars re-read per frame).
-    private readonly record struct ItemLabelSpec(nint Render, string Name, string Value, bool Highlight, bool ShowName);
+    private readonly record struct ItemLabelSpec(nint Render, string Name, string Value, bool Highlight, bool ShowName, string TagText, PriceTier Tier = PriceTier.None);
     private readonly List<ItemLabel> _itemFrame = new();   // render-thread scratch (rebuilt per frame)
     private IReadOnlyList<Poe2Live.Landmark> _landmarks = Array.Empty<Poe2Live.Landmark>(); // world only
     private Poe2Live.TerrainData? _terrain;                 // world only
@@ -285,6 +292,7 @@ public sealed class RadarApp : IDisposable
         _process = process;
         _reader = reader;
         _settings = RadarSettings.Load();
+        GameLocale.Language = _settings.Language;   // display language for game names + UI (before the tray/HUD exist)
         _inputEnabled = inputEnabled;
         _autoFlask = inputEnabled && _settings.AutoFlaskEnabled;
         Console.WriteLine($"Settings: {RadarSettings.FilePath}");
@@ -305,6 +313,11 @@ public sealed class RadarApp : IDisposable
         // Clicking a legend row toggles that landmark in the path selection. Purely local UI — the
         // click lands on our own overlay window (never forwarded to the game). See UpdateClickThrough.
         _window.OnClientClick = OnOverlayClick;
+        _priceChecks = new Pricing.PriceCheckHistory(Path.Combine(ConfigDir, "price_checks.ndjson"),
+            Pricing.PriceCheckHistory.DefaultEe2Path, name => _priceBook!.TryByName(name)?.Exalted);
+        _buildGuides = new Pricing.BuildGuides(Path.Combine(ConfigDir, "build_guides.json"));
+        _buildGuides.Changed += Pricing.RareItemScorer.UseGuides;
+        _buildGuides.Load();
         _hidden = new HiddenEntities(Path.Combine(ConfigDir, "hidden_entities.json"));
         _watched = new WatchedEntities(Path.Combine(ConfigDir, "watched_entities.json"));
         _landmarkPatterns = new LandmarkPatterns(Path.Combine(ConfigDir, "landmark_patterns.json"));
@@ -323,13 +336,6 @@ public sealed class RadarApp : IDisposable
             _displayRules.Replace(DisplayRules.BuildDefault(
                 _settings.Styles, _settings.ShowMonsters, _watched.All));
             Console.WriteLine($"Display rules: seeded {_displayRules.Count} from legacy config (first run).");
-        }
-        // Suspend pre-1.0 reward predictions once. The dashboard can opt back in independently.
-        if (!_settings.ExpeditionPricingResetV1)
-        {
-            _settings.Monoliths.Enabled = false;
-            _settings.ExpeditionPricingResetV1 = true;
-            _settings.Save();
         }
         if (!_settings.SupplyEstimateRuleSeeded)
         {
@@ -440,6 +446,40 @@ public sealed class RadarApp : IDisposable
             }
             _settings.AbyssRuleSeeded = true; _settings.Save();
         }
+        // One-time: show abyss locations — a small dot per unopened crack segment, a labelled marker per open
+        // pit (finished ones are dropped by "Hide completed encounters"). Lifts the old default that hid the
+        // cracks, and renames the stock "Abyss Crack" rule, which really marks the "Jump In" entrance.
+        if (!_settings.AbyssLocationsSeeded)
+        {
+            _hidden.Remove("AbyssCrack");
+            var rules = _displayRules.All.ToList();
+            foreach (var r in rules)
+                if (r.Name == "Abyss Crack" && r.Match.Contains("AbyssJumpInteractable"))
+                {
+                    r.Name = "Abyss Entrance";
+                    if (r.Label == "Abyss Crack") r.Label = "Abyss Entrance";
+                }
+            // After the state hides, before anything that could claim them (e.g. "Point of Interest").
+            var at = rules.FindLastIndex(r => r.Hide) + 1;
+            void Seed(DisplayRule rule) { if (!rules.Any(r => r.Name == rule.Name)) rules.Insert(at++, rule); }
+            Seed(new DisplayRule { Name = "Abyss Pit", Match = new() { "Abyss/AbyssFinalNodeBase" }, Encounter = "Active", Shape = "Diamond", Color = "#5CFF8A", Size = 6f, Label = "Abyss Pit" });
+            Seed(new DisplayRule { Name = "Abyss Crack", Match = new() { "Abyss/AbyssCrack" }, Encounter = "Active", Shape = "Circle", Color = "#5CFF8A", Opacity = 0.8f, Size = 2.2f });
+            _displayRules.Replace(rules);
+            _settings.AbyssLocationsSeeded = true; _settings.Save();
+            Console.WriteLine("Display rules: seeded abyss crack/pit locations.");
+        }
+        // One-time: the way down to the Abyssal Depths is an AbyssSubAreaTransition, which the stock rule missed.
+        if (!_settings.AbyssEntranceSeeded)
+        {
+            const string entrance = "AbyssSubAreaTransition";
+            var rules = _displayRules.All.ToList();
+            var rule = rules.Find(r => r.Name == "Abyss Entrance");
+            if (rule == null)
+                rules.Insert(rules.FindLastIndex(r => r.Hide) + 1, new DisplayRule { Name = "Abyss Entrance", Match = new() { entrance }, Shape = "Exclamation", Color = "#33CCCC", Size = 7f, Label = "Abyss Entrance" });
+            else if (!rule.Match.Contains(entrance)) rule.Match.Add(entrance);
+            _displayRules.Replace(rules);
+            _settings.AbyssEntranceSeeded = true; _settings.Save();
+        }
         // One-time: fold the built-in tracked-tile rules (WaygateDevice waygate, …) into existing configs.
         // Fresh configs already get these via DisplayRules.BuildDefault; this covers configs that predate them.
         // Additive + name-guarded so it never duplicates a rule and a user's deletion of one sticks.
@@ -521,7 +561,7 @@ public sealed class RadarApp : IDisposable
             {
                 ["Waypoint"] = "MapPin", ["Checkpoint"] = "Flag", ["Entrance"] = "Stairs", ["Stash"] = "Chest",
                 ["Portal"] = "Portal", ["Town Portal"] = "Portal", ["Quest Chest"] = "Chest", ["Quest Object"] = "Exclamation",
-                ["Quest Marker"] = "Exclamation", ["Reforging Bench"] = "Coin", ["Crafting Bench"] = "Coin", ["Abyss Crack"] = "Exclamation",
+                ["Quest Marker"] = "Exclamation", ["Reforging Bench"] = "Coin", ["Crafting Bench"] = "Coin", ["Abyss Crack"] = "Exclamation", ["Abyss Entrance"] = "Exclamation",
             };
             foreach (var r in rules)
                 if (string.Equals(r.Shape, "Diamond", StringComparison.OrdinalIgnoreCase) && poiIcons.TryGetValue(r.Name, out var ic))
@@ -604,7 +644,7 @@ public sealed class RadarApp : IDisposable
         Console.WriteLine($"Hidden entities: {_hidden.Count} pattern(s); display rules: {_displayRules.Count}; known mods: {_modCatalog.Count}");
         _api = new ApiServer(() => _state, _settings, GetNavSelection, ToggleNavTarget, ClearNavSelection,
                              _hidden, _displayRules, _landmarkStore, CurrentTilePaths, () => _modCatalog.All, PricesJson, AtlasJson, SetAtlasSelection,
-                             SetAtlasHighlight, VersionJson, _settings.ApiPort);
+                             SetAtlasHighlight, VersionJson, _settings.ApiPort, _buildGuides, LearnedPricesJson);
         try { _api.Start(); Console.WriteLine($"API on http://localhost:{_settings.ApiPort} (dashboard at /)"); }
         catch (Exception ex) { Console.Error.WriteLine($"API server disabled: {ex.Message}"); }
         Console.WriteLine("Hotkeys: F6=add nearest path target  F7=clear path targets  "
@@ -635,6 +675,22 @@ public sealed class RadarApp : IDisposable
         exPerChaos = _priceBook.ExPerChaos,
         lastFetchUtc = _priceBook.LastFetchUtc,
         status = _priceBook.Status,
+    };
+
+    /// <summary>API (/api/learned): the most valuable mod combinations found in the user's own price checks.</summary>
+    private object LearnedPricesJson() => new
+    {
+        items = _priceChecks.LiveItems,
+        slots = _priceChecks.Combos.GroupBy(c => c.Slot).Select(g => new
+        {
+            slot = g.Key,
+            combos = g.Select(c => new
+            {
+                mods = string.Join(" + ", c.Mods.Select(Pricing.RareItemScorer.FamilyText)), tiers = c.Band == 1 ? "T1–T2" : "T1–T4",
+                price = _priceBook.Format(c.Ex), low = _priceBook.Format(c.Low), high = _priceBook.Format(c.High), count = c.Count,
+                confidence = c.Confidence >= 0.6 ? "high confidence" : c.Confidence >= 0.3 ? "medium confidence" : "low confidence",
+            }),
+        }),
     };
 
     private object VersionJson()
@@ -778,8 +834,10 @@ public sealed class RadarApp : IDisposable
             // Show ONLY the value of the offer itself (full-stack value) — no "N×" count prefix, which
             // read confusingly next to the price (e.g. "2× greater chaos orbs" → just its value).
             var text = _priceBook.Format(totalEx);
-            // Value tier (absolute Exalted): ≥5 ex green, <0.5 ex dim red, else amber.
-            var color = totalEx >= 5.0 ? 0xFF66E066u : totalEx < 0.5 ? 0xFFE06666u : 0xFFE6C84Du;
+            // Currency-indexed 5-tier value color (Chaos & Divine scaled); thin-supply capped at Medium.
+            var thin = Thin(pr);
+            if (thin) text += " ?";
+            var color = TierPackedColor(ClassifyPriceTier(totalEx, text, thin));
             labels.Add(new RuneLabel(r.X, r.Y, r.W, r.H, text, color));
         }
         _runeRender = new RuneRender(labels.Count > 0, labels);
@@ -800,6 +858,12 @@ public sealed class RadarApp : IDisposable
             if (!ReferenceEquals(_exchangeRender, ExchangeRender.Closed)) _exchangeRender = ExchangeRender.Closed;
             return;
         }
+
+        // Learn the game's own market ratio for this pair: it overrides poe.ninja's (lagging) value in every
+        // price label (ground, hover, monolith rewards) for the next 12 h.
+        if (book.WantName is { } wantName && book.HaveName is { } haveName && book.MarketWant > 0 && book.MarketHave > 0
+            && _priceBook.IsLoaded)
+            _priceBook.ObserveMarket(wantName, haveName, book.MarketWant, book.MarketHave);
 
         var offered = ExchangeGuide.Ladder(book.Offered, reverse: false, 64);
         var wanted = ExchangeGuide.Ladder(book.Wanted, reverse: true, cfg.MaxRows);
@@ -822,7 +886,7 @@ public sealed class RadarApp : IDisposable
     /// <summary>Read the open ritual tribute shop (cheap when closed — gated on a shop-signature text element)
     /// and publish a priced value label per offered reward for the renderer to draw on each tile. Uniques
     /// price by 2D-art basename, everything else by base-type name (same rule as ground items). Shares the
-    /// ground-item pricing toggle + league + value floor. World thread.</summary>
+    /// ground-item pricing toggle + league; has its own value floor. World thread.</summary>
     private void UpdateRitualRewards(nint inGameState)
     {
         var cfg = _settings.GroundItems;   // shares the ground-item pricing toggle + league + thresholds
@@ -846,12 +910,30 @@ public sealed class RadarApp : IDisposable
                 ? _priceBook.TryByArt(r.Art)
                 : (r.Name is { Length: > 0 } nm ? _priceBook.TryByName(nm) : null);
             if (pr is not { } p) continue;                       // unknown reward → no label
+            if (p.Exalted < cfg.RitualMinEx) continue;           // below the user's altar floor
             var text = _priceBook.Format(p.Exalted);
-            // Value tier (absolute Exalted): ≥5 ex green, <0.5 ex dim red, else amber (same palette as runeforge).
-            var color = p.Exalted >= 5.0 ? 0xFF66E066u : p.Exalted < 0.5 ? 0xFFE06666u : 0xFFE6C84Du;
-            labels.Add(new RitualLabel(r.X, r.Y, r.W, r.H, text, color, p.Exalted >= cfg.HighlightMinEx));
+            // Currency-indexed 5-tier value color (Chaos & Divine scaled); thin-supply capped at Medium with " ?".
+            var thin = Thin(p);
+            if (thin) text += " ?";
+            var tier = ClassifyPriceTier(p.Exalted, text, thin);
+            var color = TierPackedColor(tier);
+            labels.Add(new RitualLabel(r.X, r.Y, r.W, r.H, text, color, p.Exalted >= cfg.HighlightMinEx && !thin, tier));
         }
-        _ritualRender = new RitualRender(labels.Count > 0, labels);
+        _ritualRender = new RitualRender(labels.Count > 0, labels, rewards.ConvertAll(r => (r.X, r.Y, r.W, r.H)));
+    }
+
+    /// <summary>The altar labels to draw this frame. While a reward is hovered the game opens its tooltip over the
+    /// neighbouring tiles (its tribute cost sits right next to the tile), and the tooltip's own rect can't be read
+    /// reliably, so only the hovered tile keeps its label. Render thread, so it follows the cursor at once.</summary>
+    private IReadOnlyList<RitualLabel>? VisibleRitualLabels(RitualRender rit)
+    {
+        if (!rit.Open) return null;
+        if (!OverlayNative.GetCursorPos(out var pt)) return rit.Labels;
+        var (cx, cy) = ScreenToClientPoint(pt);
+        foreach (var t in rit.Tiles)
+            if (cx >= t.X && cx < t.X + t.W && cy >= t.Y && cy < t.Y + t.H)
+                return rit.Labels.Where(l => l.X == t.X && l.Y == t.Y).ToList();
+        return rit.Labels;
     }
 
     /// <summary>Scan the visible UI tree for loot-tag text (world thread, THROTTLED + invisible-subtree
@@ -867,9 +949,11 @@ public sealed class RadarApp : IDisposable
         var cfg = _settings.GroundItems;
         var enabled = cfg.Categories is { Count: > 0 }
             ? new HashSet<string>(cfg.Categories, StringComparer.OrdinalIgnoreCase) : null;
-        if (!cfg.Enabled || !cfg.AnchorValuesToTags || !_priceBook.IsLoaded || enabled is null)
+        var priced = cfg.AnchorValuesToTags && _priceBook.IsLoaded && enabled is not null;
+        if (!cfg.Enabled)
         {
             if (!ReferenceEquals(_lootTags, LootTagRender.Empty)) _lootTags = LootTagRender.Empty;
+            if (_groundTags.Count > 0) _groundTags = Array.Empty<(nint, string, string)>();
             return;
         }
 
@@ -889,7 +973,8 @@ public sealed class RadarApp : IDisposable
         _nextLootScanUtc = now.AddMilliseconds(LootScanThrottleMs);
 
         var tags = _live.ScanLootLabels(inGameState);
-        if (tags.Count == 0)
+        _groundTags = tags;
+        if (tags.Count == 0 || !priced)
         {
             if (!ReferenceEquals(_lootTags, LootTagRender.Empty)) _lootTags = LootTagRender.Empty;
             return;
@@ -897,7 +982,7 @@ public sealed class RadarApp : IDisposable
 
         var specs = new List<LootTagSpec>();
         var seen = new HashSet<nint>();
-        foreach (var (el, text) in tags)
+        foreach (var (el, text, _) in tags)
         {
             if (!seen.Add(el)) continue;
             // The tag's text is the item name; stacks may read "5x Chaos Orb" — try the raw line, then the
@@ -905,13 +990,12 @@ public sealed class RadarApp : IDisposable
             var pr = _priceBook.TryByName(text) ?? _priceBook.TryByName(StripCount(text));
             if (pr is not { } p) continue;
             var group = CategoryGroup(p.Category);
-            if (!enabled.Contains(group)) continue;          // category group toggled off
+            if (!enabled!.Contains(group)) continue;          // category group toggled off
             if (p.Exalted < GroundFloor(group)) continue;    // below this bucket's value floor
-            // Low-listing confidence: a price backed by fewer than MinQuantity live listings is flagged
-            // with a "?" rather than hidden (0 volume = no data, not low confidence — see LowConfidence).
             var value = _priceBook.Format(p.Exalted);
-            if (LowConfidence(p.Quantity)) value += " ?";
-            specs.Add(new LootTagSpec(el, text, value, p.Exalted >= cfg.HighlightMinEx));
+            var thin = Thin(p);
+            if (thin) value += " ?";
+            specs.Add(new LootTagSpec(el, text, value, p.Exalted >= cfg.HighlightMinEx && !thin, ClassifyPriceTier(p.Exalted, value, thin)));
         }
         _lootTags = specs.Count > 0 ? new LootTagRender(specs) : LootTagRender.Empty;
     }
@@ -939,6 +1023,39 @@ public sealed class RadarApp : IDisposable
         var hov = _live.ReadHoveredItem(inGameState, _window.Width, _window.Height, cx, cy);
         if (hov is not { } h) { _hoverPrice = null; return; }
 
+        // Identified magic/rare: no market price, so show the keep/sell verdict from mod tiers instead.
+        var rares = _settings.GroundItems.Rares;
+        if (rares.Enabled && h.Identified && h.Rarity is Poe2Live.Rarity.Magic or Poe2Live.Rarity.Rare)
+        {
+            var aff = _live.ReadItemAffixesOf(h.Item);
+            if (aff.BaseMeta is { } hb && aff.Mods is { Length: > 0 } hm)
+            {
+                if (rares.LearnPrices) _priceChecks.NoteHover(hb, aff.ItemLevel, hm, h.Name);
+                // Jewels and tablets aren't scored (no tier data): the player's own price checks are all we have.
+                var scored = Pricing.RareItemScorer.Score(hb, hm, rares);
+                var known = scored != null || !rares.LearnPrices ? null : _priceChecks.Lookup(hb, aff.ItemLevel, hm);
+                var ninja = scored == null && h.Name is { Length: > 0 } tn ? _priceBook.TryByName(tn) : null;
+                if (scored == null && known == null && ninja == null && rares.LearnPrices && hb.Contains("/Jewels/", StringComparison.Ordinal))
+                {
+                    _hoverPrice = new HoverPriceRender(new HoverPriceSpec(h.BoxX, h.BoxY, h.BoxW, h.BoxH,
+                        UiText.T("No price yet"), UiText.T("Check it once in EE2"), false));
+                    return;
+                }
+                // Neither (a tablet nobody checked): fall through to poe.ninja's price for its kind.
+                if (scored != null || known != null)
+                {
+                    var verdict = scored ?? new Pricing.RareItemScorer.Verdict(known!.Value.Ex >= KeepBarEx(), 0, [], []);
+                    var (worth, reason) = JudgeRare(hb, aff.ItemLevel, hm, verdict);
+                    var head = UiText.T(worth ? "Worth keeping" : "Ordinary") + (reason.Length > 0 ? " · " + reason : "");
+                    var hits = ninja is { } np ? string.Format(System.Globalization.CultureInfo.InvariantCulture, UiText.T("this kind {0}"), _priceBook.Format(np.Exalted))
+                        : string.Join(" · ", verdict.Hits.Take(Math.Max(1, rares.MaxShownMods)));
+                    _hoverPrice = new HoverPriceRender(new HoverPriceSpec(
+                        h.BoxX, h.BoxY, h.BoxW, h.BoxH, head, hits, worth));
+                    return;
+                }
+            }
+        }
+
         // Uniques key off art (each has its own icon, and an unID unique's name is hidden); the rest off name.
         var isUnique = h.Rarity == Poe2Live.Rarity.Unique;
         var pr = isUnique ? _priceBook.TryByArt(h.Art)
@@ -948,14 +1065,98 @@ public sealed class RadarApp : IDisposable
         // Anchored to the item icon (small slot), so keep it to two short lines: the headline stack TOTAL,
         // and a per-unit breakdown beneath it for stacks (empty for singles). Both stay narrow so they line up.
         var stack = h.Stack > 1 ? h.Stack : 1;
-        var text = _priceBook.Format(p.Exalted * stack);
+        var totalEx = p.Exalted * stack;
+        var text = _priceBook.Format(totalEx);
         var sub = stack > 1 ? $"{stack} × {_priceBook.Format(p.Exalted)}" : "";
-        // Same low-listing "?" confidence flag as the ground overlay (shared MinQuantity threshold).
-        if (LowConfidence(p.Quantity)) text += " ?";
-        var highlight = p.Exalted * stack >= cfg.HighlightMinEx;
+        var thin = Thin(p);
+        if (thin)
+        {
+            text += " ?";
+            var why = string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                UiText.T(p.Category.StartsWith("Unique", StringComparison.Ordinal) ? "only {0} for sale" : "only {0} traded"), p.Supply);
+            sub = sub.Length > 0 ? sub + " · " + why : why;
+        }
+        var highlight = totalEx >= cfg.HighlightMinEx && !thin;
+        var tier = ClassifyPriceTier(totalEx, text, thin);
+
+        // A rolled tablet's own price depends on its mods: say that this is only the price of its kind.
+        if (p.Category == "PrecursorTablets" && h.Rarity is Poe2Live.Rarity.Magic or Poe2Live.Rarity.Rare)
+        {
+            text = string.Format(System.Globalization.CultureInfo.InvariantCulture, UiText.T("this kind {0}"), text);
+            if (rares.LearnPrices && h.Identified) sub = UiText.T("Check it once in EE2");
+        }
 
         _hoverPrice = new HoverPriceRender(new HoverPriceSpec(
-            h.BoxX, h.BoxY, h.BoxW, h.BoxH, text, sub, highlight));
+            h.BoxX, h.BoxY, h.BoxW, h.BoxH, text, sub, highlight, tier));
+    }
+
+    /// <summary>Final keep/sell call for a scored rare: the user's own price checks decide when this item was
+    /// checked or ≥3 similar ones were; until then the build fit decides. Reason = price and/or builds.</summary>
+    /// <summary>The "worth keeping" bar in Exalted: the Chaos bar when one is set, so it follows the Exalted price.</summary>
+    private double KeepBarEx()
+    {
+        var rares = _settings.GroundItems.Rares;
+        return rares.MinKeepChaos > 0 && _priceBook.ExPerChaos > 0 ? rares.MinKeepChaos * _priceBook.ExPerChaos : rares.MinKeepEx;
+    }
+
+    private (bool Worth, string Reason) JudgeRare(string baseMeta, int itemLevel, ItemModRoll[] mods, Pricing.RareItemScorer.Verdict v)
+    {
+        var rares = _settings.GroundItems.Rares;
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        var worth = v.Worth;
+        var parts = new List<string>(2);
+        if (rares.LearnPrices && _priceChecks.Lookup(baseMeta, itemLevel, mods) is { } est)
+        {
+            var bar = KeepBarEx();
+            var trust = est.Trust;
+            var high = Pricing.PriceCheckHistory.Level.High;
+            string P(double ex) => _priceBook.Format(ex);
+            if (est.Exact)
+            {
+                // A real market price decides. A loose search is only a floor, and high asks from the few closest
+                // matches mean "look before you sell": neither can talk the item down. Nor can an old check.
+                var keeps = est.Floor || trust == Pricing.PriceCheckHistory.Level.Low;
+                // A price nobody has paid for days, or a single seller's, is a wish: it counts for a third.
+                var ask = est.AskUnsold || est.AskCount < 2 ? est.AskEx / 3 : est.AskEx;
+                if (est.Ex > 0) worth = (est.Unsold ? est.Ex / 3 : est.Ex) >= bar || ((keeps || est.Ex >= bar) && worth);
+                worth |= ask >= bar;
+                if (est.Ex > 0) parts.Add(string.Format(inv, UiText.T(est.Floor ? "at least {0}" : "checked {0}"), P(est.Ex)));
+                // A far cheaper ask was left out, or the asks are too fresh to tell: show the lowest as well.
+                if (est.Ex > 0 && est.LowestAsk > 0 && est.LowestAsk <= est.Ex / 2) parts.Add(string.Format(inv, UiText.T("cheapest {0}"), P(est.LowestAsk)));
+                if (est.AskEx > 0) parts.Add(string.Format(inv, UiText.T("closest {1} ask {0}"), P(est.AskEx), est.AskCount));
+                var (waits, asks) = est.Ex > 0 ? (est.ListedDays, est.Unsold) : (est.AskListedDays, est.AskUnsold);
+                if (asks) parts.Add(string.Format(inv, UiText.T("unsold for {0}d"), (int)waits));
+                else if (est.Ex > 0 && est.Listings < 10) parts.Add(string.Format(inv, UiText.T("only {0} for sale"), est.Listings));
+                if (est.AgeDays >= 1) parts.Add(string.Format(inv, UiText.T("{0}d ago"), (int)est.AgeDays));
+            }
+            else
+            {
+                // Well supported prices settle it unless they disagree about the bar; weaker ones can only speak for
+                // keeping the item, and a low-confidence guess is shown without changing the call.
+                if (trust == high && est.Basis != Pricing.PriceCheckHistory.Basis.Combo) worth = est.Low >= bar || (est.High >= bar && (worth || est.Ex >= bar));
+                else if (trust != Pricing.PriceCheckHistory.Level.Low) worth |= est.Ex >= bar;
+                var range = est.Basis is not (Pricing.PriceCheckHistory.Basis.Combo or Pricing.PriceCheckHistory.Basis.Score) && est.High >= est.Low * 2;
+                parts.Add(est.Basis switch
+                {
+                    Pricing.PriceCheckHistory.Basis.Same => range ? string.Format(inv, UiText.T("same tiers {0} to {1} ({2})"), P(est.Low), P(est.High), est.Count)
+                        : string.Format(inv, UiText.T("same tiers ~{0} ({1})"), P(est.Ex), est.Count),
+                    Pricing.PriceCheckHistory.Basis.Similar => range ? string.Format(inv, UiText.T("similar {0} to {1} ({2})"), P(est.Low), P(est.High), est.Count)
+                        : string.Format(inv, UiText.T("similar ~{0} ({1})"), P(est.Ex), est.Count),
+                    // Only the build fit speaks for it: a wide range, and a nudge to check it.
+                    Pricing.PriceCheckHistory.Basis.Score => string.Format(inv, UiText.T("estimate {0} to {1} by builds · check it"), P(est.Low), P(est.High)),
+                    _ => string.Format(inv, UiText.T("guess ~{0} ({1})"), P(est.Ex), est.Count),
+                });
+                // Even its best case is under the bar: whatever the build fit says, it isn't worth the space.
+                if (est.High > 0 && est.High < bar) worth = false;
+            }
+            if (est.Basis != Pricing.PriceCheckHistory.Basis.Score)
+                parts.Add(UiText.T(trust switch
+                {
+                    Pricing.PriceCheckHistory.Level.High => "high confidence", Pricing.PriceCheckHistory.Level.Medium => "medium confidence", _ => "low confidence",
+                }));
+        }
+        if (worth && v.Builds.Count > 0) parts.Add(string.Join("/", v.Builds.Take(2).Select(b => UiText.T(b))));
+        return (worth, string.Join(" · ", parts));
     }
 
     /// <summary>Strip a leading "&lt;count&gt;x " from a stack tag ("5x Chaos Orb" → "Chaos Orb") so the name
@@ -993,34 +1194,28 @@ public sealed class RadarApp : IDisposable
 
             var offers = _monoCatalog.Offers(m.AnchorIdx, m.AnchorPos, m.HoleCount, m.IsUnique, areaLevel);
             var rewards = new List<MonolithReward>(offers.Count);
-            double best = 0; var bestName = "";
+            double best = 0; var bestName = ""; var bestThin = false;
             foreach (var o in offers)
             {
-                var ex = o.Name.Length > 0 && _priceBook.TryByName(o.Name) is { } pr ? pr.Exalted * Math.Max(1, o.Count) : 0;
-                rewards.Add(new MonolithReward(o.Name.Length > 0 ? o.Name : o.Description, o.Count, ex, o.Size, o.Runes));
-                if (ex > best) { best = ex; bestName = o.Name; }
+                var pr = o.Name.Length > 0 ? _priceBook.TryByName(o.Name) : null;
+                var ex = pr is { } p ? p.Exalted * Math.Max(1, o.Count) : 0;
+                var thin = pr is { } p2 && Thin(p2);
+                var tier = ex > 0 ? ClassifyPriceTier(ex, null, thin) : PriceTier.None;
+                // Priced by the English name; displayed in the selected language.
+                rewards.Add(new MonolithReward(o.Name.Length > 0 ? GameLocale.ItemName(o.Name) : o.Description, o.Count, ex, o.Size, o.Runes, tier));
+                if (ex > best) { best = ex; bestName = GameLocale.ItemName(o.Name); bestThin = thin; }
             }
             // Whole-structure value gate: below the floor, surface nothing (no icon/panel) — and, because
             // BuildNavTargets keys auto-pathing off a surviving marker, no auto-route either.
             if (cfg.MinValueEx > 0 && best < cfg.MinValueEx) continue;
             rewards.Sort((a, b) => b.Ex.CompareTo(a.Ex));
 
-            var anchor = m.IsUnique ? "Unique" : m.AnchorIdx >= 0 ? _monoCatalog.RuneName(m.AnchorIdx) : "?";
+            var anchor = m.IsUnique ? UiText.T("Unique") : m.AnchorIdx >= 0 ? GameLocale.ItemName(_monoCatalog.RuneName(m.AnchorIdx)) : "?";
+            var color = best > 0 ? TierPackedColor(ClassifyPriceTier(best, null, bestThin)) : 0xFFFFFFFFu;
             markers.Add(new MonolithMarker(
-                e.Grid, m.HoleCount, m.IsUnique, m.Collected, anchor, best, bestName,
-                MonolithColor(best, cfg.HighlightMinEx), rewards));
+                e.Grid, m.HoleCount, m.IsUnique, m.Collected, anchor, best, bestName, color, rewards));
         }
         _monoRender = new MonolithRender(areaHash, markers);
-    }
-
-    /// <summary>Value tier for a monolith's best reward (packed 0xAARRGGBB): green at/above the threshold,
-    /// yellow from 0.6×, neutral white below (or when nothing priced). Mirrors the ground-item tiers.</summary>
-    private static uint MonolithColor(double bestEx, double threshold)
-    {
-        if (bestEx <= 0 || threshold <= 0) return 0xFFFFFFFFu;
-        if (bestEx >= threshold) return 0xFF66E066u;          // green
-        if (bestEx >= 0.6 * threshold) return 0xFFE6C84Du;    // amber
-        return 0xFFFFFFFFu;                                   // neutral
     }
 
     /// <summary>One RENDER frame (render thread): fast per-frame reads on the render reader stack
@@ -1055,6 +1250,7 @@ public sealed class RadarApp : IDisposable
             _areaInstanceForApi = areaInstance; // for /api/tiles (read by _liveApi on the HTTP thread)
             _inGameStateForApi = inGameState;   // for /api/atlas + F10 route pick
             _areaHash = _liveRender.AreaHash(areaInstance);
+            _liveRender.SyncEntityCaches(areaInstance); // this reader never walks entities, so reset its caches on zone change
 
             player = _liveRender.PlayerGrid(localPlayer) ?? NumVec2.Zero;
             playerWorld = _liveRender.PlayerWorld(localPlayer);   // same Render read PlayerGrid uses; live each frame
@@ -1082,7 +1278,7 @@ public sealed class RadarApp : IDisposable
             foreach (var s in snap.ItemLabels)
             {
                 if (!_liveRender.TryLiveBarAt(s.Render, 0, out var w, out _, out _)) continue;
-                _itemFrame.Add(new ItemLabel(w, s.Name, s.Value, s.Highlight, s.ShowName));
+                _itemFrame.Add(new ItemLabel(w, s.Name, s.Value, s.Highlight, s.ShowName, s.TagText, s.Tier));
             }
 
             // Loot-tag chips: re-read each matched tag's LIVE screen rect this frame on the render reader.
@@ -1092,13 +1288,20 @@ public sealed class RadarApp : IDisposable
             foreach (var s in lt.Specs)
             {
                 if (!_liveRender.TryUiElementRect(s.El, _window.Width, _window.Height, out var rx, out var ry, out var rw, out var rh, requireFirstLine: s.TagText)) continue;
-                _lootTagFrame.Add(new LootTagLabel(rx, ry, rw, rh, s.Value, s.Highlight));
+                _lootTagFrame.Add(new LootTagLabel(rx, ry, rw, rh, s.Value, s.Highlight, s.Tier));
             }
+
+            // All the other tags too, but only when there is something of ours to keep clear of them.
+            _groundTagFrame.Clear();
+            if (_itemFrame.Count > 0 || _lootTagFrame.Count > 0)
+                foreach (var (el, first, full) in _groundTags)
+                    if (_liveRender.TryUiElementRect(el, _window.Width, _window.Height, out var gx, out var gy, out var gw, out var gh, requireFirstLine: first))
+                        _groundTagFrame.Add(new GroundTag(gx, gy, gw, gh, full));
 
             // Hover price bar: the world scan resolved the tooltip's content box (aligned + placed by the
             // renderer). Box positions are static while a tooltip is up, so no per-frame re-read is needed.
             _hoverFrame = _hoverPrice is { Spec: var hs }
-                ? new HoverPriceLabel(hs.BoxX, hs.BoxY, hs.BoxW, hs.BoxH, hs.Text, hs.Sub, hs.Highlight)
+                ? new HoverPriceLabel(hs.BoxX, hs.BoxY, hs.BoxW, hs.BoxH, hs.Text, hs.Sub, hs.Highlight, hs.Tier)
                 : null;
 
             // Atlas marks/routes: re-read each node's live RelativePos this frame so the rings + route lines
@@ -1135,7 +1338,7 @@ public sealed class RadarApp : IDisposable
                 }
             }
         }
-        else { if (_hpFrame.Count > 0) _hpFrame.Clear(); if (_itemFrame.Count > 0) _itemFrame.Clear(); if (_lootTagFrame.Count > 0) _lootTagFrame.Clear(); if (_atlasMarkFrame.Count > 0) _atlasMarkFrame.Clear(); _hoverFrame = null; }
+        else { if (_hpFrame.Count > 0) _hpFrame.Clear(); if (_itemFrame.Count > 0) _itemFrame.Clear(); if (_lootTagFrame.Count > 0) _lootTagFrame.Clear(); if (_groundTagFrame.Count > 0) _groundTagFrame.Clear(); if (_atlasMarkFrame.Count > 0) _atlasMarkFrame.Clear(); _hoverFrame = null; }
 
         // Zone-load guard: the world snapshot lags the live chain by up to one world pass, so right after a
         // zone change its entities/terrain/route still belong to the PREVIOUS area. Only draw them once the
@@ -1234,10 +1437,11 @@ public sealed class RadarApp : IDisposable
             // Rune-crafting reward prices (screen-space; only when the panel is open).
             RuneLabels: rr.Open ? rr.Labels : null,
             // Ritual tribute-shop reward prices (screen-space; only when the shop is open).
-            RitualRewards: rit.Open ? rit.Labels : null,
+            RitualRewards: VisibleRitualLabels(rit),
             // Loot-tag value chips (screen-space; rects re-read live each frame, so no zone-load gate needed —
             // a stale element just fails the rect read and drops out).
             LootTags: _lootTagFrame.Count > 0 ? _lootTagFrame : null,
+            GroundTags: _groundTagFrame.Count > 0 ? _groundTagFrame : null,
             HoverPrice: _hoverFrame,
             // Runeshape monoliths: value-coloured map markers + nearby reward panel (world-space).
             Monoliths: monoliths,
@@ -1387,6 +1591,12 @@ public sealed class RadarApp : IDisposable
         // Hover price — the item under the cursor in an item UI (inventory/stash/vendor), priced + published
         // as a spec the render thread anchors beside the game tooltip (its rect re-read live).
         UpdateHoverPrice(inGameState);
+        if (_settings.GroundItems.Rares.LearnPrices)
+        {
+            _priceChecks.TtlDays = _settings.GroundItems.Rares.PriceTtlDays;
+            _priceChecks.Poll();
+            _priceChecks.RebuildIfDue();
+        }
 
         // Runeshape monolith rewards — resolve each in-world monolith device + price its offered rewards
         // (area-wide, before the panel is opened). Publishes its own _monoRender bundle.
@@ -1555,13 +1765,40 @@ public sealed class RadarApp : IDisposable
     {
         var labels = new List<ItemLabelSpec>();
         var cfg = _settings.GroundItems;
-        if (!cfg.Enabled || !_priceBook.IsLoaded) return labels;
-        // User-enabled value categories (group keys). Empty ⇒ nothing shows.
+        if (!cfg.Enabled) return labels;
+        // User-enabled value categories (group keys). Empty ⇒ no priced labels (rare scoring still runs).
         var enabled = cfg.Categories is { Count: > 0 }
             ? new HashSet<string>(cfg.Categories, StringComparer.OrdinalIgnoreCase) : null;
-        if (enabled is null) return labels;
         foreach (var e in _entities)
         {
+            // Magic/rare drops: no market price per drop. Identified → "worth picking up" from the mods'
+            // tiers (RareItemScorer); unidentified rare → flag a top base at high item level. Drawn
+            // world-projected, like the unID-unique reveal.
+            if (e.ItemBase is { } itemBase && e.Rarity is Poe2Live.Rarity.Magic or Poe2Live.Rarity.Rare)
+            {
+                if (!cfg.Rares.Enabled) continue;
+                if (e.ItemMods is { Count: > 0 } itemMods)
+                {
+                    if (Pricing.RareItemScorer.Score(itemBase, itemMods, cfg.Rares) is { } verdict
+                        && JudgeRare(itemBase, e.ItemLevel, itemMods.ToArray(), verdict).Worth
+                        && _live.TryBarComponents(e.Address, out var rareRender, out _))
+                    {
+                        var hits = string.Join(" · ", verdict.Hits.Take(Math.Max(1, cfg.Rares.MaxShownMods)));
+                        labels.Add(new ItemLabelSpec(rareRender, UiText.T("Worth picking up"), hits, Highlight: true, ShowName: true, e.ItemName ?? ""));
+                    }
+                }
+                else if (!e.ItemIdentified && e.Rarity == Poe2Live.Rarity.Rare && cfg.Rares.UnidTopBases
+                    && e.ItemLevel >= cfg.Rares.UnidMinItemLevel && ItemTierTable.Shared.IsTopBase(itemBase)
+                    && _live.TryBarComponents(e.Address, out var baseRender, out _))
+                {
+                    var title = string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                        UiText.T("ilvl {0} top base"), e.ItemLevel);
+                    labels.Add(new ItemLabelSpec(baseRender, title, e.ItemName is { Length: > 0 } bn ? GameLocale.ItemName(bn) : "",
+                        Highlight: false, ShowName: true, e.ItemName ?? ""));
+                }
+                continue;
+            }
+            if (enabled is null || !_priceBook.IsLoaded) continue;
             // Needs at least an art (uniques) or a rendered name (everything else) to resolve.
             if (e.ItemArt is not { Length: > 0 } && e.ItemName is not { Length: > 0 }) continue;
 
@@ -1586,11 +1823,10 @@ public sealed class RadarApp : IDisposable
             // Reveal the NAME only for an UNIDENTIFIED unique (the game's tag hides it). Everything else —
             // identified uniques, currency, runes, essences, … — draws a value-only chip over the drop.
             var showName = isUnique && !e.ItemIdentified;
-            // Low-listing confidence: flag a price backed by a positive-but-sub-threshold listing count
-            // with a "?" rather than hiding it (see LowConfidence — 0 volume = no data, still trusted).
             var value = _priceBook.Format(pr.Exalted);
-            if (LowConfidence(pr.Quantity)) value += " ?";
-            labels.Add(new ItemLabelSpec(render, pr.Name, value, pr.Exalted >= cfg.HighlightMinEx, ShowName: showName));
+            var thin = Thin(pr);
+            if (thin) value += " ?";
+            labels.Add(new ItemLabelSpec(render, GameLocale.ItemName(pr.Name), value, pr.Exalted >= cfg.HighlightMinEx && !thin, ShowName: showName, e.ItemName ?? "", ClassifyPriceTier(pr.Exalted, value, thin)));
         }
         return labels;
     }
@@ -1606,6 +1842,7 @@ public sealed class RadarApp : IDisposable
         {
             "PrecursorTablets" => "Tablets",
             "Currency"   => "Currency",
+            "Forgemarks" => "Currency",
             "Runes"      => "Runes",
             "SoulCores"  => "SoulCores",
             "Essences"   => "Essences",
@@ -1631,16 +1868,41 @@ public sealed class RadarApp : IDisposable
         _          => _settings.GroundItems.OtherMinEx,
     };
 
-    /// <summary>True when a PriceBook listing is backed by a positive-but-sub-threshold live-listing count
-    /// (<see cref="GroundItemSettings.MinQuantity"/>) — the low-confidence signal the overlay flags with a
-    /// "?" suffix on the value. poe.ninja reports volume=0 for many legitimately-priced fungibles (most
-    /// runes), so 0 means "no volume data", NOT low confidence — it's trusted. Only qty in [1,Min) flags.
-    /// The threshold lives on GroundItems as the shared pricing-confidence setting (ground + hover).</summary>
-    private bool LowConfidence(int quantity)
+    /// <summary>Too few for sale or recently traded for the price to mean much
+    /// (<see cref="GroundItemSettings.MinSupply"/>): shown with a "?" and never highlighted.</summary>
+    private bool Thin(Pricing.PriceResult p) => p.Thin(_settings.GroundItems.MinSupply);
+
+    /// <summary>Classify an Exalted price into the currency-indexed 5-tier hierarchy using live Chaos and
+    /// Divine rates. Jackpot scales dynamically as Clamp(Round(ExPerDivine / ExPerChaos), 5, 50) Divines
+    /// (fallback 20 Divines). Thin-supply items are capped at Medium so mislisted asks never get high-value highlights.</summary>
+    private PriceTier ClassifyPriceTier(double ex, string? formattedText, bool thin)
     {
-        var min = _settings.GroundItems.MinQuantity;
-        return min > 0 && quantity > 0 && quantity < min;
+        var exPerChaos = _priceBook.ExPerChaos > 1.0 ? _priceBook.ExPerChaos : 12.0;
+        var exPerDivine = _priceBook.ExPerDivine;
+        if (thin) return ex >= exPerChaos ? PriceTier.Medium : PriceTier.Low;
+
+        var jackpotDivs = (exPerDivine > 1.0 && _priceBook.ExPerChaos > 1.0)
+            ? Math.Clamp(Math.Round(exPerDivine / exPerChaos), 5.0, 50.0)
+            : 20.0;
+        if (exPerDivine > 1.0 && ex >= jackpotDivs * exPerDivine) return PriceTier.Jackpot;
+        if ((exPerDivine > 1.0 && ex >= exPerDivine)
+            || (!string.IsNullOrEmpty(formattedText) && formattedText.Contains("div", StringComparison.OrdinalIgnoreCase)))
+            return PriceTier.Divine;
+        if (ex >= 4.0 * exPerChaos) return PriceTier.Good;
+        if (ex >= exPerChaos) return PriceTier.Medium;
+        return PriceTier.Low;
     }
+
+    /// <summary>Packed 0xAARRGGBB color for a <see cref="PriceTier"/>.</summary>
+    private static uint TierPackedColor(PriceTier tier) => tier switch
+    {
+        PriceTier.Low     => 0xFF8C8C8Cu, // muted gray (#8C8C8C)
+        PriceTier.Medium  => 0xFF5BB86Au, // soft green (#5BB86A)
+        PriceTier.Good    => 0xFFFFD43Bu, // bright yellow (#FFD43B)
+        PriceTier.Divine  => 0xFF00F0FFu, // bright cyan (#00F0FF)
+        PriceTier.Jackpot => 0xFFFF4DFFu, // bright magenta (#FF4DFF)
+        _                 => 0xFFFFFFFFu,
+    };
 
     /// <summary>Parse a "#RRGGBB" hex colour to packed 0xFFRRGGBB once (opacity = 1, matching the old
     /// per-frame ParseColor(hex, 1f) for HP bars). Falls back to opaque white on a malformed string.</summary>
@@ -1887,7 +2149,7 @@ public sealed class RadarApp : IDisposable
         // (b) Entity POIs — id "e:<entityId>", nearest-first. Selectable if POI/unique/Auto-path rule;
         // AutoPath true only when the matched rule's Auto-path flag is set.
         var pois = _entities
-            .Where(e => e.IsAlive && !e.IconComplete)
+            .Where(e => e.IsAlive && !e.IconComplete && !Poe2Live.IsAbyssCrack(e.Metadata)) // ~15 segments per crack: navigate to the pit
             .Select(e => (e, rule: _displayRules.Resolve(e)))
             .Where(x => !Poe2Live.IsSupplyChest(x.e.Metadata) || (!x.e.Opened && x.rule is { Hide: false }))
             .Select(x => (x.e, nav: (x.rule?.Navigable ?? false) && MonolithNavAllowed(x.e)))
@@ -2270,9 +2532,20 @@ public sealed class RadarApp : IDisposable
         return id;
     }
 
-    /// <summary>Friendly display label for a tile landmark (curated if enabled + present, else derived).</summary>
+    /// <summary>Friendly display label for a tile landmark (curated if enabled + present, else derived),
+    /// in the display language.</summary>
     private string LandmarkLabel(Poe2Live.Landmark lm)
-        => _settings.UseCuratedLandmarks && lm.CuratedName is { } c ? c : lm.Name;
+        => _settings.UseCuratedLandmarks && lm.CuratedName is { } c ? GameLocale.Landmark(c) : lm.Name;
+
+    /// <summary>An atlas mark label (a canonical-English map name, content tag or kind) in the display
+    /// language. Matching/colour lookups stay on the English key; only the drawn text is localized.</summary>
+    private static string? AtlasLabelText(string? label, string? mapCode, string? mapName)
+    {
+        if (label is null || !GameLocale.IsZhTw) return label;
+        if (label == mapName) return AtlasMapData.Shared.DisplayMap(mapCode, label);
+        var c = AtlasMapData.Shared.DisplayContent(label);
+        return c != label ? c : UiText.T(label);
+    }
 
     /// <summary>
     /// Turn an entity metadata path into a readable label: take the last '/'-segment, strip a trailing
@@ -2283,7 +2556,9 @@ public sealed class RadarApp : IDisposable
     private static string EntityLabel(string metadata)
     {
         if (string.IsNullOrEmpty(metadata)) return "(entity)";
-        if (Poe2Live.IsSupplyChest(metadata)) return Poe2Live.SupplyChestName;
+        if (Poe2Live.IsAbyssPit(metadata)) return UiText.T("Abyss Pit");
+        if (Poe2Live.IsAbyssEntrance(metadata)) return UiText.T("Abyss Entrance");
+        if (Poe2Live.IsSupplyChest(metadata)) return UiText.T(Poe2Live.SupplyChestName);
 
         // Prefer a curated friendly name from the entity-name table when one exists
         // (e.g. "Lightning Wraith"); fall back to the path-derived prettifier below.
@@ -2681,7 +2956,7 @@ public sealed class RadarApp : IDisposable
                 : (groupColor != null && !string.IsNullOrEmpty(n.MapName) && groupColor.TryGetValue(n.MapName, out var gc) ? gc : null);
             // Route to NAV tiles that aren't already done — independent of the ring/arrow toggles.
             if (isNav && !n.Completed) { trackedGrids.Add(n.Grid); gridColor[n.Grid] = color; }
-            marks.Add(new AtlasMark(n.X, n.Y, isTracked, n.HasContent, n.Visited, n.Unlocked, n.Biome, n.IconType, label, color, isArrow, isNav, n.Element, contentIcons, n.Visible));
+            marks.Add(new AtlasMark(n.X, n.Y, isTracked, n.HasContent, n.Visited, n.Unlocked, n.Biome, n.IconType, AtlasLabelText(label, n.MapCode, n.MapName), color, isArrow, isNav, n.Element, contentIcons, n.Visible));
         }
 
         // ── Auto-routing (improvement 1): "you are here" + a route to each tracked tile ──────────────

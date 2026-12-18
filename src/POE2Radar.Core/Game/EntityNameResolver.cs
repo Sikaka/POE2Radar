@@ -56,6 +56,19 @@ public sealed class EntityNameResolver
     /// </summary>
     public string? Resolve(string metadataPath)
     {
+        if (ResolveKey(metadataPath) is not { } key) return null;
+        // Display language: the zh-TW table shares the English table's keys (tools/i18n). Entities without
+        // an official zh-TW name keep their English name.
+        return GameLocale.EntityName(key) ?? _names[key];
+    }
+
+    /// <summary>The English (canonical) friendly name regardless of the display language, or null.</summary>
+    public string? ResolveEnglish(string metadataPath)
+        => ResolveKey(metadataPath) is { } key ? _names[key] : null;
+
+    /// <summary>The table key a metadata path resolves to (exact, then by dropping trailing segments).</summary>
+    private string? ResolveKey(string metadataPath)
+    {
         if (string.IsNullOrEmpty(metadataPath)) return null;
 
         // Strip a trailing runtime area-level annotation ("...MonkeyJungle@34"); table keys never
@@ -64,14 +77,14 @@ public sealed class EntityNameResolver
         var at = metadataPath.IndexOf('@');
         var path = at >= 0 ? metadataPath[..at] : metadataPath;
 
-        if (_names.TryGetValue(path, out var name)) return name;
+        if (_names.ContainsKey(path)) return path;
 
         var probe = path;
         int slash;
         while ((slash = probe.LastIndexOf('/')) > 0)
         {
             probe = probe[..slash];
-            if (_names.TryGetValue(probe, out name)) return name;
+            if (_names.ContainsKey(probe)) return probe;
         }
         return null;
     }

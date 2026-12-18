@@ -200,7 +200,7 @@ public static class Poe2
         public const int HoleCount   = 0x38; // ✓ int N — the authoritative recipe hole count ("slots")
         public const int AnchorPos   = 0x3c; // ✓ int — anchor hole index (0-based)
         public const int ListenerSub = 0xA0; // ✓ listener node ptr = station + 0xA0 (2026-06-25 patch shifted +0x08, was 0x98; re-validated live: N=4 Tidal @ hole 3)
-        public const int RuneStride  = 0x68; // ✓ Expedition2Runes row stride (anchorIdx = (rowPtr-base)/stride). 2026-06-25 patch: 0x6c→0x68 (re-validated: delta 0x5B0/0x68 = 14 = Tidal)
+        public const int RuneStride  = 0x7C; // ✓ Expedition2Runes row stride (anchorIdx = (rowPtr-base)/stride) = the .datc64 row size. 2026-06-25 patch: 0x6c→0x68; 2026-12 patch: 0x68→0x7C (balance/expedition2runes.datc64: 34 rows × 124 B; live deltas 0xD14/0x7C=27, 0xA2C/0x7C=21)
         public const int RuneCount   = 34;   // ✓ Expedition2Runes rows 0..33
     }
 
@@ -250,7 +250,7 @@ public static class Poe2
     public static class BaseComponent
     {
         public const int NameRow        = 0x10; // → row carrying the rendered display name
-        public const int RowDisplayName = 0x30; // row + this → UTF-16 display base-type name
+        public const int RowDisplayName = 0x30; // row + this = StdWString display base-type name (inline when < 8 chars)
     }
 
     /// <summary>Mods component (on items) — rarity lives at a DIFFERENT offset than ObjectMagicProperties.
@@ -271,6 +271,8 @@ public static class Poe2
         public const int ImplicitMods = 0xA0; // ✓ StdVector<ModArrayStruct>
         public const int ExplicitMods = 0xB8; // ✓ StdVector<ModArrayStruct>
         public const int EnchantMods  = 0xD0; // ✓ StdVector<ModArrayStruct>
+        public const int ItemLevel     = 0x240; // ⚠ int — validated 2026-12-14 on inventory items (maps 80–82,
+                                                // gear 60–81); +0x244 next to it is the required level.
         public const int ModArrayStride = 0x40; // ✓ sizeof(ModArrayStruct)
         public const int ModRecordPtr   = 0x28; // ✓ element + this → Mods.dat row
         public const int ModRecordIdPtr = 0x00; // ✓ row's first qword → UTF-16 internal mod id
@@ -541,6 +543,13 @@ public static class Poe2
         // The "I Have" quantity the user is selling = the Text of the panel's Nth direct child (the count
         // input). ✓ live 2026-06-29 (Research --exchange-qty --have 1689 → panel.Children[8].Text="1689").
         public const int HaveQtyChildIndex = 8;
+        // Pair names + the game's market ratio. ✓ live 2026-12-14 (Research --exchange-texts, zh-TW client):
+        // child 7 → child 0 = WANT item name ("高階崇高石"), child 10 → child 0 = HAVE item name ("崇高石").
+        // The market ratio is the direct child whose text holds the "<<market_ratio>>" tag, formatted
+        // "... {want}：... {have}" — found by that tag, not by index.
+        public const int WantNameChildIndex = 7;
+        public const int HaveNameChildIndex = 10;
+        public const string MarketRatioTag = "<<market_ratio>>";
     }
 
     /// <summary>The world-anchored "items on the ground" label layer (the <c>ItemsOnGroundLabelElement</c>
@@ -567,7 +576,7 @@ public static class Poe2
     /// <c>--tooltip-capture</c>): all 5 offered rewards read as full item entities with no hover needed.</summary>
     public static class Ritual
     {
-        public const int TileSlotItem = 0x4F8; // ✓ item-slot UiElement → reward item Entity (also the flask-bar slot field)
+        public const int TileSlotItem = 0x4E0; // ✓ 2026-12 patch: was 0x4F8 (re-discover: Research --itemslots). item-slot UiElement → reward item Entity (also the flask-bar slot field)
     }
 
     /// <summary>Atlas map-node UiElement (a subclass with its own vtable; ~1200+ instances live in the
@@ -639,7 +648,9 @@ public static class Poe2
     /// Its visibility gates Atlas reads. Validate with <c>--atlas-gates</c> while opening and closing the screen.</summary>
     public static class AtlasPanel
     {
-        public const int UiRootChildIndex = 23; // ✓ Steam 1.0: World title at child path 23.3.1
+        // Starting guess only: the index moves (23 → 22 → 23 seen in Dec 2026), so Poe2Atlas finds the
+        // panel by ExpectedChildCount + the Endgame canvas path instead. Re-check with --atlas-gates.
+        public const int UiRootChildIndex = 23;
         public const int ExpectedChildCount = 21; // Steam 1.0, World panel open
         public const int MapViewChildIndex = 0;
         public const int EndgameCanvasChildIndex = 6; // World child path 0.6, hidden on campaign tabs

@@ -30,6 +30,7 @@ public sealed partial class Poe2Live
     private readonly Dictionary<nint, Rarity> _rarity = new();     // entity → rarity (static per spawn; cached)
     private readonly Dictionary<nint, string[]> _mods = new();     // entity → affix mod ids (static per spawn; cached; empty = no mods)
     private readonly Dictionary<nint, (Rarity rarity, string? art, bool identified, string? name)> _itemIdent = new(); // WorldItem entity → dropped-item identity (static; cached)
+    private readonly Dictionary<nint, ItemAffixes> _itemAffix = new(); // WorldItem entity → magic/rare base, item level + explicit mods (static; cached)
     private readonly Dictionary<nint, uint> _idAt = new();         // entity address → last-seen std::map key id (recycle guard)
     // Bounds the number of NEW (uncached) monster mod reads per Entities() pass so walking into a large
     // pack can't stall the world tick. Cached monsters cost nothing; new ones fill over a few ticks.
@@ -64,8 +65,13 @@ public sealed partial class Poe2Live
     public readonly record struct EntityDot(
         uint Id, nint Address, System.Numerics.Vector2 Grid, Vector3 World, EntityCategory Category, string Metadata,
         int HpCur, int HpMax, bool Poi, byte Reaction, Rarity Rarity, bool Opened, bool IconComplete = false,
-        IReadOnlyList<string>? Mods = null, string? ItemArt = null, bool ItemIdentified = true, string? ItemName = null)
+        IReadOnlyList<string>? Mods = null, string? ItemArt = null, bool ItemIdentified = true, string? ItemName = null,
+        string? ItemBase = null, IReadOnlyList<ItemModRoll>? ItemMods = null, int ItemLevel = 0)
     {
+        // ItemLevel (positional): a magic/rare drop's item level (Mods +0x240), 0 when unread.
+        // ItemBase / ItemMods (positional): for a magic/rare drop, the inner item's base metadata path
+        // ("Metadata/Items/Armours/Boots/FourBootsDex3") and, once identified, its explicit mods with rolled
+        // values. The input to the "worth picking up" rare scorer. Null otherwise.
         // ItemName (positional): a dropped item's rendered BASE-TYPE display name (Base +0x10 → +0x30),
         // e.g. "Greater Orb of Augmentation". The price key for NON-uniques (currency/runes/essences),
         // where one .dds art is shared across tiers so art can't disambiguate. Null for non-items / unread.
@@ -223,6 +229,18 @@ public sealed partial class Poe2Live
         return c != 0 && _reader.TryReadStruct<byte>(c + Poe2.PlayerComponent.Level, out var b) ? b : 0;
     }
 
+    /// <summary>Drops the per-entity component caches when the area instance changes. A cached component
+    /// address from the previous area can still be readable, so reads through it return a frozen position.
+    /// <see cref="Entities"/> calls this itself; an instance that reads the player without walking the
+    /// entity list (the overlay's render thread) must call it once per frame.</summary>
+    public void SyncEntityCaches(nint areaInstance)
+    {
+        if (areaInstance == _entCacheKey) return;
+        _renderAddr.Clear(); _lifeAddr.Clear(); _lifeRetryAt.Clear(); _posAddr.Clear(); _ompAddr.Clear(); _chestAddr.Clear();
+        _category.Clear(); _meta.Clear(); _iconAddr.Clear(); _rarity.Clear(); _mods.Clear(); _itemIdent.Clear(); _itemAffix.Clear(); _idAt.Clear(); _abysses.Clear();
+        _entCacheKey = areaInstance;
+    }
+
     /// <summary>Player grid position (from the Render component's world position ÷ grid ratio).</summary>
     public System.Numerics.Vector2? PlayerGrid(nint localPlayer) => EntityGrid(localPlayer);
 
@@ -274,8 +292,13 @@ public sealed partial class Poe2Live
     // from each real pool) stay out of reach — we heal a slide, we don't hunt blindly.
     private int ResolveVitalOffset(nint lifeComp, int configured, bool allowEmpty = false)
     {
-        if (_reader.TryReadStruct<VitalStruct>(lifeComp + configured, out var v)
-            && (LooksLikeRealPool(v) || (allowEmpty && v.IsEmpty)))
+        // Judge the configured slot by Max + reservation only — Current can legitimately exceed Max for a
+        // while (seen: 2879/1952 on a map with a max-life modifier). Rejecting on that relocated Health
+        // 4 bytes off for the whole session, which read every monster as 0/Max (live packs hidden, corpses
+        // drawn as live 0/0 dots) and the player at 0% HP. An unused pool (no ES gear) is all zeros.
+        if (_reader.TryReadStruct<VitalStruct>(lifeComp + configured, out var v) &&
+            ((v.Max is > 0 and <= 10_000_000 && v.ReservedFlat >= 0 && v.ReservedFlat <= v.Max &&
+              v.ReservedFraction is >= 0 and <= 10000) || (allowEmpty && v.IsEmpty)))
             return configured;
         int best = -1, bestDist = int.MaxValue;
         for (var off = Math.Max(0x80, configured - 0x18); off <= configured + 0x30; off += 4)
@@ -364,12 +387,7 @@ public sealed partial class Poe2Live
     /// </summary>
     public List<EntityDot> Entities(nint areaInstance, nint localPlayer = 0)
     {
-        if (areaInstance != _entCacheKey)
-        {
-            _renderAddr.Clear(); _lifeAddr.Clear(); _posAddr.Clear(); _ompAddr.Clear(); _chestAddr.Clear();
-            _category.Clear(); _meta.Clear(); _iconAddr.Clear(); _rarity.Clear(); _mods.Clear(); _itemIdent.Clear(); _idAt.Clear();
-            _entCacheKey = areaInstance;
-        }
+        SyncEntityCaches(areaInstance);
 
         var dots = new List<EntityDot>(256);
         var map = areaInstance + ResolveAwakeOffset(areaInstance, localPlayer);
@@ -382,6 +400,7 @@ public sealed partial class Poe2Live
         _entVisited.Clear();
         _modReadBudget = ModReadBudgetPerPass;
         _itemReadBudget = ItemReadBudgetPerPass;
+        _awakeIds.Clear();
         while (_entQueue.Count > 0 && _entVisited.Count < 200000)
         {
             var node = _entQueue.Dequeue();
@@ -407,12 +426,132 @@ public sealed partial class Poe2Live
             // positions). Re-resolves fresh below.
             if (_idAt.TryGetValue(entity, out var prevId) && prevId != id) EvictEntity(entity);
             _idAt[entity] = id;
+            _awakeIds.Add(id);
 
+            if (BuildDot(id, entity) is { } dot) dots.Add(dot);
+        }
+
+        // Far monsters: the game moves entities outside the player's activity bubble (~150 grid) into a
+        // second "sleeping" std::map, so the awake walk alone only shows packs once you're on top of them.
+        ScanSleeping(areaInstance);
+        foreach (var (id, entity) in _sleepShown)
+        {
+            if (_awakeIds.Contains(id)) continue; // woke up — already drawn from the awake map
+            // Freed or recycled since the last scan? Its id field no longer matches.
+            if (!_reader.TryReadStruct<uint>(entity + Poe2.Entity.Id, out var liveId) || liveId != id) continue;
+            if (BuildDot(id, entity) is { } dot) dots.Add(dot);
+        }
+        RememberAbysses(dots);
+        return dots;
+    }
+
+    /// <summary>One segment of an abyss crack. The game marks its icon complete once you've walked it open.</summary>
+    public static bool IsAbyssCrack(string meta) => meta.EndsWith("/Abyss/AbyssCrack", StringComparison.Ordinal);
+    /// <summary>An abyss pit (where a crack ends). The game marks its icon complete when the pit closes.</summary>
+    public static bool IsAbyssPit(string meta) => meta.EndsWith("/Abyss/AbyssFinalNodeBase", StringComparison.Ordinal);
+
+    /// <summary>The way down to the Abyssal Depths. It opens on top of the last pit, whose own icon then never completes.</summary>
+    public static bool IsAbyssEntrance(string meta) => meta.EndsWith("/Abyss/AbyssSubAreaTransition", StringComparison.Ordinal);
+    private static bool IsAbyssMarker(string meta) => IsAbyssCrack(meta) || IsAbyssPit(meta) || IsAbyssEntrance(meta);
+
+    private readonly Dictionary<uint, EntityDot> _abysses = new();
+
+    /// <summary>Keep every abyss crack/pit/entrance seen this area on the list. The client drops them ~280 grid away,
+    /// and re-creates them with the completed flag cleared for a moment when you come back, so both the
+    /// position and "completed" are remembered here until the area changes.</summary>
+    private void RememberAbysses(List<EntityDot> dots)
+    {
+        _abyssPresent.Clear();
+        for (var i = 0; i < dots.Count; i++)
+        {
+            var d = dots[i];
+            if (!IsAbyssMarker(d.Metadata)) continue;
+            if (!d.IconComplete && _abysses.TryGetValue(d.Id, out var prev) && prev.IconComplete)
+                dots[i] = d = d with { IconComplete = true };
+            _abysses[d.Id] = d with { Address = 0 }; // the entity may be freed later — never read through it
+            _abyssPresent.Add(d.Id);
+        }
+        foreach (var (id, d) in _abysses)
+            if (!_abyssPresent.Contains(id)) dots.Add(d);
+
+        foreach (var entrance in _abysses.Values)
+        {
+            if (!IsAbyssEntrance(entrance.Metadata)) continue;
+            for (var i = 0; i < dots.Count; i++)
+                if (IsAbyssPit(dots[i].Metadata) && System.Numerics.Vector2.DistanceSquared(dots[i].Grid, entrance.Grid) < 25f)
+                    dots[i] = dots[i] with { IconComplete = true };
+        }
+    }
+
+    private readonly HashSet<uint> _abyssPresent = new();
+
+    private readonly HashSet<uint> _awakeIds = new();
+    private readonly List<(uint id, nint entity)> _sleepShown = new();
+    private nint _sleepScanArea;
+    private long _sleepScanAt;
+    private const int SleepScanIntervalMs = 500;
+    // The sleeping map is mostly doodads (~10k+ per map); categorizing each costs a metadata read once.
+    // Bound new categorizations per scan so entering a zone doesn't stall the world tick.
+    private const int SleepCategorizeBudget = 1500;
+
+    /// <summary>Refresh the list of monsters and abyss markers in the sleeping entity map (every <see cref="SleepScanIntervalMs"/>,
+    /// sooner while the first-time categorization is still catching up).</summary>
+    private void ScanSleeping(nint areaInstance)
+    {
+        var now = Environment.TickCount64;
+        if (areaInstance == _sleepScanArea && now < _sleepScanAt) return;
+        _sleepScanArea = areaInstance;
+        _sleepScanAt = now + SleepScanIntervalMs;
+        _sleepShown.Clear();
+
+        var map = areaInstance + AwakeOffset + (Poe2.AreaInstance.SleepingEntities - Poe2.AreaInstance.AwakeEntities);
+        var head = Ptr(map);
+        _reader.TryReadStruct<int>(map + 8, out var size);
+        if (head == 0 || size <= 0 || size > 100000) return;
+
+        var budget = SleepCategorizeBudget;
+        _entQueue.Clear(); _entQueue.Enqueue(Ptr(head + Poe2.StdMapNode.Parent));
+        _entVisited.Clear();
+        while (_entQueue.Count > 0 && _entVisited.Count < 200000)
+        {
+            var node = _entQueue.Dequeue();
+            if (node == 0 || node == head || !_entVisited.Add(node)) continue;
+            if (_reader.TryReadBytes(node, _nodeBuf) < _nodeBuf.Length) continue;
+            if (_nodeBuf[Poe2.StdMapNode.IsNil] != 0) continue;
+
+            var id = BitConverter.ToUInt32(_nodeBuf, Poe2.StdMapNode.KeyId);
+            var entity = (nint)BitConverter.ToInt64(_nodeBuf, Poe2.StdMapNode.ValueEntityPtr);
+            _entQueue.Enqueue((nint)BitConverter.ToInt64(_nodeBuf, Poe2.StdMapNode.Left));
+            _entQueue.Enqueue((nint)BitConverter.ToInt64(_nodeBuf, Poe2.StdMapNode.Right));
+            if (entity == 0 || id >= Poe2.EntityList.VisualIdThreshold) continue;
+
+            if (_idAt.TryGetValue(entity, out var prevId) && prevId != id) EvictEntity(entity);
+            _idAt[entity] = id;
+            if (!_category.ContainsKey(entity))
+            {
+                if (budget <= 0) { _sleepScanAt = now + 50; continue; } // finish categorizing next tick
+                budget--;
+            }
+            var cat = Categorize(entity);
+            if (cat == EntityCategory.Monster
+                || cat == EntityCategory.Chest
+                || (_meta.GetValueOrDefault(entity, "") is var m && (IsAbyssMarker(m) || m.Contains("AbyssJumpInteractable", StringComparison.Ordinal))))
+                _sleepShown.Add((id, entity));
+        }
+    }
+
+    /// <summary>Read one entity's position and per-category state into a dot (null if it has no position).</summary>
+    private EntityDot? BuildDot(uint id, nint entity)
+    {
+        {
             var world = EntityWorld(entity);
-            if (world is not { } wv) continue;
+            if (world is not { } wv) return null;
             var g = new System.Numerics.Vector2(wv.X / Poe2.WorldToGridRatio, wv.Y / Poe2.WorldToGridRatio);
 
             var cat = Categorize(entity);
+            // Scenery filed under /Monsters/ (Beyond portals, boss props…) has no Life component: it can't be
+            // fought and never "dies", so as a Monster it would stay a red dot forever.
+            if (cat == EntityCategory.Monster && LifeComponent(entity) == 0) cat = EntityCategory.Other;
             int hpCur = 0, hpMax = 0;
             var rarity = Rarity.NonMonster;
             var opened = false;
@@ -423,25 +562,31 @@ public sealed partial class Poe2Live
             var meta = _meta.GetValueOrDefault(entity, "");
             // Dropped items (WorldItem containers, categorized Other) carry a price-lookup identity: art
             // basename + rarity, read once off the inner item entity. Rarity then reflects the item.
-            string? itemArt = null, itemName = null;
+            string? itemArt = null, itemName = null, itemBase = null;
+            ItemModRoll[]? itemMods = null;
+            var itemLevel = 0;
             var itemIdentified = true;
             if (cat == EntityCategory.Other && meta.Contains("WorldItem", StringComparison.Ordinal))
+            {
                 (rarity, itemArt, itemIdentified, itemName) = ReadItemIdentity(entity);
+                if (rarity is Rarity.Magic or Rarity.Rare)
+                    (itemBase, itemMods, itemLevel) = ReadItemAffixes(entity);
+            }
 
             var (poi, iconComplete) = ReadIcon(entity);
-            dots.Add(new EntityDot(id, entity, g, wv, cat, meta, hpCur, hpMax,
-                poi, ReadReaction(entity), rarity, opened, iconComplete, mods, itemArt, itemIdentified, itemName));
+            return new EntityDot(id, entity, g, wv, cat, meta, hpCur, hpMax,
+                poi, ReadReaction(entity), rarity, opened, iconComplete, mods, itemArt, itemIdentified, itemName,
+                itemBase, itemMods, itemLevel);
         }
-        return dots;
     }
 
     /// <summary>Drop every frozen per-entity cache entry for an address whose occupant has changed
     /// (the std::map key id no longer matches). Forces a fresh component re-resolve next read.</summary>
     private void EvictEntity(nint entity)
     {
-        _renderAddr.Remove(entity); _lifeAddr.Remove(entity); _posAddr.Remove(entity);
+        _renderAddr.Remove(entity); _lifeAddr.Remove(entity); _lifeRetryAt.Remove(entity); _posAddr.Remove(entity);
         _ompAddr.Remove(entity); _chestAddr.Remove(entity); _category.Remove(entity);
-        _meta.Remove(entity); _iconAddr.Remove(entity); _rarity.Remove(entity); _mods.Remove(entity); _itemIdent.Remove(entity);
+        _meta.Remove(entity); _iconAddr.Remove(entity); _rarity.Remove(entity); _mods.Remove(entity); _itemIdent.Remove(entity); _itemAffix.Remove(entity);
     }
 
     /// <summary>
@@ -517,6 +662,49 @@ public sealed partial class Poe2Live
             ? (int)(delta / Poe2.RuneStation.RuneStride) : -1;
         if (idx < 0 || idx >= Poe2.RuneStation.RuneCount) idx = -1;
         return new MonolithState(true, holes, idx, pos, false, collected);
+    }
+
+    /// <summary>Diagnostics for <see cref="ReadMonolith"/>: the raw pointers and numbers behind the anchor
+    /// decode, so a failed decode can be explained from a user's machine (Research <c>--monolith</c>).</summary>
+    public string DescribeMonolithAnchor(nint device)
+    {
+        var sm = ResolveComponent(device, "StateMachine");
+        if (sm == 0) return "StateMachine component not found";
+        var first = Ptr(sm + Poe2.StateMachine.ListenerVec);
+        _reader.TryReadStruct<nint>(sm + Poe2.StateMachine.ListenerVec + 8, out var last);
+        var n = first == 0 ? 0 : ((long)last - first) / 8;
+        nint station = 0;
+        for (long i = 0; i < n && i < 256; i++)
+        {
+            var node = Ptr(first + (nint)(i * 8));
+            var sub = node == 0 ? 0 : Ptr(node);
+            if (sub == 0) continue;
+            var cand = sub - Poe2.RuneStation.ListenerSub;
+            if (Ptr(cand + Poe2.RuneStation.Owner) == device) { station = cand; break; }
+        }
+        if (station == 0) return $"station not found (listeners={n})";
+
+        var sb = new System.Text.StringBuilder();
+        sb.Append($"station=0x{station:X}");
+        var rowPtr = Ptr(station + Poe2.RuneStation.AnchorRef);
+        var holder = Ptr(station + Poe2.RuneStation.AnchorHolder);
+        var p1 = holder == 0 ? 0 : Ptr(holder + 0x28);
+        long tableBase = 0;
+        if (p1 != 0) _reader.TryReadStruct<long>(p1, out tableBase);
+        sb.Append($" rowPtr=0x{rowPtr:X} holder=0x{holder:X} p1=0x{p1:X} tableBase=0x{tableBase:X}");
+        if (rowPtr != 0 && tableBase != 0)
+        {
+            var delta = (long)rowPtr - tableBase;
+            sb.Append($" delta=0x{delta:X} ({delta}) delta%0x{Poe2.RuneStation.RuneStride:X}={delta % Poe2.RuneStation.RuneStride}");
+            sb.Append($" delta/stride={(double)delta / Poe2.RuneStation.RuneStride:F2} (valid rows 0..{Poe2.RuneStation.RuneCount - 1})");
+            foreach (var stride in new[] { 0x60, 0x64, 0x68, 0x6c, 0x70, 0x78, 0x7c, 0x80, 0x88, 0x90 })
+                if (delta >= 0 && delta % stride == 0) sb.Append($" [fits stride 0x{stride:X} → idx {delta / stride}]");
+        }
+        // the first 0x80 bytes of the station, as 8-byte words, in case a field moved
+        sb.Append("\n      station words:");
+        for (int off = 0; off < 0x80; off += 8)
+            if (_reader.TryReadStruct<long>(station + off, out var w)) sb.Append($" +{off:X2}={w:X}");
+        return sb.ToString();
     }
 
     private Rarity ReadRarity(nint entity)
@@ -611,6 +799,76 @@ public sealed partial class Poe2Live
         return result0;
     }
 
+    /// <summary>
+    /// An identified magic/rare drop's base metadata path + explicit mods (id + rolled values). Fixed once
+    /// dropped, so cached per entity; new reads share <see cref="_itemReadBudget"/> with identity reads.
+    /// ModArrayStruct (stride 0x40): +0x00 Values StdVector&lt;int&gt; (one per stat, in stat order),
+    /// +0x28 → Mods.dat row whose first qword → UTF-16 mod id.
+    /// </summary>
+    private ItemAffixes ReadItemAffixes(nint entity)
+    {
+        if (_itemAffix.TryGetValue(entity, out var cached)) return cached;
+        if (_itemReadBudget <= 0) return ItemAffixes.None;   // retry next tick (don't cache)
+        _itemReadBudget--;
+
+        var wi = ResolveComponent(entity, "WorldItem");
+        var item = wi == 0 ? 0 : Ptr(wi + Poe2.WorldItemComponent.ItemEntity);
+        var result = item == 0 ? ItemAffixes.None : ReadItemAffixesOf(item);
+        _itemAffix[entity] = result;
+        return result;
+    }
+
+    /// <summary>A magic/rare item's base metadata path, item level and explicit mods (empty when
+    /// unidentified: the client doesn't have them). Uncached; for an item ENTITY (inventory hover etc.).</summary>
+    public ItemAffixes ReadItemAffixesOf(nint item)
+    {
+        var modsComp = item == 0 ? 0 : ResolveComponent(item, "Mods");
+        if (modsComp == 0) return ItemAffixes.None;
+
+        var baseMeta = ReadMetadata(item);
+        _reader.TryReadStruct<int>(modsComp + Poe2.ModsComponent.ItemLevel, out var ilvl);
+        if (ilvl is < 1 or > 100) ilvl = 0;
+        var list = new List<ItemModRoll>();
+        if (_reader.TryReadStruct<StdVector>(modsComp + Poe2.ModsComponent.ExplicitMods, out var v))
+        {
+            var span = (long)v.Last - (long)v.First;
+            const int stride = Poe2.ModsComponent.ModArrayStride;
+            if (v.First != 0 && span > 0 && span % stride == 0 && span <= 16 * stride)
+            {
+                for (var i = 0; i < span / stride; i++)
+                {
+                    var rec = v.First + (nint)(i * stride);
+                    var row = Ptr(rec + Poe2.ModsComponent.ModRecordPtr);
+                    var idPtr = row == 0 ? 0 : Ptr(row + Poe2.ModsComponent.ModRecordIdPtr);
+                    if (idPtr == 0) continue;
+                    var id = _reader.ReadStringUtf16(idPtr, 80);
+                    if (!LooksLikeModId(id)) continue;
+                    list.Add(new ItemModRoll(id, ReadModValues(rec)));
+                }
+            }
+        }
+        return new ItemAffixes(string.IsNullOrEmpty(baseMeta) ? null : baseMeta,
+            list.Count == 0 ? null : list.ToArray(), ilvl);
+    }
+
+    /// <summary>Base metadata path + explicit mods (null when none/unidentified) + item level (0 = unread).</summary>
+    public readonly record struct ItemAffixes(string? BaseMeta, ItemModRoll[]? Mods, int ItemLevel)
+    {
+        public static readonly ItemAffixes None = new(null, null, 0);
+    }
+
+    /// <summary>Rolled values of one ModArrayStruct: Values StdVector&lt;int&gt; at +0x00 (max 8).</summary>
+    private int[] ReadModValues(nint modArray)
+    {
+        if (!_reader.TryReadStruct<StdVector>(modArray, out var vv) || vv.First == 0) return Array.Empty<int>();
+        var count = Math.Min(((long)vv.Last - (long)vv.First) / 4, 8);
+        if (count <= 0) return Array.Empty<int>();
+        var vals = new int[count];
+        for (var i = 0; i < count; i++)
+            if (!_reader.TryReadStruct(vv.First + (nint)(i * 4), out vals[i])) return vals[..i];
+        return vals;
+    }
+
     /// <summary>Read an item ENTITY's identity directly (rarity/art/identified/base-type name) — the shared
     /// core of <see cref="ReadItemIdentity"/> without the WorldItem unwrap or per-entity cache, for callers
     /// (ritual shop, inventory) that already hold the item entity. See the field notes inline.</summary>
@@ -650,8 +908,8 @@ public sealed partial class Poe2Live
         if (baseComp != 0)
         {
             var nameRow = Ptr(baseComp + Poe2.BaseComponent.NameRow);
-            var namePtr = nameRow == 0 ? 0 : Ptr(nameRow + Poe2.BaseComponent.RowDisplayName);
-            if (namePtr != 0) { var s = _reader.ReadStringUtf16(namePtr, 64); if (!string.IsNullOrWhiteSpace(s)) name = s.Trim(); }
+            // A std::wstring, not a bare pointer: names under 8 characters (most Chinese ones) sit inline.
+            if (nameRow != 0 && ReadStdWString(nameRow + Poe2.BaseComponent.RowDisplayName) is { } s && !string.IsNullOrWhiteSpace(s)) name = s.Trim();
         }
 
         return (rarity, art, identified, name);
@@ -696,13 +954,24 @@ public sealed partial class Poe2Live
         return _reader.TryReadStruct<byte>(pos + Poe2.Positioned.Reaction, out var b) ? b : (byte)0;
     }
 
+    private readonly Dictionary<nint, long> _lifeRetryAt = new();
+
+    /// <summary>The entity's Life component, or 0 when it has none. A miss is re-checked once a second rather
+    /// than cached for good: a monster read while still streaming in may not list its components yet.</summary>
+    private nint LifeComponent(nint entity)
+    {
+        if (_lifeAddr.TryGetValue(entity, out var life) && life != 0) return life;
+        var now = Environment.TickCount64;
+        if (_lifeRetryAt.TryGetValue(entity, out var at) && now < at) return 0;
+        life = ResolveComponent(entity, "Life");
+        _lifeAddr[entity] = life;
+        if (life == 0) _lifeRetryAt[entity] = now + 1000; else _lifeRetryAt.Remove(entity);
+        return life;
+    }
+
     private (int cur, int max) ReadHp(nint entity)
     {
-        if (!_lifeAddr.TryGetValue(entity, out var life))
-        {
-            life = ResolveComponent(entity, "Life");
-            _lifeAddr[entity] = life;
-        }
+        var life = LifeComponent(entity);
         if (life == 0) return (0, 0);
         // Use the (possibly auto-relocated) Health offset so monster HP bars survive the same vital-
         // block drift the player vitals do. _healthOff == Poe2.Life.Health unless drift was detected.
@@ -1275,7 +1544,7 @@ public sealed partial class Poe2Live
 
     /// <summary>Read the post-ritual tribute shop's offered rewards (full item entities) so the overlay can
     /// price each. The reward tiles are item-slot UiElements carrying their item Entity at
-    /// <see cref="Poe2Offsets.Ritual.TileSlotItem"/> (+0x4F8); ALL are present with no hover. Returns empty
+    /// <see cref="Poe2Offsets.Ritual.TileSlotItem"/> (+0x4E0); ALL are present with no hover. Returns empty
     /// when the shop is closed — gated on a shop-signature text element, so it's cheap when not shopping.
     /// World thread (resolves item components via the per-area cache). See the ritual-rewards RE notes.</summary>
     public List<RitualReward> ReadRitualRewards(nint inGameState, float winW, float winH)
@@ -1301,8 +1570,7 @@ public sealed partial class Poe2Live
             if (sigEl == 0)
             {
                 var t = ReadStdWString(el + Poe2.UiElement.Text);
-                if (t.Length >= 6 && (t.Contains("Rituals Remaining", StringComparison.OrdinalIgnoreCase)
-                                      || t.Contains("tribute to the king", StringComparison.OrdinalIgnoreCase)))
+                if (t.Length >= 4 && ContainsAny(t, RitualShopSignatures))
                     sigEl = el;
             }
         }
@@ -1322,7 +1590,7 @@ public sealed partial class Poe2Live
         }
         if (grid == 0 || !ChildSpan(grid, out var gf, out var gn)) return result;
 
-        // 3) Read each tile's item entity (+0x4F8) → identity, and its live screen rect.
+        // 3) Read each tile's item entity (+0x4E0) → identity, and its live screen rect.
         for (long i = 0; i < gn; i++)
         {
             var tile = Ptr(gf + (nint)(i * 8));
@@ -1336,7 +1604,7 @@ public sealed partial class Poe2Live
     }
 
     /// <summary>A reward-grid container among <paramref name="parent"/>'s DIRECT children: the child whose
-    /// own children are mostly item-slot tiles (item entity at +0x4F8). Returns the best (≥2 tiles) or 0.</summary>
+    /// own children are mostly item-slot tiles (item entity at +0x4E0). Returns the best (≥2 tiles) or 0.</summary>
     private nint FindRewardGrid(nint parent)
     {
         if (!ChildSpan(parent, out var first, out var n)) return 0;
@@ -1344,7 +1612,8 @@ public sealed partial class Poe2Live
         for (long i = 0; i < n; i++)
         {
             var c = Ptr(first + (nint)(i * 8));
-            if (!ChildSpan(c, out var cf, out var cn) || cn is < 1 or > 16) continue;
+            // The Queen's altars offer more than the usual handful (17 seen live), so the cap is only a sanity bound.
+            if (!ChildSpan(c, out var cf, out var cn) || cn is < 1 or > 128) continue;
             var items = 0;
             for (long k = 0; k < cn; k++) if (TileItem(Ptr(cf + (nint)(k * 8))) != 0) items++;
             if (items >= 2 && items > bestItems && items * 2 >= cn) { best = c; bestItems = items; }
@@ -1352,7 +1621,7 @@ public sealed partial class Poe2Live
         return best;
     }
 
-    /// <summary>The item Entity held by an item-slot tile (+0x4F8), or 0 when empty / not an item element
+    /// <summary>The item Entity held by an item-slot tile (+0x4E0), or 0 when empty / not an item element
     /// (validated by requiring a RenderItem component).</summary>
     private nint TileItem(nint tile)
     {
@@ -1377,11 +1646,11 @@ public sealed partial class Poe2Live
     /// (stash/vendor/reward) whose text happens to match a priced item name. Invisible subtrees are PRUNED.
     /// The caller matches each first line to a priced item by NAME (a loot tag's text IS the item name, so no
     /// item-entity link is needed) and reads the live rect via <see cref="TryUiElementRect"/>. Empty when not
-    /// in game or no items are on the ground. Bounded by <paramref name="maxNodes"/>. Allocates a fresh
+    /// in game or no items are on the ground. <c>Full</c> = the whole text (a rare's base is on line 2). Bounded by <paramref name="maxNodes"/>. Allocates a fresh
     /// list/queue/set per call → meant to run THROTTLED on the world thread, not per frame.</summary>
-    public List<(nint El, string Text)> ScanLootLabels(nint inGameState, int maxNodes = 20000)
+    public List<(nint El, string Text, string Full)> ScanLootLabels(nint inGameState, int maxNodes = 20000)
     {
-        var result = new List<(nint, string)>();
+        var result = new List<(nint, string, string)>();
         var container = ResolveGroundLabelContainer(inGameState);
         if (container == 0) return result;
         const uint visBit = 1u << Poe2.UiElement.FlagVisibleBit;
@@ -1407,7 +1676,7 @@ public sealed partial class Poe2Live
             if (text.Length < 2) continue;
             var nl = text.IndexOf('\n');
             var firstLine = (nl >= 0 ? text[..nl] : text).Trim();
-            if (firstLine.Length >= 2) result.Add((el, firstLine));
+            if (firstLine.Length >= 2) result.Add((el, firstLine, text));
         }
         return result;
     }
@@ -1425,10 +1694,10 @@ public sealed partial class Poe2Live
 
     /// <summary>Read the item currently under the cursor in an item UI (inventory/stash/vendor/reward): the
     /// innermost VISIBLE UiElement whose screen rect holds the cursor and that carries an item entity at
-    /// +0x4F8 (<see cref="Poe2Offsets.Ritual.TileSlotItem"/> — the universal item-slot field). Reads its
+    /// +0x4E0 (<see cref="Poe2Offsets.Ritual.TileSlotItem"/> — the universal item-slot field). Reads its
     /// identity (<see cref="ReadIdentityFromItem"/>) + stack count and returns the slot's screen rect for the
     /// overlay to anchor a price chip to. Returns null when nothing item-like is hovered. One pruned visible-
-    /// tree walk (invisible subtrees skipped; per element just a +0x4F8 read, rects only for item slots) —
+    /// tree walk (invisible subtrees skipped; per element just a +0x4E0 read, rects only for item slots) —
     /// meant to run THROTTLED on the world thread. <paramref name="curX"/>/<paramref name="curY"/> are
     /// overlay-client pixels (TryUiElementRect space).</summary>
     public HoveredItem? ReadHoveredItem(nint inGameState, float winW, float winH, float curX, float curY, int maxNodes = 40000)
@@ -1451,7 +1720,7 @@ public sealed partial class Poe2Live
                 for (long k = 0; k < nn; k++) queue.Enqueue(Ptr(f + (nint)(k * 8)));
             if (el == uiRoot) continue;
 
-            // Item slot? (+0x4F8 → item entity, validated by a RenderItem component.) Keep the SMALLEST
+            // Item slot? (+0x4E0 → item entity, validated by a RenderItem component.) Keep the SMALLEST
             // cursor-containing slot (the innermost — grids nest the slot inside panel elements).
             var it = Ptr(el + Poe2.Ritual.TileSlotItem);
             if (it != 0 && ResolveComponent(it, "RenderItem") != 0
@@ -1680,6 +1949,21 @@ public sealed partial class Poe2Live
         var details = Ptr(entity + Poe2.Entity.EntityDetailsPtr);
         if (details == 0) return string.Empty;
         return ReadStdWString(details + Poe2.EntityDetails.Name);
+    }
+
+    // Ritual reward-shop signature texts, English + the official zh-TW client strings (ClientStrings
+    // RitualRewardWindowRemainingEncounters / TributeButtonText), so the shop is found on either client.
+    // ("tribute to the king" is the historical substring; the full button text is "Offer Tribute to the King".)
+    private static readonly System.Text.RegularExpressions.Regex[] RitualShopSignatures =
+        GameLocale.UiTextPatterns("{0} Rituals Remaining")
+            .Concat(GameLocale.UiTextPatterns("Offer Tribute to the King"))
+            .Append(new System.Text.RegularExpressions.Regex("tribute to the king", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+            .ToArray();
+
+    private static bool ContainsAny(string text, System.Text.RegularExpressions.Regex[] patterns)
+    {
+        foreach (var p in patterns) if (p.IsMatch(text)) return true;
+        return false;
     }
 
     private string ReadStdWString(nint addr)

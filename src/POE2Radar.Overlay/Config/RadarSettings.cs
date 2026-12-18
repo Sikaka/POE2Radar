@@ -4,12 +4,17 @@ using System.Text.Json.Serialization;
 namespace POE2Radar.Overlay.Config;
 
 /// <summary>
-/// User-tweakable overlay settings, persisted as JSON next to the executable
-/// (<c>config/radar_settings.json</c>). Defaults reproduce the original hardcoded behavior exactly,
+/// User-tweakable overlay settings, persisted as JSON under %APPDATA%\POE2Radar
+/// (<c>config\radar_settings.json</c>; see <see cref="ConfigDirectory"/>). Defaults reproduce the original hardcoded behavior exactly,
 /// so a missing/partial file changes nothing. Calibration is saved live as hotkeys adjust it.
 /// </summary>
 public sealed class RadarSettings
 {
+    // ── Display language for the dashboard, overlay HUD, tray menu and game names (entities, areas,
+    //    atlas, curated landmarks). "en" (default) or "zh-TW" (Traditional Chinese, international client).
+    //    Independent of the GAME client's language: zh-TW client strings are matched either way. ──
+    public string Language { get; set; } = "en";
+
     // ── Feature flags (reserved for later phases; no behavior wired yet). ──
     public bool HideJunk { get; set; } = false;
     public bool ShowPath { get; set; } = false;
@@ -132,6 +137,12 @@ public sealed class RadarSettings
     // seeded into display_rules.json. Set true after seeding so a user who deletes the rule keeps it gone.
     public bool AbyssRuleSeeded { get; set; }
 
+    // One-time guard: false until the abyss crack/pit location rules have been seeded (and the old default
+    // that hid "AbyssCrack" lifted), so later user edits to either stick.
+    public bool AbyssLocationsSeeded { get; set; }
+    // Same, for adding the Abyssal Depths entrance object to the "Abyss Entrance" rule.
+    public bool AbyssEntranceSeeded { get; set; }
+
     // One-time guard: false until the curated icon glyphs have been applied to the stock display rules
     // (Skull/Crown/Chest/MapPin/…). The migration only retouches rules still on their OLD default shape,
     // so user customizations are preserved; set true afterward so it runs at most once.
@@ -215,11 +226,49 @@ public sealed class RadarSettings
         DefaultIgnoreCondition = JsonIgnoreCondition.Never,
     };
 
-    /// <summary>Config file path: a "config" directory next to the executable.</summary>
-    internal static string ConfigDirectory { get; } =
-        Environment.GetEnvironmentVariable("POE2RADAR_CONFIG_DIR") is { Length: > 0 } path && Path.IsPathFullyQualified(path)
-            ? path
-            : Path.Combine(AppContext.BaseDirectory, "config");
+    /// <summary>Config directory: <c>%APPDATA%\POE2Radar\config</c>, so settings survive unzipping a new
+    /// release into a fresh folder. <c>POE2RADAR_CONFIG_DIR</c> overrides it. On first use, a "config"
+    /// folder next to the executable (where older builds kept it) is copied over once.</summary>
+    internal static string ConfigDirectory { get; } = ResolveConfigDirectory();
+
+    private static string ResolveConfigDirectory()
+    {
+        if (Environment.GetEnvironmentVariable("POE2RADAR_CONFIG_DIR") is { Length: > 0 } env && Path.IsPathFullyQualified(env))
+            return env;
+        var legacy = Path.Combine(AppContext.BaseDirectory, "config");
+        var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        if (string.IsNullOrEmpty(appData)) return legacy;
+        var dir = Path.Combine(appData, "POE2Radar", "config");
+        try
+        {
+            if (!File.Exists(Path.Combine(dir, "radar_settings.json")) && Directory.Exists(legacy))
+            {
+                Directory.CreateDirectory(dir);
+                foreach (var f in Directory.GetFiles(legacy))
+                {
+                    var dest = Path.Combine(dir, Path.GetFileName(f));
+                    if (!File.Exists(dest)) File.Copy(f, dest);
+                }
+                Console.WriteLine($"Settings: copied {legacy} → {dir}");
+            }
+            return dir;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Settings: can't use {dir} ({ex.Message}); using {legacy}.");
+            return legacy;
+        }
+    }
+
+    /// <summary>Language for a first run (no settings file yet): Traditional Chinese when Windows'
+    /// display language is a Traditional Chinese one, English otherwise.</summary>
+    private static string DefaultLanguage()
+    {
+        var c = System.Globalization.CultureInfo.CurrentUICulture;
+        for (; !string.IsNullOrEmpty(c.Name); c = c.Parent)
+            if (c.Name is "zh-TW" or "zh-HK" or "zh-MO" or "zh-Hant") return "zh-TW";
+        return "en";
+    }
     public static string FilePath { get; } = Path.Combine(ConfigDirectory, "radar_settings.json");
 
     /// <summary>
@@ -232,7 +281,7 @@ public sealed class RadarSettings
         {
             if (!File.Exists(FilePath))
             {
-                var fresh = new RadarSettings();
+                var fresh = new RadarSettings { Language = DefaultLanguage() };
                 fresh.Save();
                 return fresh;
             }
@@ -432,12 +481,12 @@ public sealed class TerrainSettings
 /// Ground-item value overlay: draws a dropped UNIQUE's resolved name + Exalted price over its in-world
 /// loot icon (so unidentified uniques reveal what they are), with a border when the value clears
 /// <see cref="HighlightMinEx"/>. Prices come from the PriceBook (poe.ninja). <see cref="League"/> blank =
-/// auto-detect the current league; set it to override. <see cref="MinQuantity"/> filters low-volume
+/// auto-detect the current league; set it to override. <see cref="MinSupply"/> filters low-volume
 /// mislistings out of the overlay.
 /// </summary>
 public sealed class MonolithSettings
 {
-    public bool Enabled { get; set; }
+    public bool Enabled { get; set; } = true;
     // Value tiers (best offered reward, Exalted): green ≥ HighlightMinEx, yellow from 0.6×, neutral below.
     public double HighlightMinEx { get; set; } = 30.0;
     public double MinRewardEx { get; set; } = 1.0;       // hide reward rows below this (panel + dashboard)
@@ -473,10 +522,9 @@ public sealed class GroundItemSettings
     public double UniqueMinEx { get; set; } = 5.0;       // uniques floor
     public double CurrencyMinEx { get; set; } = 1.0;     // currency floor
     public double OtherMinEx { get; set; } = 1.0;        // floor for everything else (runes/essences/fragments/…)
-    // SHARED pricing-confidence threshold (ground overlay + hover): a price backed by a positive-but-lower
-    // listing count is FLAGGED with a "?" suffix rather than hidden, so a possible mislisting still shows but
-    // reads as uncertain. A reported volume of 0 = "no volume data" (many legit fungibles), never flagged.
-    public int MinQuantity { get; set; } = 2;
+    // SHARED pricing-confidence threshold (ground, hover, altar, runeforge): a price with fewer units for sale or
+    // recently traded is FLAGGED with a "?" and never highlighted, rather than hidden. 0 = never flag.
+    public int MinSupply { get; set; } = 10;
     public string League { get; set; } = "";             // SHARED price league (ground + hover); blank = auto-detect current league
     // Draw the value chip ON the game's own loot tag (game-computed rect → no projection, no jitter) for
     // everything the game already names (currency/runes/essences/fragments/identified uniques), matched by
@@ -490,6 +538,28 @@ public sealed class GroundItemSettings
         "Uniques", "Currency", "Runes", "SoulCores", "Essences", "Fragments",
         "UncutGems", "Delirium", "Tablets", "Idols", "Abyss", "Ritual",
     };
+    // Ritual altar shop: hide the price label of rewards worth less than this (0 = label everything priced).
+    public double RitualMinEx { get; set; } = 0;
+    // Identified magic/rare drops: "worth picking up" label from mod tiers (see RareScoringSettings).
+    public RareScoringSettings Rares { get; set; } = new();
+}
+
+/// <summary>"Worth keeping / picking up" for identified magic/rare gear: how well its mods fit a popular build
+/// (Pricing/RareItemScorer), overridden by the user's own EE2 price checks (Pricing/PriceCheckHistory).</summary>
+public sealed class RareScoringSettings
+{
+    public bool Enabled { get; set; } = true;
+    public double MinScore { get; set; } = 7.0;   // build-fit points needed (a T1 mod is worth 1–5 points)
+    public double MinKeepEx { get; set; } = 5.0;  // once price checks exist: worth keeping from this many Exalted
+    // The same bar in Chaos Orbs, which follows the Exalted price as it falls; 0 = use MinKeepEx.
+    public double MinKeepChaos { get; set; } = 0.0;
+    public bool LearnPrices { get; set; } = true; // learn from Exiled-Exchange-2 price checks
+    public int PriceTtlDays { get; set; } = 7;   // price checks expire after this many days; they lose trust before that
+    public int MaxShownMods { get; set; } = 3;    // mods listed on the label
+    // Unidentified rares (mods unknown until identified): flag the best base of its kind at a high item
+    // level, where the top mod tiers can roll. Jewellery/belts/quivers never count as a top base.
+    public bool UnidTopBases { get; set; } = true;
+    public int UnidMinItemLevel { get; set; } = 82;
 }
 
 /// <summary>Hover price chip: while you hover an item in ANY item UI (inventory / stash / vendor / reward),

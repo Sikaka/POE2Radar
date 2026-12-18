@@ -189,6 +189,125 @@ if (HasFlag(args, "--exchange-panel3"))
 if (HasFlag(args, "--exchange-qty"))
     return RunExchangeQty(process, reader, TryGetIntArg(args, "--have") ?? 0, TryGetIntArg(args, "--want") ?? 0);
 
+if (HasFlag(args, "--ground-tags"))
+{
+    // Ground loot tags: text, rect, and which offset (on the tag or its ancestors) points at the dropped item's entity.
+    var (slotG, igsG, areaG, playerG) = ResolveChain(process, reader);
+    var liveG = new Poe2Live(reader, slotG);
+    var drops = liveG.Entities(areaG, playerG).Where(e => e.ItemName is { Length: > 0 } || e.ItemArt is { Length: > 0 }).ToList();
+    var byAddr = drops.ToDictionary(e => e.Address);
+    Console.WriteLine($"{drops.Count} dropped items");
+    foreach (var (el0, _, _) in liveG.ScanLootLabels(igsG))
+    {
+        var rect = liveG.TryUiElementRect(el0, 2560, 1440, out var rx, out var ry, out var rw, out var rh) ? $"({rx:0},{ry:0} {rw:0}x{rh:0})" : "(no rect)";
+        Console.WriteLine($"0x{el0:X} {rect} \"{ReadStdWString(reader, el0 + Poe2.UiElement.Text).Replace("\n", " / ")}\"");
+        var el = el0;
+        for (var up = 0; up < 4 && el != 0; up++, el = SafePtr(reader, el + Poe2.UiElement.Parent))
+            for (var off = 0; off < 0x800; off += 8)
+                if (byAddr.TryGetValue(SafePtr(reader, el + off), out var hit))
+                    Console.WriteLine($"    up{up} +0x{off:X} -> {hit.ItemName} {hit.Rarity} ilvl={hit.ItemLevel}");
+    }
+    return 0;
+}
+
+if (HasFlag(args, "--itemslots"))
+{
+    // Item-slot field discovery: every visible UiElement, which offset points at a Metadata/Items entity?
+    var (slotS, igsS, _, _) = ResolveChain(process, reader);
+    var rootS = SafePtr(reader, igsS + Poe2.InGameState.UiRoot);
+    var qS = new Queue<nint>(); qS.Enqueue(rootS); var seenS = new HashSet<nint>();
+    var byOff = new SortedDictionary<int, List<string>>();
+    while (qS.Count > 0 && seenS.Count < 40000)
+    {
+        var el = qS.Dequeue();
+        if (el == 0 || !seenS.Add(el)) continue;
+        if (el != rootS && (!reader.TryReadStruct<uint>(el + Poe2.UiElement.Flags, out var fl) || ((fl >> Poe2.UiElement.FlagVisibleBit) & 1) == 0)) continue;
+        var f = SafePtr(reader, el + Poe2.UiElement.Children);
+        if (f != 0 && reader.TryReadStruct<nint>(el + Poe2.UiElement.ChildrenEnd, out var en))
+            for (long k = 0; k < Math.Min(((long)en - (long)f) / 8, 4000); k++) qS.Enqueue(SafePtr(reader, f + (nint)(k * 8)));
+        for (var off = 0x300; off < 0x700; off += 8)
+        {
+            var ptr = SafePtr(reader, el + off);
+            if (ptr == 0) continue;
+            var meta = ReadEntityMetadata(reader, ptr);
+            if (!meta.StartsWith("Metadata/Items", StringComparison.Ordinal)) continue;
+            if (!byOff.TryGetValue(off, out var l)) byOff[off] = l = new();
+            l.Add($"0x{el:X} {meta}");
+        }
+    }
+    Console.WriteLine($"visited {seenS.Count} elements");
+    foreach (var (off, l) in byOff)
+    {
+        Console.WriteLine($"  +0x{off:X}: {l.Count} elements");
+        var live = new Poe2Live(reader, slotS);
+        foreach (var x in l.Take(HasFlag(args, "--all") ? 200 : 6))
+        {
+            var el = (nint)Convert.ToInt64(x[2..x.IndexOf(' ')], 16);
+            var rect = live.TryUiElementRect(el, 2560, 1440, out var rx, out var ry, out var rw, out var rh) ? $"({rx:0},{ry:0} {rw:0}x{rh:0})" : "(no rect)";
+            // End-to-end: the overlay's own hover read, with the cursor placed at this slot's centre.
+            var hit = live.ReadHoveredItem(igsS, 2560, 1440, rx + rw / 2, ry + rh / 2);
+            var aff = hit is { } hh ? live.ReadItemAffixesOf(hh.Item) : default;
+            Console.WriteLine($"      {x} {rect} hover={(hit is { } h2 ? $"{h2.Rarity} id={h2.Identified} ilvl={aff.ItemLevel} mods={aff.Mods?.Length ?? 0}" : "none")}");
+        }
+    }
+    return 0;
+}
+
+if (HasFlag(args, "--exchange-texts"))
+{
+    // Resolve the panel with the overlay's reader, then dump every text element under it with its child path.
+    var (_, igsT, _, _) = ResolveChain(process, reader);
+    var book = new Poe2CurrencyExchange(reader).Read(igsT);
+    Console.WriteLine($"Book.Open={book.Open} panel=0x{book.PanelAddr:X} offered={book.Offered.Count} wanted={book.Wanted.Count}");
+    foreach (var e in book.Offered) Console.WriteLine($"  offered {e.Get}/{e.Give} listed={e.ListedCount} ratio={e.Ratio:0.###}");
+    Console.WriteLine($"  want=\"{book.WantName}\" ({POE2Radar.Core.Game.GameLocale.ItemNameToEnglish(book.WantName ?? "")})  have=\"{book.HaveName}\" ({POE2Radar.Core.Game.GameLocale.ItemNameToEnglish(book.HaveName ?? "")})  market {book.MarketWant}:{book.MarketHave}");
+    if (book.PanelAddr == 0) return 0;
+    var stack = new Stack<(nint el, string path, int depth)>();
+    stack.Push((book.PanelAddr, "", 0));
+    while (stack.Count > 0)
+    {
+        var (el, path, depth) = stack.Pop();
+        var txt = ReadStdWString(reader, el + Poe2.UiElement.Text);
+        if (!string.IsNullOrWhiteSpace(txt)) Console.WriteLine($"  [{path}] 0x{el:X} \"{txt.Replace("\n", " / ")}\"");
+        if (depth >= 6) continue;
+        var f = SafePtr(reader, el + Poe2.UiElement.Children);
+        if (f == 0 || !reader.TryReadStruct<nint>(el + Poe2.UiElement.ChildrenEnd, out var en)) continue;
+        var n = Math.Min(((long)en - (long)f) / 8, 64);
+        for (var i = n - 1; i >= 0; i--)
+        {
+            var c = SafePtr(reader, f + (nint)(i * 8));
+            if (c != 0) stack.Push((c, path.Length == 0 ? $"{i}" : $"{path}.{i}", depth + 1));
+        }
+    }
+    return 0;
+}
+
+if (HasFlag(args, "--exchange-scan"))
+{
+    // Which UiRoot children carry {begin,end,cap} vectors at the exchange stock offsets?
+    var (_, igsX, _, _) = ResolveChain(process, reader);
+    var rootX = SafePtr(reader, igsX + Poe2.InGameState.UiRoot);
+    var firstX = SafePtr(reader, rootX + Poe2.UiElement.Children);
+    reader.TryReadStruct<nint>(rootX + Poe2.UiElement.ChildrenEnd, out var endX);
+    Console.WriteLine($"UiRoot 0x{rootX:X} children={(endX - firstX) / 8}");
+    for (var i = 0; i < (endX - firstX) / 8; i++)
+    {
+        var c = SafePtr(reader, firstX + (nint)(i * 8));
+        if (c == 0) continue;
+        reader.TryReadStruct<uint>(c + Poe2.UiElement.Flags, out var fl);
+        foreach (var off in new[] { 0x478, 0x490 })
+        {
+            if (!reader.TryReadStruct<POE2Radar.Core.Game.StdVector>(c + off, out var v) || v.First == 0) continue;
+            var span = (long)v.Last - (long)v.First;
+            if (span <= 0 || span > 0x8000 || span % 0x10 != 0) continue;
+            reader.TryReadStruct<ushort>(v.First, out var g); reader.TryReadStruct<ushort>(v.First + 2, out var gv);
+            reader.TryReadStruct<int>(v.First + 8, out var lc);
+            Console.WriteLine($"  child[{i}] 0x{c:X} flags=0x{fl:X8} vis={(fl >> Poe2.UiElement.FlagVisibleBit) & 1} +0x{off:X} n={span / 16} first={g}/{gv} listed={lc}");
+        }
+    }
+    return 0;
+}
+
 if (HasFlag(args, "--exchange-read"))
     return RunExchangeRead(process, reader);
 
@@ -926,10 +1045,21 @@ static void DumpInventoryItems(MemoryReader reader, nint inv, POE2Radar.Core.Gam
         Console.WriteLine($"        meta: {meta}");
         Console.WriteLine($"        components: {string.Join(", ", ComponentNames(reader, item).OrderBy(s => s, StringComparer.Ordinal))}");
 
+        if (dumpMods && mods != 0 && Environment.GetEnvironmentVariable("POE2R_MODSRAW") == "1")
+        {
+            // Small ints in the Mods component (item level / required level discovery).
+            var raw = new List<string>();
+            for (var o = 0; o < 0x300; o += 4)
+                if (reader.TryReadStruct<int>(mods + o, out var x) && x is >= 1 and <= 100) raw.Add($"{o:X}={x}");
+            Console.WriteLine($"        modsraw: {string.Join(" ", raw)}");
+            // One machine-readable line per item, for feeding the overlay's RareItemScorer offline.
+            var aff = new Poe2Live(reader, 0).ReadItemAffixesOf(item);
+            Console.WriteLine("ITEMJSON " + System.Text.Json.JsonSerializer.Serialize(new { aff.BaseMeta, aff.ItemLevel, Rarity = rarity, Mods = aff.Mods }));
+        }
         if (dumpMods && mods != 0)
             foreach (var (kind, off) in new[] { ("implicit", 0xA0), ("explicit", 0xB8), ("enchant", 0xD0) })
             {
-                var ids = ReadItemModIds(reader, mods + off);
+                var ids = ReadItemModIds(reader, mods + off, meta);
                 if (ids.Count > 0) Console.WriteLine($"        {kind}: {string.Join(" | ", ids)}");
             }
     }
@@ -939,7 +1069,7 @@ static void DumpInventoryItems(MemoryReader reader, nint inv, POE2Radar.Core.Gam
 // Read mod ids + rolled values from an AllModsType sub-vector, and render each to its English stat
 // line(s) via ItemModTranslator. ModArrayStruct (stride 0x40): +0x00 Values StdVector<int>,
 // +0x18 int Value0, +0x28 ModsPtr -> Mods.dat row (first qword -> UTF-16 internal mod id).
-static List<string> ReadItemModIds(MemoryReader reader, nint vecAddr)
+static List<string> ReadItemModIds(MemoryReader reader, nint vecAddr, string? baseMeta = null)
 {
     var ids = new List<string>();
     if (!reader.TryReadStruct<POE2Radar.Core.Game.StdVector>(vecAddr, out var v)) return ids;
@@ -955,7 +1085,10 @@ static List<string> ReadItemModIds(MemoryReader reader, nint vecAddr)
         if (string.IsNullOrEmpty(id)) continue;
         var vals = ReadModValueArray(reader, rec);
         var text = string.Join("; ", POE2Radar.Core.Game.ItemModTranslator.Shared.RenderMod(id, vals));
-        ids.Add($"{id} [{string.Join(",", vals)}] → {text}");
+        // Tier on this base (ItemTierTable; T1 = best), when the mod rolls naturally here.
+        var tier = baseMeta != null && POE2Radar.Core.Game.ItemTierTable.Shared.Tier(baseMeta, id) is { } t
+            ? $" T{t.Tier}/{t.Count} {POE2Radar.Core.Game.ItemTierTable.Shared.TypeOf(id)}" : "";
+        ids.Add($"{id} [{string.Join(",", vals)}] → {text}{tier}");
     }
     return ids;
 }
@@ -3864,6 +3997,7 @@ static int RunMonolith(ProcessHandle process, MemoryReader reader)
             : m.AnchorIdx >= 0 ? $"anchor={catalog.RuneName(m.AnchorIdx)} (idx {m.AnchorIdx}) @ hole {m.AnchorPos + 1}"
             : "anchor decode FAILED";
         Console.WriteLine($"   ✓ N={m.HoleCount} holes   {kind}   collected={m.Collected}");
+        Console.WriteLine($"   raw: {live.DescribeMonolithAnchor(device)}");
 
         var offers = catalog.Offers(m.AnchorIdx, m.AnchorPos, m.HoleCount, m.IsUnique, areaLevel);
         Console.WriteLine($"   offers {offers.Count} recipe(s):");
@@ -4782,7 +4916,7 @@ static int RunItemHover(ProcessHandle process, MemoryReader reader, int secs)
     var uiRoot = SafePtr(reader, igs + Poe2.InGameState.UiRoot);
     if (uiRoot == 0) { Console.Error.WriteLine("no UiRoot."); return 1; }
 
-    const int SlotItemOff = 0x4F8; // item-slot UiElement → item entity (flask bar / ritual tiles)
+    const int SlotItemOff = Poe2.Ritual.TileSlotItem; // item-slot UiElement → item entity (flask bar / ritual tiles)
     const uint VisMask = 1u << Poe2.UiElement.FlagVisibleBit;
 
     // Resolve a qword to a Metadata/Items entity — directly, or via one dereference.

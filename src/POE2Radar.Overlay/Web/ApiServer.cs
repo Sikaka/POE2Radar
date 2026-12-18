@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using POE2Radar.Core.Game;
 using POE2Radar.Overlay.Config;
+using POE2Radar.Overlay.Localization;
 
 namespace POE2Radar.Overlay.Web;
 
@@ -54,6 +55,10 @@ public sealed class ApiServer : IDisposable
     private readonly Func<IReadOnlyList<string>> _knownMods;
     // PriceBook status provider ({league, count, status, exPerDivine, exPerChaos}) for the dashboard.
     private readonly Func<object>? _prices;
+    // Popular-build guides behind the rare verdicts: status + user-requested update.
+    private readonly Pricing.BuildGuides? _buildGuides;
+    // Mod combinations learned from the user's price checks, for the dashboard.
+    private readonly Func<object>? _learned;
     // Atlas map-data provider (catalog + current-region map set). Read-only, computed on demand (it
     // scans memory + caches), returns a JSON-ready object. Null when atlas reading is unavailable.
     private readonly Func<object>? _atlas;
@@ -83,7 +88,9 @@ public sealed class ApiServer : IDisposable
         Action<IReadOnlyList<long>>? atlasSelect = null,
         Action<IReadOnlyList<(string tag, string color, bool track, bool nav, bool arrow)>>? atlasHighlight = null,
         Func<object>? versionProvider = null,
-        int port = 7777)
+        int port = 7777,
+        Pricing.BuildGuides? buildGuides = null,
+        Func<object>? learnedProvider = null)
     {
         _state = state;
         _atlas = atlasProvider;
@@ -100,6 +107,8 @@ public sealed class ApiServer : IDisposable
         _tiles = tilesProvider;
         _knownMods = knownModsProvider;
         _prices = pricesProvider;
+        _buildGuides = buildGuides;
+        _learned = learnedProvider;
         _listener.Prefixes.Add($"http://localhost:{port}/");
     }
 
@@ -181,6 +190,16 @@ public sealed class ApiServer : IDisposable
                 break;
             }
 
+            case "/api/i18n":
+            {
+                // UI language table for the dashboard's client-side translation pass, plus English→zh-TW
+                // atlas map/content names (the tag labels arrive as canonical English). English → empty.
+                var zh = GameLocale.IsZhTw;
+                var game = zh ? JsonSerializer.Serialize(AtlasMapData.Shared.ZhTwNames(), Json) : "{}";
+                Write(ctx, 200, $"{{\"lang\":\"{GameLocale.Language}\",\"ui\":{(zh ? UiText.ZhTwJson : "{}")},\"game\":{game}}}");
+                break;
+            }
+
             case "/api/icons":
             {
                 // Read-only icon library for the dashboard's icon picker previews (name + viewBox + paths).
@@ -195,7 +214,7 @@ public sealed class ApiServer : IDisposable
                     .OrderBy(l => Dist(l.Center, s.Player))
                     .Select(l => new
                     {
-                        name = l.Name, curatedName = l.CuratedName, path = l.Path, tiles = l.TileCount,
+                        name = l.Name, curatedName = l.CuratedName is { } cn ? GameLocale.Landmark(cn) : null, path = l.Path, tiles = l.TileCount,
                         x = l.Center.X, y = l.Center.Y, dist = (int)Dist(l.Center, s.Player),
                     });
                 Write(ctx, 200, JsonSerializer.Serialize(list, Json));
@@ -347,6 +366,21 @@ public sealed class ApiServer : IDisposable
                 Write(ctx, 200, JsonSerializer.Serialize(_prices?.Invoke() ?? new { loaded = false, status = "pricing unavailable" }, Json));
                 break;
 
+            case "/api/builds":
+                // Popular builds used to judge rares. GET = status; POST = fetch the current guides (throttled).
+                if (_buildGuides == null) { Write(ctx, 404, JsonSerializer.Serialize(new { error = "unavailable" }, Json)); break; }
+                if (ctx.Request.HttpMethod == "POST")
+                {
+                    if (!IsLoopbackHost(ctx.Request)) { Write(ctx, 403, JsonSerializer.Serialize(new { error = "forbidden host" }, Json)); break; }
+                    _buildGuides.Refresh();
+                }
+                Write(ctx, 200, JsonSerializer.Serialize(_buildGuides.Status(), Json));
+                break;
+
+            case "/api/learned":
+                Write(ctx, 200, JsonSerializer.Serialize(_learned?.Invoke() ?? new { items = 0, slots = Array.Empty<object>() }, Json));
+                break;
+
             case "/api/version":
                 // This build's version + latest known on GitHub + download URL (for the update banner).
                 Write(ctx, 200, JsonSerializer.Serialize(_version?.Invoke() ?? new { current = "?", latest = (string?)null, updateAvailable = false, url = "" }, Json));
@@ -478,6 +512,7 @@ public sealed class ApiServer : IDisposable
         alwaysShowOverlay = _settings.AlwaysShowOverlay,
         useCuratedLandmarks = _settings.UseCuratedLandmarks,
         landmarkClusterGap = _settings.LandmarkClusterGap,
+        language = _settings.Language,
         showMonsters = _settings.ShowMonsters,
         showTerrain = _settings.ShowTerrain,
         showPlayerBlip = _settings.ShowPlayerBlip,
@@ -528,6 +563,9 @@ public sealed class ApiServer : IDisposable
         {
             switch (p.Name)
             {
+                case "language" when p.Value.ValueKind == JsonValueKind.String:
+                    _settings.Language = GameLocale.Normalize(p.Value.GetString());
+                    GameLocale.Language = _settings.Language; applied.Add(p.Name); break;
                 case "hideJunk" when TryBool(p.Value, out var b): _settings.HideJunk = b; applied.Add(p.Name); break;
                 case "showPath" when TryBool(p.Value, out var b): _settings.ShowPath = b; applied.Add(p.Name); break;
                 case "alwaysShowOverlay" when TryBool(p.Value, out var b): _settings.AlwaysShowOverlay = b; applied.Add(p.Name); break;
@@ -749,7 +787,12 @@ public sealed class ApiServer : IDisposable
             parsed.UniqueMinEx = Math.Max(0, parsed.UniqueMinEx);
             parsed.CurrencyMinEx = Math.Max(0, parsed.CurrencyMinEx);
             parsed.OtherMinEx = Math.Max(0, parsed.OtherMinEx);
-            parsed.MinQuantity = Math.Clamp(parsed.MinQuantity, 0, 100000);
+            parsed.RitualMinEx = Math.Max(0, parsed.RitualMinEx);
+            parsed.Rares ??= new();
+            parsed.Rares.PriceTtlDays = Math.Clamp(parsed.Rares.PriceTtlDays, 1, 90);
+            parsed.Rares.MinKeepChaos = Math.Max(0, parsed.Rares.MinKeepChaos);
+            if (parsed.Rares.MinKeepEx <= 0) parsed.Rares.MinKeepEx = 5.0;
+            parsed.MinSupply = Math.Clamp(parsed.MinSupply, 0, 100000);
             parsed.League = (parsed.League ?? "").Trim();
             parsed.Categories = (parsed.Categories ?? new())
                 .Where(c => !string.IsNullOrWhiteSpace(c)).Distinct(StringComparer.OrdinalIgnoreCase).Take(32).ToList();

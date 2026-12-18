@@ -35,7 +35,12 @@ public readonly record struct HpBarTarget(Vector3 World, float Frac, float Width
 /// <summary><see cref="ShowName"/> = draw the resolved item NAME above the value (with a backing panel) —
 /// used for UNIDENTIFIED uniques, whose name the game hides. When false (identified uniques, runes,
 /// essences, currency…) only the value is drawn in a compact chip. <see cref="Highlight"/> adds a border.</summary>
-public readonly record struct ItemLabel(Vector3 World, string Name, string Value, bool Highlight, bool ShowName);
+/// <summary><see cref="TagText"/> = the base name as the game writes it, to find the drop's own loot tag.</summary>
+public readonly record struct ItemLabel(Vector3 World, string Name, string Value, bool Highlight, bool ShowName, string TagText = "", PriceTier Tier = PriceTier.None);
+
+/// <summary>Live screen rect + text of one of the game's loot tags (priced or not): our ground labels attach to
+/// the tag of their drop and keep clear of all the others.</summary>
+public readonly record struct GroundTag(float X, float Y, float W, float H, string Text);
 
 /// <summary>One atlas node to highlight. <see cref="X"/>/<see cref="Y"/> are the node's canvas-space
 /// RelativePos; the renderer projects them to screen via the atlas transform (scale + offset).</summary>
@@ -65,7 +70,7 @@ public readonly record struct RuneLabel(float X, float Y, float W, float H, stri
 /// the renderer draws <see cref="Text"/> (e.g. "12 ex") in <see cref="Color"/> (packed 0xAARRGGBB) on the
 /// tile, with a border when <see cref="Highlight"/>. Built at world rate in RadarApp; the renderer positions
 /// + draws. Drawn whenever the tribute shop is open.</summary>
-public readonly record struct RitualLabel(float X, float Y, float W, float H, string Text, uint Color, bool Highlight);
+public readonly record struct RitualLabel(float X, float Y, float W, float H, string Text, uint Color, bool Highlight, PriceTier Tier = PriceTier.None);
 
 /// <summary>A value chip drawn ON the game's own loot-tag UI element. <see cref="X"/>/<see cref="Y"/>/
 /// <see cref="W"/>/<see cref="H"/> are the tag's live SCREEN rect (game-computed via
@@ -73,13 +78,13 @@ public readonly record struct RitualLabel(float X, float Y, float W, float H, st
 /// draws <see cref="Value"/> just past the right edge, with a border when <see cref="Highlight"/>. The match
 /// is made at world rate (the tag's text == the item name == the price key); the rect is re-read every
 /// render frame so the chip tracks the tag as the player moves.</summary>
-public readonly record struct LootTagLabel(float X, float Y, float W, float H, string Value, bool Highlight);
+public readonly record struct LootTagLabel(float X, float Y, float W, float H, string Value, bool Highlight, PriceTier Tier = PriceTier.None);
 
 /// <summary>The hover price bar for the item under the cursor (inventory/stash/vendor). <see cref="X"/>..<see
 /// cref="H"/> is the game tooltip's content box; the renderer draws a single-line styled bar aligned to its
 /// width, just below its bottom edge (snapping above the top when near the screen bottom). <see cref="Text"/>
 /// is the value (stacks include the "(N × unit)" breakdown). Border/emphasis when <see cref="Highlight"/>.</summary>
-public readonly record struct HoverPriceLabel(float X, float Y, float W, float H, string Text, string Sub, bool Highlight);
+public readonly record struct HoverPriceLabel(float X, float Y, float W, float H, string Text, string Sub, bool Highlight, PriceTier Tier = PriceTier.None);
 
 /// <summary>One row of the Currency Exchange order-book ladder, aggregated at world rate in RadarApp.
 /// <see cref="Ratio"/> is Get/Give for the row; <see cref="Stock"/> is its listed count; <see cref="CumStock"/>
@@ -92,7 +97,7 @@ public readonly record struct ExchangeRow(double Ratio, long Stock, long CumStoc
 /// <summary>One reward a runeshape monolith will offer (computed BEFORE the panel is opened, from the
 /// device→station read + offline catalog). <see cref="Ex"/> is the priced full-stack value in Exalted
 /// (0 = unpriced); <see cref="Runes"/> is the rune pattern (for tooltips/detail).</summary>
-public readonly record struct MonolithReward(string Name, int Count, double Ex, int Size, string Runes);
+public readonly record struct MonolithReward(string Name, int Count, double Ex, int Size, string Runes, PriceTier Tier = PriceTier.None);
 
 /// <summary>A runeshape monolith to mark on the map. <see cref="Grid"/> is the device's grid position
 /// (projected like an entity dot / landmark); <see cref="Holes"/> is N (the slot count, drawn as a badge);
@@ -102,6 +107,17 @@ public readonly record struct MonolithReward(string Name, int Count, double Ex, 
 public sealed record MonolithMarker(
     NumVec2 Grid, int Holes, bool IsUnique, bool Collected, string AnchorName,
     double BestEx, string BestName, uint Color, IReadOnlyList<MonolithReward> Rewards);
+
+/// <summary>Currency-indexed value tier for price labels, derived from live Chaos and Divine rates.</summary>
+public enum PriceTier : byte
+{
+    None    = 0, // Not a currency-tiered label (e.g. rare gear verdicts) — use legacy Highlight colors
+    Low     = 1, // < 1 Chaos
+    Medium  = 2, // >= 1 Chaos and < 4 Chaos
+    Good    = 3, // >= 4 Chaos and < 1 Divine
+    Divine  = 4, // >= 1 Divine and < dynamic Jackpot threshold
+    Jackpot = 5, // >= Clamp(Round(Div/Chaos), 5, 50) Divines (fallback 20 Divines)
+}
 
 /// <summary>What the PoE2 renderer needs each frame. Built fresh by <see cref="RadarApp"/>.</summary>
 public sealed record RenderContext(
@@ -210,6 +226,7 @@ public sealed record RenderContext(
     IReadOnlyList<RuneLabel>? RuneLabels = null,
     // Priced ritual tribute-shop reward labels (screen-space; drawn whenever the shop is open).
     IReadOnlyList<RitualLabel>? RitualRewards = null,
+    IReadOnlyList<GroundTag>? GroundTags = null,
     // Value chips drawn ON the game's own loot tags (screen-space rects, re-read live each frame). Covers
     // items the game already names; unidentified uniques use the world-projected ItemLabels instead.
     IReadOnlyList<LootTagLabel>? LootTags = null,
