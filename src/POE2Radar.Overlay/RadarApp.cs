@@ -81,6 +81,9 @@ public sealed class RadarApp : IDisposable
     private int _atlasRulesVersion;
     private volatile AtlasRender _atlasRender = AtlasRender.Closed;
     private readonly List<AtlasMark> _atlasMarkFrame = new();   // render-thread scratch: marks with per-frame-fresh relPos
+    private readonly Dictionary<nint, NumVec2?> _atlasPosCache = new(); // per-frame dedup of TryRelPos reads
+    private DateTime _atlasNextReadAt = DateTime.MinValue;      // throttle world-thread full Atlas node sweeps (~5 Hz when open)
+    private int _atlasLastRulesVer;                             // bypass throttle immediately when rules change
 
     // ── Runeforge ("Runeshape Combinations") priced-reward labels: same lock-free published-record idiom.
     //    Built on the world thread (panel read + price lookup), read by the render thread. ──
@@ -1337,12 +1340,21 @@ public sealed class RadarApp : IDisposable
             _atlasMarkFrame.Clear();
             if (ar.Open)
             {
+                _atlasPosCache.Clear();
+                NumVec2? LivePos(nint el)
+                {
+                    if (el == 0) return null;
+                    if (_atlasPosCache.TryGetValue(el, out var cached)) return cached;
+                    NumVec2? res = _liveRender.TryRelPos(el, out var rx, out var ry) ? new NumVec2(rx, ry) : null;
+                    _atlasPosCache[el] = res;
+                    return res;
+                }
                 foreach (var m in ar.Marks)
-                    _atlasMarkFrame.Add(m.Element != 0 && _liveRender.TryRelPos(m.Element, out var mx, out var my) ? m with { X = mx, Y = my } : m);
+                    _atlasMarkFrame.Add(LivePos(m.Element) is { } lp ? m with { X = lp.X, Y = lp.Y } : m);
 
                 // Fresh live pos when the read validates, else the world-walk's baked pos — never a garbage
                 // coordinate (which would streak route lines off-screen). Points stay contiguous (no dropping).
-                NumVec2 Pt(AtlasPoint p) => p.El != 0 && _liveRender.TryRelPos(p.El, out var rx, out var ry) ? new NumVec2(rx, ry) : new NumVec2(p.Bx, p.By);
+                NumVec2 Pt(AtlasPoint p) => LivePos(p.El) ?? new NumVec2(p.Bx, p.By);
                 atlasStart = ar.Start is { } sp ? Pt(sp) : (NumVec2?)null;
                 atlasEnd = ar.End is { } ep ? Pt(ep) : (NumVec2?)null;
                 atlasCurrent = ar.Current is { } cp ? Pt(cp) : (NumVec2?)null;
@@ -3229,6 +3241,16 @@ public sealed class RadarApp : IDisposable
     /// empty reads so the route doesn't flicker; freezes the marks when the view is static (no arrow jitter).</summary>
     private void UpdateAtlas(nint inGameState)
     {
+        // Throttle full ~1500-node canvas sweeps to ~5 Hz once the Atlas is open and tags are resolved.
+        // Panning stays full-FPS because the render thread tracks live RelativePos via TryRelPos.
+        // Cutting world-thread RPM traffic avoids saturating Windows NtReadVirtualMemory while PoE2 pans.
+        var rulesVer = System.Threading.Volatile.Read(ref _atlasRulesVersion);
+        var now = DateTime.UtcNow;
+        if (_atlasRender.Open && _atlas.AllTagsResolved && rulesVer == _atlasLastRulesVer && now < _atlasNextReadAt)
+            return;
+        _atlasLastRulesVer = rulesVer;
+        _atlasNextReadAt = now.AddMilliseconds(200);
+
         var nodes = _atlas.ReadNodes(inGameState);
         if (nodes.Count == 0)
         {

@@ -1295,15 +1295,19 @@ public sealed partial class Poe2Live
     /// is stale/freed/recycled (its Self pointer no longer matches: atlas nodes scrolled far off-screen can
     /// be virtualized, and reading the freed slot yields garbage that projected to streaking lines) or when
     /// the value is non-finite / implausibly large.</summary>
+    private readonly byte[] _relPosBuf = new byte[Poe2.UiElement.RelativePos + 8]; // single-read scratch for TryRelPos
+
     public bool TryRelPos(nint el, out float x, out float y)
     {
         x = y = 0f;
         if (el == 0) return false;
-        // Liveness guard: a real UiElement's Self (+0x08) points back at itself; a recycled/freed slot won't.
-        if (!_reader.TryReadStruct<nint>(el + Poe2.UiElement.Self, out var self) || self != el) return false;
-        if (!_reader.TryReadStruct<System.Numerics.Vector2>(el + Poe2.UiElement.RelativePos, out var v)) return false;
-        if (!float.IsFinite(v.X) || !float.IsFinite(v.Y) || MathF.Abs(v.X) > 200000f || MathF.Abs(v.Y) > 200000f) return false;
-        x = v.X; y = v.Y; return true;
+        // Single ReadProcessMemory covering Self (+0x08) and RelativePos (+0x100) — halves render-thread RPM traffic.
+        if (_reader.TryReadBytes(el, _relPosBuf) < _relPosBuf.Length) return false;
+        if ((nint)BitConverter.ToInt64(_relPosBuf, Poe2.UiElement.Self) != el) return false;
+        var vx = BitConverter.ToSingle(_relPosBuf, Poe2.UiElement.RelativePos);
+        var vy = BitConverter.ToSingle(_relPosBuf, Poe2.UiElement.RelativePos + 4);
+        if (!float.IsFinite(vx) || !float.IsFinite(vy) || MathF.Abs(vx) > 200000f || MathF.Abs(vy) > 200000f) return false;
+        x = vx; y = vy; return true;
     }
 
     /// <summary>v1 = winW/2560, v2 = winH/1600; ScaleIndex picks which axis scale(s) apply (1→(v1,v1),
