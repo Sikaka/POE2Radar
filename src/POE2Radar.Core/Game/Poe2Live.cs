@@ -1,3 +1,6 @@
+using System.Runtime.InteropServices;
+using NumVec2 = System.Numerics.Vector2;
+
 namespace POE2Radar.Core.Game;
 
 /// <summary>
@@ -287,15 +290,15 @@ public sealed partial class Poe2Live
     // anchored on the configured offset and returns the valid pool nearest to it, or -1 if none. The
     // window is deliberately narrow so the distant decoy VitalStructs (verified live to sit well away
     // from each real pool) stay out of reach — we heal a slide, we don't hunt blindly.
-    private int ResolveVitalOffset(nint lifeComp, int configured)
+    private int ResolveVitalOffset(nint lifeComp, int configured, bool allowEmpty = false)
     {
         // Judge the configured slot by Max + reservation only — Current can legitimately exceed Max for a
         // while (seen: 2879/1952 on a map with a max-life modifier). Rejecting on that relocated Health
         // 4 bytes off for the whole session, which read every monster as 0/Max (live packs hidden, corpses
-        // drawn as live 0/0 dots) and the player at 0% HP.
+        // drawn as live 0/0 dots) and the player at 0% HP. An unused pool (no ES gear) is all zeros.
         if (_reader.TryReadStruct<VitalStruct>(lifeComp + configured, out var v) &&
-            v.Max is > 0 and <= 10_000_000 && v.ReservedFlat >= 0 && v.ReservedFlat <= v.Max &&
-            v.ReservedFraction is >= 0 and <= 10000)
+            ((v.Max is > 0 and <= 10_000_000 && v.ReservedFlat >= 0 && v.ReservedFlat <= v.Max &&
+              v.ReservedFraction is >= 0 and <= 10000) || (allowEmpty && v.IsEmpty)))
             return configured;
         int best = -1, bestDist = int.MaxValue;
         for (var off = Math.Max(0x80, configured - 0x18); off <= configured + 0x30; off += 4)
@@ -330,8 +333,9 @@ public sealed partial class Poe2Live
                 $"0x{Poe2.Life.Health:X}->0x{_healthOff:X} (life flask + HP bars keep working). Update " +
                 $"Poe2.Life + re-validate (Research --vitals).");
 
-        // ES self-heals the same way; if it can't be confirmed we suppress the read (safe: ES% → 100).
-        var es = ResolveVitalOffset(lifeComp, Poe2.Life.EnergyShield);
+        // A character without ES has a zero pool at the configured offset. A nearby positive
+        // value is not evidence of drift in that case.
+        var es = ResolveVitalOffset(lifeComp, Poe2.Life.EnergyShield, allowEmpty: true);
         _esOffKnown = es >= 0;
         if (es >= 0)
         {
@@ -975,6 +979,7 @@ public sealed partial class Poe2Live
 
     private List<Landmark>? _landmarks;
     private nint _landmarksKey = -1;
+    private bool _landmarksHaveTerrain;
 
     /// <summary>Optional Overlay-supplied matcher: given a tile path, returns a friendly label (possibly
     /// empty) when the user wants that tile surfaced as a landmark, or null to ignore it. Lets users add
@@ -1056,17 +1061,19 @@ public sealed partial class Poe2Live
     /// for "interesting" features, with the grid centroid of each group. This is the pre-explored
     /// "X is over here" layer — terrain-feature granularity, not a per-monster spawn table.
     /// </summary>
-    public IReadOnlyList<Landmark> Landmarks(nint areaInstance)
+    public IReadOnlyList<Landmark> Landmarks(nint areaInstance, TerrainData? grid = null)
     {
         var terrain = areaInstance + ResolveTerrainOffset(areaInstance);
-        if (areaInstance == _landmarksKey && _landmarks is not null) return _landmarks;
+        if (areaInstance == _landmarksKey && _landmarks is not null && (grid is null || _landmarksHaveTerrain))
+            return _landmarks;
         if (!TryTileTable(terrain, out var tilesX, out var first, out var count)) return Array.Empty<Landmark>();
-        _landmarks = ScanLandmarks(AreaCode(areaInstance), tilesX, first, count);
+        _landmarks = ScanLandmarks(AreaCode(areaInstance), tilesX, first, count, grid);
+        _landmarksHaveTerrain = grid is not null;
         _landmarksKey = areaInstance;
         return _landmarks;
     }
 
-    private List<Landmark> ScanLandmarks(string areaCode, long tilesX, nint first, long count)
+    private List<Landmark> ScanLandmarks(string areaCode, long tilesX, nint first, long count, TerrainData? grid)
     {
         var result = new List<Landmark>();
 
@@ -1078,6 +1085,11 @@ public sealed partial class Poe2Live
         // TgtFilePtr so we read each distinct tile type's StdWString once (dozens), not per tile.
         var pathCache = new Dictionary<nint, string?>();
         var cellsByPath = new Dictionary<string, List<(int tx, int ty)>>();
+        var estimateSupplies = grid != null && areaCode is ['G', >= '1' and <= '6', '_', ..] &&
+            !areaCode.Contains("_town", StringComparison.OrdinalIgnoreCase) &&
+            CustomLandmarkMatch?.Invoke(SupplyTerrain.Path) != null;
+        var blankTypes = new HashSet<nint>();
+        var blankTiles = new HashSet<(int X, int Y)>();
 
         for (long i = 0; i < count; i++)
         {
@@ -1087,6 +1099,7 @@ public sealed partial class Poe2Live
             if (!pathCache.TryGetValue(tgtFile, out var path))
             {
                 var p = ReadStdWString(tgtFile + Poe2.TgtFileStruct.TgtPath);
+                if (estimateSupplies && SupplyTerrain.IsBlank(p)) blankTypes.Add(tgtFile);
                 // Surface a tile as a landmark ONLY if the curated community list names it for this area
                 // OR a user "Tile" display rule matches it (CustomLandmarkMatch). The old generic keyword
                 // sweep was removed — it surfaced decorative terrain (e.g. every "...Vault_Door..." tile)
@@ -1096,6 +1109,8 @@ public sealed partial class Poe2Live
                 path = keep ? p : null;
                 pathCache[tgtFile] = path;
             }
+            if (blankTypes.Contains(tgtFile))
+                blankTiles.Add(((int)(i % tilesX), (int)(i / tilesX)));
             if (path is null) continue;
             (cellsByPath.TryGetValue(path, out var cells) ? cells : cellsByPath[path] = new())
                 .Add(((int)(i % tilesX), (int)(i / tilesX)));
@@ -1117,6 +1132,8 @@ public sealed partial class Poe2Live
                 result.Add(new Landmark(name, path, center, cluster.Count, curated));
             }
         }
+        if (grid != null && blankTiles.Count >= 9)
+            result.AddRange(SupplyTerrain.Estimates(grid, blankTiles));
         return result;
     }
 
@@ -1201,6 +1218,98 @@ public sealed partial class Poe2Live
     private readonly HashSet<nint> _everVisible = new(); // elements observed with visible-bit set
     private nint _mapCacheKey = -1;
 
+    public const string SupplyChestMetadata = "Metadata/Chests/Conquerors/SuppliesChest";
+    public const string SupplyChestDirectoryMetadata = "Metadata/Chests/Conquerors/Supplies/Chest";
+    public const string SupplyChestName = "Supplies Chest";
+
+    public static bool IsSupplyChest(string metadata) =>
+        metadata.StartsWith(SupplyChestMetadata, StringComparison.OrdinalIgnoreCase) ||
+        metadata.StartsWith(SupplyChestDirectoryMetadata, StringComparison.OrdinalIgnoreCase);
+
+    // Map pin coordinates match the chest entity to half a cell. Pack those coordinates into the
+    // overlay's ID range so the route keeps its identity when the chest moves in or out of range.
+    // The awake map reader excludes actual entities with IDs in this range.
+    private static uint SupplyChestId(NumVec2 grid)
+    {
+        var x = (uint)MathF.Round(grid.X * 2);
+        var y = (uint)MathF.Round(grid.Y * 2);
+        return Poe2.EntityList.VisualIdThreshold | (x << 15) | y;
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 28)]
+    private struct MapPin
+    {
+        [FieldOffset(0)] public uint Icon;
+        [FieldOffset(4)] public Vector3 World;
+        [FieldOffset(20)] public uint Flags;
+
+        public readonly NumVec2 Grid => new(World.X / Poe2.WorldToGridRatio, World.Y / Poe2.WorldToGridRatio);
+    }
+
+    private byte[] _mapPinBytes = [];
+    private const uint SupplyChestMapIcon = 0x4AB; // Conquerors supplies marker, observed in Steam 1.0.
+
+    /// <summary>Add revealed native supply pins to the entity view used by the overlay and navigation.
+    /// Keep the live chest (including its opened state) when it is present at the pin's coordinates.</summary>
+    public void AddSupplyChestPins(List<EntityDot> entities, nint inGameState, nint areaInstance, NumVec2 player)
+    {
+        for (var i = 0; i < entities.Count; i++)
+        {
+            var chest = entities[i];
+            if (IsSupplyChest(chest.Metadata) && ValidPinGrid(chest.Grid))
+                entities[i] = chest with { Id = SupplyChestId(chest.Grid) };
+        }
+
+        EnsureMapElements(inGameState, areaInstance);
+        foreach (var element in _mapEls)
+        {
+            var address = element + Poe2.MapUiElement.Pins;
+            if (!_reader.TryReadStruct<StdVector>(address, out var vector) || vector.First == 0 ||
+                vector.Last <= vector.First || vector.End < vector.Last)
+                continue;
+
+            var size = (long)(vector.Last - vector.First);
+            const int stride = 28;
+            if (size > 65536 || size % stride != 0) continue;
+            if (_mapPinBytes.Length < size) _mapPinBytes = new byte[(int)size];
+            var bytes = _mapPinBytes.AsSpan(0, (int)size);
+            if (_reader.TryReadBytes(vector.First, bytes) != bytes.Length ||
+                !_reader.TryReadStruct<StdVector>(address, out var after) ||
+                after.First != vector.First || after.Last != vector.Last)
+                continue;
+
+            var pins = MemoryMarshal.Cast<byte, MapPin>(bytes);
+            // A nearby native player marker corroborates that this vector belongs to the current map.
+            var currentMap = false;
+            foreach (var pin in pins)
+            {
+                if (pin.Icon != 0 || pin.Flags != 0x100 || NumVec2.DistanceSquared(pin.Grid, player) > 128 * 128 ||
+                    !ValidPinGrid(pin.Grid)) continue;
+                currentMap = true;
+                break;
+            }
+            if (!currentMap) continue;
+
+            foreach (var pin in pins)
+            {
+                if (pin.Icon != SupplyChestMapIcon || (pin.Flags & 1) == 0 || !ValidPinGrid(pin.Grid) ||
+                    !float.IsFinite(pin.World.Z)) continue;
+                var id = SupplyChestId(pin.Grid);
+                var existing = entities.FindIndex(e => e.Id == id);
+                if (existing >= 0)
+                {
+                    entities[existing] = entities[existing] with { Poi = true };
+                    continue;
+                }
+                entities.Add(new EntityDot(id, 0, pin.Grid, pin.World, EntityCategory.Chest, SupplyChestMetadata,
+                    0, 0, true, 0, Rarity.NonMonster, false));
+            }
+        }
+    }
+
+    private static bool ValidPinGrid(NumVec2 grid) =>
+        grid.X is >= 0 and < 16383.5f && grid.Y is >= 0 and < 16383.5f;
+
     /// <summary>
     /// The map elements are discovered once per area. The map is open when an element that has been
     /// observed both visible and hidden is currently visible. Read its live projection fields, or
@@ -1208,19 +1317,7 @@ public sealed partial class Poe2Live
     /// </summary>
     public MapUi ReadMap(nint inGameState, nint areaInstance)
     {
-        if (areaInstance != _mapCacheKey)
-        {
-            _mapCacheKey = areaInstance;
-            _mapEls.Clear();
-            _everHidden.Clear();
-            _everVisible.Clear();
-            _retryMapRootsAt = 0;
-        }
-        if (_mapEls.Count == 0 && Environment.TickCount64 >= _retryMapRootsAt)
-        {
-            _retryMapRootsAt = Environment.TickCount64 + 2000;
-            DiscoverMapElements(inGameState);
-        }
+        EnsureMapElements(inGameState, areaInstance);
 
         var visibleCount = 0;
         var any = false; MapUi anyUi = default;
@@ -1252,6 +1349,23 @@ public sealed partial class Poe2Live
         // always-on baseline, so >=2 visible ≈ open. Superseded as soon as a real toggle is seen.
         var projection = haveTogglerUi ? togglerUi : anyUi;
         return projection with { IsVisible = sawToggler ? togglerVisible : visibleCount >= 2 };
+    }
+
+    private void EnsureMapElements(nint inGameState, nint areaInstance)
+    {
+        if (areaInstance != _mapCacheKey)
+        {
+            _mapCacheKey = areaInstance;
+            _mapEls.Clear();
+            _everHidden.Clear();
+            _everVisible.Clear();
+            _retryMapRootsAt = 0;
+        }
+        if (_mapEls.Count == 0 && Environment.TickCount64 >= _retryMapRootsAt)
+        {
+            _retryMapRootsAt = Environment.TickCount64 + 2000;
+            DiscoverMapElements(inGameState);
+        }
     }
 
     private void DiscoverMapElements(nint inGameState)

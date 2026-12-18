@@ -861,20 +861,12 @@ public sealed class OverlayRenderer : IDisposable
     private static readonly Color4 ColExchangeGold = ColorFromU(0xFFC8A24Du);  // Kalguur gold — title accent rule
     private static readonly Color4 ColExchangeBar = ColorFromU(0xFF6E5A30u);   // muted bronze — depth bars
 
-    /// <summary>The Currency Exchange "Sell Guide": a TOP-RIGHT panel (only while the exchange is open) that
-    /// answers "what ratio do I list at to get the best return for what I'm selling?". The WANTED side is the
-    /// RECEIVE ladder (your counterparties — what you get per unit sold); rows are best-ratio-first, shown as
-    /// "list ≥ {ratio} → move up to {cumulative}". The best ratio (thin top — only a little fills there) is
-    /// green; the deepest single tier (best ratio you can actually move size at) is amber. A one-line note
-    /// shows the competition (other sellers, the OFFERED side's best). Screen-space; mirrors DrawRuneforge's
-    /// brush/text reuse. NOTE: volume units (raw ListedCount vs ×Give/Get) pending in-game validation.</summary>
+    /// <summary>Show available tiers in the same order as Market Ratio. Bars show the stock
+    /// at each rate and the right column accumulates it in units of the requested currency.</summary>
     private void DrawCurrencyExchange(ID2D1RenderTarget rt, RenderContext ctx)
     {
         if (!ctx.ExchangeOpen) return;
-        // OFFERED = orders giving your have-item for your want-item = your actual SELL ladder (the ≤market
-        // rows the game shows). WANTED = the opposite (buy) side. Both already in SELL units (RadarApp).
         var sell = ctx.ExchangeOffered ?? (IReadOnlyList<ExchangeRow>)Array.Empty<ExchangeRow>();
-        var buy = ctx.ExchangeWanted ?? (IReadOnlyList<ExchangeRow>)Array.Empty<ExchangeRow>();
         if (sell.Count == 0) return;
 
         const float pad = 10f, rowH = 16f, titleH = 17f, subH = 14f, heroH = 18f, headH = 14f, sepH = 6f;
@@ -898,17 +890,17 @@ public sealed class OverlayRenderer : IDisposable
             return;
         }
 
-        const int maxRows = 6;
-        var rowsShown = Math.Min(maxRows, sell.Count);
+        var rowsShown = sell.Count;
         var hasFill = ctx.ExchangeHaveQty > 0 && !string.IsNullOrEmpty(ctx.ExchangeFillNote);
-        var top = sell[0];
         // The deepest tier (max marginal volume) gets the amber bar; scale all bars to the largest tier.
         var deepIdx = 0; long maxStock = 1;
         for (var i = 0; i < rowsShown; i++) if (sell[i].Stock > maxStock) { maxStock = sell[i].Stock; deepIdx = i; }
 
         float h = pad * 2f + titleH + subH + (hasFill ? heroH + sepH : 0f) + sepH + headH + rowH * rowsShown;
         float x = pinned ? Math.Max(4f, ctx.ExchangePanelX - w - 8f) : ctx.WindowWidth - w - 10f;
-        float y = anchorY;
+        // Keep the order inputs accessible on narrow screens.
+        float y = pinned && ctx.ExchangePanelX < w + 12f
+            ? Math.Min(anchorY + 260f, ctx.WindowHeight - h - 4f) : anchorY;
         rt.FillRectangle(new Vortice.RawRectF(x, y, x + w, y + h), _bPanel!);
         float lx = x + pad, rx = x + w - pad, cy = y + pad;
 
@@ -927,13 +919,7 @@ public sealed class OverlayRenderer : IDisposable
 
         // Subtitle: best sell/buy ratios + spread, at a glance (warm grey).
         _bStyle.Color = ColExchangeDim;
-        string sub;
-        if (buy.Count > 0 && buy[0].Ratio > 0 && top.Ratio > 0)
-        {
-            var spreadPct = Math.Abs(top.Ratio - buy[0].Ratio) / Math.Min(top.Ratio, buy[0].Ratio) * 100.0;
-            sub = UiText.T($"buy @ {top.Ratio:0.##}:1  ·  bid {buy[0].Ratio:0.##}:1  ·  spread {spreadPct:0.#}%");
-        }
-        else sub = UiText.T($"buy @ {top.Ratio:0.##}:1");
+        var sub = UiText.T(ctx.ExchangeSummary ?? "");
         rt.DrawText(sub, _tf!, new Rect(lx, cy, rx, cy + subH), _bStyle, DrawTextOptions.Clip);
         cy += subH;
 
@@ -942,18 +928,18 @@ public sealed class OverlayRenderer : IDisposable
         {
             cy += sepH;
             _bStyle.Color = ColExchangeFill;
-            rt.DrawText(ctx.ExchangeFillNote!, _tf!, new Rect(lx, cy, rx, cy + heroH), _bStyle, DrawTextOptions.Clip);
+            rt.DrawText(UiText.T(ctx.ExchangeFillNote!), _tf!, new Rect(lx, cy, rx, cy + heroH), _bStyle, DrawTextOptions.Clip);
             cy += heroH;
         }
 
         // Depth ladder header + bars (the signature). ratio | bar∝volume | cumulative.
         cy += sepH;
         _bStyle.Color = ColExchangeDim;
-        rt.DrawText(UiText.T("rate"), _tf!, new Rect(lx, cy, lx + 52f, cy + headH), _bStyle, DrawTextOptions.Clip);
-        rt.DrawText(UiText.T("depth →"), _tf!, new Rect(rx - 96f, cy, rx, cy + headH), _bStyle, DrawTextOptions.Clip);
+        rt.DrawText(UiText.T("want:have"), _tf!, new Rect(lx, cy, lx + 76f, cy + headH), _bStyle, DrawTextOptions.Clip);
+        rt.DrawText(UiText.T("stock (total)"), _tf!, new Rect(rx - 96f, cy, rx, cy + headH), _bStyle, DrawTextOptions.Clip);
         cy += headH;
 
-        const float ratioW = 52f, cumW = 52f, barGap = 6f;
+        const float ratioW = 76f, cumW = 74f, barGap = 6f;
         float barX = lx + ratioW + barGap, barMaxW = rx - cumW - barGap - barX;
         for (var i = 0; i < rowsShown; i++)
         {
@@ -964,7 +950,7 @@ public sealed class OverlayRenderer : IDisposable
             _bStyle.Color = i == 0 ? ColExchangeRec : i == deepIdx ? ColExchangeVol : ColExchangeBar;
             rt.FillRectangle(new Vortice.RawRectF(barX, cy + 2f, barX + bw, cy + rowH - 2f), _bStyle);
             _bStyle.Color = rowCol;
-            rt.DrawText($"{r.Ratio:0.##}:1", _tf!, new Rect(lx, cy, lx + ratioW, cy + rowH), _bStyle, DrawTextOptions.Clip);
+            rt.DrawText(ExchangeGuide.Rate(r), _tf!, new Rect(lx, cy, lx + ratioW, cy + rowH), _bStyle, DrawTextOptions.Clip);
             rt.DrawText(r.CumStock.ToString("N0"), _tf!, new Rect(rx - cumW, cy, rx, cy + rowH), _bStyle, DrawTextOptions.Clip);
             cy += rowH;
         }

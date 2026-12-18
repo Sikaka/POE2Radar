@@ -76,6 +76,7 @@ public sealed class RadarApp : IDisposable
         public static readonly AtlasRender Closed = new(false, Array.Empty<AtlasMark>(), null, null, null, null, Array.Empty<AtlasAutoSpec>());
         public static readonly AtlasRender OpenWithoutNodes = Closed with { Open = true };
     }
+    private int _atlasRulesVersion;
     private volatile AtlasRender _atlasRender = AtlasRender.Closed;
     private readonly List<AtlasMark> _atlasMarkFrame = new();   // render-thread scratch: marks with per-frame-fresh relPos
 
@@ -273,7 +274,10 @@ public sealed class RadarApp : IDisposable
     // instead of clearing it. AreaHash is the stable per-instance id (same instance → same hash;
     // a re-rolled map → new hash → fresh auto-nav). In-session only and capped (LRU) so a long
     // session can't grow it unbounded. _selectionAreaHash is the hash _selectedIds belong to now.
-    private readonly Dictionary<uint, List<string>> _zoneSelections = new();
+    private readonly Dictionary<uint, (List<string> Ids, HashSet<string> TrackedSupplies)> _zoneSelections = new();
+    private readonly HashSet<string> _trackedSupplies = new();
+    private readonly HashSet<NumVec2> _retiredSupplyEstimates = new();
+    private readonly Dictionary<NumVec2, NumVec2> _supplyApproaches = new();
     private readonly List<uint> _zoneOrder = new();                      // insertion order, for LRU eviction
     private uint _selectionAreaHash;
     private const int MaxRememberedZones = 64;
@@ -332,6 +336,52 @@ public sealed class RadarApp : IDisposable
             _displayRules.Replace(DisplayRules.BuildDefault(
                 _settings.Styles, _settings.ShowMonsters, _watched.All));
             Console.WriteLine($"Display rules: seeded {_displayRules.Count} from legacy config (first run).");
+        }
+        // Suspend pre-1.0 reward predictions once. The dashboard can opt back in independently.
+        if (!_settings.ExpeditionPricingResetV1)
+        {
+            _settings.Monoliths.Enabled = false;
+            _settings.ExpeditionPricingResetV1 = true;
+            _settings.Save();
+        }
+        if (!_settings.SupplyEstimateRuleSeeded)
+        {
+            if (!_displayRules.All.Any(rule => rule.Match?.Contains(SupplyTerrain.Path, StringComparer.OrdinalIgnoreCase) == true))
+                _displayRules.Add(DisplayRules.SupplyEstimateRule());
+            _settings.SupplyEstimateRuleSeeded = true;
+            _settings.Save();
+        }
+        if (!_settings.SupplyChestRuleSeeded)
+        {
+            var rules = _displayRules.All.ToList();
+            var supply = DisplayRules.SupplyChestRule();
+            if (!rules.Any(rule => string.Equals(rule.Name, supply.Name, StringComparison.OrdinalIgnoreCase) ||
+                rule.Match?.Contains(Poe2Live.SupplyChestMetadata, StringComparer.OrdinalIgnoreCase) == true))
+            {
+                var fallback = rules.FindIndex(rule => !rule.Hide && rule.Match is not { Count: > 0 } &&
+                    (rule.Categories is not { Count: > 0 } ||
+                     rule.Categories.Contains("Chest", StringComparer.OrdinalIgnoreCase) ||
+                     string.Equals(rule.Poi, "Yes", StringComparison.OrdinalIgnoreCase)));
+                rules.Insert(fallback >= 0 ? fallback : rules.Count, supply);
+                _displayRules.Replace(rules);
+            }
+            _settings.SupplyChestRuleSeeded = true;
+            _settings.Save();
+        }
+        if (!_settings.SupplyChestPathMigrated)
+        {
+            var rules = _displayRules.All;
+            var previousDefault = rules.FirstOrDefault(rule =>
+                string.Equals(rule.Name, Poe2Live.SupplyChestName, StringComparison.OrdinalIgnoreCase) &&
+                rule.Match is [var path] &&
+                string.Equals(path, Poe2Live.SupplyChestMetadata, StringComparison.OrdinalIgnoreCase));
+            if (previousDefault is not null)
+            {
+                previousDefault.Match = DisplayRules.SupplyChestRule().Match;
+                _displayRules.Replace(rules);
+            }
+            _settings.SupplyChestPathMigrated = true;
+            _settings.Save();
         }
         // One-time: fold any user landmark-tile patterns into Tile display rules (the unified system),
         // then clear the old config so it's retired and won't double-apply or re-migrate.
@@ -777,7 +827,7 @@ public sealed class RadarApp : IDisposable
             return;
         }
         var rewards = _runeforge.ReadRewards(inGameState, _window.Width, _window.Height);
-        if (!_runeforge.PanelOpen || rewards.Count == 0)
+        if (!_settings.Monoliths.Enabled || !_runeforge.PanelOpen || rewards.Count == 0)
         {
             if (!ReferenceEquals(_runeRender, RuneRender.Closed)) _runeRender = RuneRender.Closed;
             return;
@@ -800,11 +850,7 @@ public sealed class RadarApp : IDisposable
         _runeRender = new RuneRender(labels.Count > 0, labels);
     }
 
-    /// <summary>Read the open Currency Exchange (Kalguur market) order book (cheap when closed — the reader
-    /// returns <c>Book.Closed</c> without a panel) and publish an aggregated depth ladder per side for the
-    /// renderer to draw in the top-right corner. OFFERED ("I Have") is sorted best-ratio-first (Ratio
-    /// descending), WANTED ("I Want") best-first too (Ratio ascending); the "&lt; rest" everything-below bucket
-    /// is excluded from the drawn rows. Mirrors <see cref="UpdateRuneforge"/>'s gate→read→publish shape. World thread.</summary>
+    /// <summary>Publish available stock and a whole-lot estimate using the game's I Want / I Have order.</summary>
     private void UpdateCurrencyExchange(nint inGameState)
     {
         var cfg = _settings.CurrencyExchange;
@@ -826,112 +872,21 @@ public sealed class RadarApp : IDisposable
             && _priceBook.IsLoaded)
             _priceBook.ObserveMarket(wantName, haveName, book.MarketWant, book.MarketHave);
 
-        // Build the OFFERED ladder — the orders the user actually transacts with. Validated live 2026-06-29
-        // (Research --exchange-read, Exalt→Divine): each OFFERED entry is a counterparty selling the user's
-        // WANT currency. The user PAYS `Get` units of their HAVE currency and RECEIVES `Give` units of their
-        // WANT currency, so rate = Get/Give = HAVE-per-WANT (LOWER is the better price for the user), and
-        // `ListedCount` is that order's depth in HAVE currency (the cap on how much the user can pay into it).
-        // Sort cheapest-rate-first (the order the game fills) and accumulate HAVE-currency depth. The "< rest"
-        // everything-below bucket is dropped from the drawn rows.
-        static List<ExchangeRow> BuildSellLadder(IReadOnlyList<Poe2CurrencyExchange.StockEntry> side)
-        {
-            var priced = new List<Poe2CurrencyExchange.StockEntry>(side.Count);
-            foreach (var e in side) if (!e.IsRest && e.Get > 0 && e.Give > 0 && e.ListedCount > 0) priced.Add(e);
-            priced.Sort((a, b) => a.Ratio.CompareTo(b.Ratio));   // Ratio = Get/Give = have-per-want; cheapest first
-            var rows = new List<ExchangeRow>(priced.Count);
-            long cum = 0;
-            for (var i = 0; i < priced.Count; i++)
-            {
-                long depthHave = priced[i].ListedCount;          // depth in HAVE currency (what the user pays)
-                cum += depthHave;
-                rows.Add(new ExchangeRow(priced[i].Ratio, depthHave, cum, Recommended: i == 0, Give: priced[i].Give, Get: priced[i].Get));
-            }
-            return rows;
-        }
-
-        var offered = BuildSellLadder(book.Offered);
-        // WANTED = competing buyers (people paying their HAVE for the user's WANT). For the spread display only,
-        // express their bid in the SAME have-per-want unit: a WANTED entry GETS `Get` want-units and GIVES
-        // `Give` have-units, so its bid = Give/Get. Highest bid first.
-        var wanted = new List<ExchangeRow>();
-        {
-            var bids = new List<Poe2CurrencyExchange.StockEntry>(book.Wanted.Count);
-            foreach (var e in book.Wanted) if (!e.IsRest && e.Get > 0 && e.Give > 0 && e.ListedCount > 0) bids.Add(e);
-            bids.Sort((a, b) => (b.Give / (double)b.Get).CompareTo(a.Give / (double)a.Get));
-            long cum = 0;
-            foreach (var e in bids) { var rate = e.Give / (double)e.Get; cum += e.ListedCount; wanted.Add(new ExchangeRow(rate, e.ListedCount, cum, Recommended: false, Give: e.Give, Get: e.Get)); }
-        }
-
-        var bestOfferedRatio = offered.Count > 0 ? offered[0].Ratio : 0.0;   // best (cheapest) price the user pays
-        var bestWantedRatio = wanted.Count > 0 ? wanted[0].Ratio : 0.0;      // best competing buy bid
-
-        // Summary (API + subtitle source): best price each side + the spread between them, all have-per-want.
-        var parts = new List<string>(3);
-        if (offered.Count > 0) parts.Add($"buy @ {bestOfferedRatio:0.##}:1");
-        if (wanted.Count > 0) parts.Add($"bid {bestWantedRatio:0.##}:1");
-        if (offered.Count > 0 && wanted.Count > 0 && bestOfferedRatio > 0 && bestWantedRatio > 0)
-        {
-            var spreadPct = System.Math.Abs(bestOfferedRatio - bestWantedRatio) / System.Math.Min(bestOfferedRatio, bestWantedRatio) * 100.0;
-            parts.Add($"spread {spreadPct:0.#}%");
-        }
-
-        // RECOMMENDED FILL (the headline): simulate the game filling the user's "I Have" quantity against the
-        // sell ladder, cheapest tier first, accumulating the WANT units received (= pay / rate). Then recommend
-        // the clean WHOLE-want-unit result: the HAVE spent to receive exactly `whole` want units, the blended
-        // rate, and any HAVE left over. (e.g. 1000 exalt → "spend 974 → get 2  @ 487:1  ·  26 left".)
-        var fillNote = "";
+        var offered = ExchangeGuide.Ladder(book.Offered, reverse: false, 64);
+        var wanted = ExchangeGuide.Ladder(book.Wanted, reverse: true, cfg.MaxRows);
+        var summary = ExchangeGuide.Summary(offered, wanted);
         var haveQty = book.HaveQty;
-        if (offered.Count > 0)
-        {
-            if (haveQty <= 0)
-            {
-                fillNote = $"best @ {bestOfferedRatio:0.##}:1  ·  set 'I have' to size it";
-            }
-            else
-            {
-                long remaining = haveQty;   // HAVE-currency still to spend
-                double received = 0;        // WANT-currency received (fractional)
-                foreach (var r in offered)
-                {
-                    if (remaining <= 0) break;
-                    long pay = System.Math.Min(remaining, r.Stock);   // r.Stock = HAVE-currency depth at this tier
-                    if (r.Ratio > 0) received += pay / r.Ratio;       // want received = have paid / (have-per-want)
-                    remaining -= pay;
-                }
-                var whole = (long)System.Math.Floor(received);
-                if (whole <= 0)
-                {
-                    // not even one whole want-unit fills — show the fractional result + effective rate
-                    var eff = received > 0 ? (haveQty - remaining) / received : bestOfferedRatio;
-                    fillNote = $"{haveQty:N0} → {received:0.##}  @ {eff:0.##}:1";
-                }
-                else
-                {
-                    // HAVE needed for exactly `whole` want units: re-sweep, stopping once `whole` is reached.
-                    long payForWhole = 0; double acc = 0;
-                    foreach (var r in offered)
-                    {
-                        if (acc >= whole || r.Ratio <= 0) break;
-                        var needWant = whole - acc;                                  // want units still needed
-                        var canWant = System.Math.Min(needWant, r.Stock / r.Ratio);  // want available at this tier
-                        payForWhole += (long)System.Math.Ceiling(canWant * r.Ratio); // have for that
-                        acc += canWant;
-                    }
-                    var effRate = payForWhole / (double)whole;
-                    var leftover = haveQty - payForWhole;
-                    fillNote = leftover > 0
-                        ? $"spend {payForWhole:N0} → get {whole:N0}  @ {effRate:0.##}:1  ·  {leftover:N0} left"
-                        : $"spend {payForWhole:N0} → get {whole:N0}  @ {effRate:0.##}:1";
-                }
-            }
-        }
+        var fillNote = ExchangeGuide.Fill(offered, haveQty);
+        // Limit only the visible rows. The user's display setting must not change fill estimates.
+        var visibleRows = Math.Clamp(cfg.MaxRows, 1, 64);
+        if (offered.Count > visibleRows) offered.RemoveRange(visibleRows, offered.Count - visibleRows);
         // Pin anchor: the exchange panel's screen rect (read live on its own element) so the renderer can
         // place the card at the panel's top-left. Falls back to (0,0) → renderer uses its default corner.
         float panelX = 0f, panelY = 0f;
         if (book.PanelAddr != 0 && _live.TryUiElementRect(book.PanelAddr, _window.Width, _window.Height, out var px, out var py, out _, out _))
         { panelX = px; panelY = py; }
 
-        _exchangeRender = new ExchangeRender(true, offered, wanted, string.Join(" · ", parts), haveQty, fillNote,
+        _exchangeRender = new ExchangeRender(true, offered, wanted, summary, haveQty, fillNote,
             panelX, panelY, _settings.CurrencyExchange.Collapsed);
     }
 
@@ -1529,7 +1484,13 @@ public sealed class RadarApp : IDisposable
     private void WorldTick(nint inGameState, nint areaInstance, nint localPlayer)
     {
         // AreaInstance is a fresh object per area — use its address to invalidate per-area caches.
-        if (areaInstance != _lastAreaInstance) { _terrain = null; _lastAreaInstance = areaInstance; }
+        if (areaInstance != _lastAreaInstance)
+        {
+            _terrain = null;
+            _lastAreaInstance = areaInstance;
+            _retiredSupplyEstimates.Clear();
+            _supplyApproaches.Clear();
+        }
         var areaHash = _live.AreaHash(areaInstance);
         var areaLevel = _live.AreaLevel(areaInstance);
         var areaCode = _live.AreaCode(areaInstance);
@@ -1544,6 +1505,10 @@ public sealed class RadarApp : IDisposable
         _charLevel = _live.PlayerLevel(localPlayer);   // changes ~never; 30 Hz is plenty
         _terrain ??= _live.Terrain(areaInstance);
         _entities = _live.Entities(areaInstance, localPlayer);
+        _live.AddSupplyChestPins(_entities, inGameState, areaInstance, player);
+        // A confirmed or opened chest retires its terrain estimate even if the chest is filtered out.
+        foreach (var entity in _entities)
+            if (Poe2Live.IsSupplyChest(entity.Metadata)) _retiredSupplyEstimates.Add(entity.Grid);
         // Drop the local player's own entity — it lives in the AwakeEntities map like any
         // other Player, but the dedicated center blip already represents "you" (gated by
         // ShowPlayerBlip). Without this, a Player-category dot renders at map-center even with
@@ -1594,7 +1559,7 @@ public sealed class RadarApp : IDisposable
         // league when no manual override is set. Cached per area in Poe2Live; SetDetectedLeague no-ops
         // unless it changed (and triggers a re-fetch only while auto-detecting).
         _priceBook.SetDetectedLeague(_live.LeagueName(areaInstance));
-        _landmarks = _live.Landmarks(areaInstance); // cached per area in Poe2Live
+        _landmarks = ActiveLandmarks(_live.Landmarks(areaInstance, _terrain), player);
 
         // Decide which mobs get an HP bar + their style ONCE here (rule resolve + colour parse) —
         // the per-render-frame path then only re-reads position/HP for this small set. Returns a fresh
@@ -1654,6 +1619,7 @@ public sealed class RadarApp : IDisposable
         // they're already gone from the map + nav-target list, but the still-present (faded)
         // entity would otherwise keep resolving, so the route would keep pathing to it.
         PruneCompletedTargets();
+        SelectDiscoveredSupplyChests();
 
         // Per-tick route maintenance (draw-only, NO A* on this thread). For each selected
         // target: cheaply advance its cursor; fire a BACKGROUND replan only on a real trigger.
@@ -2102,11 +2068,36 @@ public sealed class RadarApp : IDisposable
     /// 0 gate (the default) — always pass, so existing behavior is unchanged unless the user opts in.</summary>
     private bool MonolithNavAllowed(in Poe2Live.EntityDot e)
     {
-        if (_settings.Monoliths.MinValueEx <= 0) return true;
+        if (!_settings.Monoliths.Enabled || _settings.Monoliths.MinValueEx <= 0) return true;
         if (e.Metadata.IndexOf("Expedition2Encounter", StringComparison.OrdinalIgnoreCase) < 0) return true;
         foreach (var mk in _monoRender.Markers)
             if (NumVec2.DistanceSquared(mk.Grid, e.Grid) < 1f) return true;  // same-tick grid → exact match
         return false;
+    }
+
+    private IReadOnlyList<Poe2Live.Landmark> ActiveLandmarks(IReadOnlyList<Poe2Live.Landmark> landmarks, NumVec2 player)
+    {
+        List<Poe2Live.Landmark>? filtered = null;
+        for (var i = 0; i < landmarks.Count; i++)
+        {
+            var landmark = landmarks[i];
+            if (landmark.Path == SupplyTerrain.Path)
+            {
+                var center = landmark.Center;
+                // Also retire a false lead once the player has checked the center of the block.
+                if (NumVec2.DistanceSquared(player, center) <= 25 * 25)
+                    _retiredSupplyEstimates.Add(center);
+                if (_retiredSupplyEstimates.Any(point => SupplyTerrain.Contains(center, point)))
+                {
+                    filtered ??= landmarks.Take(i).ToList();
+                    continue;
+                }
+                if (_terrain != null && !_supplyApproaches.ContainsKey(center))
+                    _supplyApproaches[center] = SupplyTerrain.Approach(_terrain, center);
+            }
+            filtered?.Add(landmark);
+        }
+        return filtered ?? landmarks;
     }
 
     private List<NavTarget> BuildNavTargets(NumVec2 player)
@@ -2127,7 +2118,9 @@ public sealed class RadarApp : IDisposable
         // AutoPath true only when the matched rule's Auto-path flag is set.
         var pois = _entities
             .Where(e => e.IsAlive && !e.IconComplete && !Poe2Live.IsAbyssCrack(e.Metadata)) // ~15 segments per crack: navigate to the pit
-            .Select(e => (e, nav: (_displayRules.Resolve(e)?.Navigable ?? false) && MonolithNavAllowed(e)))
+            .Select(e => (e, rule: _displayRules.Resolve(e)))
+            .Where(x => !Poe2Live.IsSupplyChest(x.e.Metadata) || (!x.e.Opened && x.rule is { Hide: false }))
+            .Select(x => (x.e, nav: (x.rule?.Navigable ?? false) && MonolithNavAllowed(x.e)))
             .Where(x => x.e.Poi
                         || (x.e.Category == Poe2Live.EntityCategory.Monster && x.e.Rarity == Poe2Live.Rarity.Unique)
                         || x.nav)
@@ -2152,19 +2145,20 @@ public sealed class RadarApp : IDisposable
         lock (_navLock)
         {
             // Save what was selected in the zone we're leaving, keyed by ITS instance hash.
-            if (_selectionAreaHash != 0) RememberZoneSelection(_selectionAreaHash, _selectedIds);
+            if (_selectionAreaHash != 0) RememberZoneSelection(_selectionAreaHash);
 
             _selectedIds.Clear();
+            _trackedSupplies.Clear();
             _selectionCapWarned = false;
             _selectionAreaHash = areaHash;
 
             // Returning to a remembered instance → restore its selection verbatim (the user's explicit
             // choices win, including an intentionally-empty one, so a zone they cleared stays cleared).
-            List<string>? remembered = null;
-            restored = areaHash != 0 && _zoneSelections.TryGetValue(areaHash, out remembered);
-            if (restored)
+            if (areaHash != 0 && _zoneSelections.TryGetValue(areaHash, out var remembered))
             {
-                foreach (var id in remembered!)
+                restored = true;
+                _trackedSupplies.UnionWith(remembered.TrackedSupplies);
+                foreach (var id in remembered.Ids)
                 {
                     if (_selectedIds.Count >= MaxSelectedTargets) break;
                     if (!_selectedIds.Contains(id)) _selectedIds.Add(id);
@@ -2172,12 +2166,13 @@ public sealed class RadarApp : IDisposable
             }
             else
             {
+                restored = false;
                 // First visit to this instance: auto-select every target whose display rule opted into
                 // auto-pathing (the per-rule "Auto-path" flag), capped so colors/planning stay bounded.
                 foreach (var t in _navTargets)
                 {
                     if (_selectedIds.Count >= MaxSelectedTargets) break;
-                    if (t.AutoPath && !_selectedIds.Contains(t.Id))
+                    if (t.AutoPath && !IsSupplyTarget(t) && !_selectedIds.Contains(t.Id))
                         _selectedIds.Add(t.Id);
                 }
             }
@@ -2187,6 +2182,32 @@ public sealed class RadarApp : IDisposable
 
         if (count > 0)
             Console.WriteLine($"\nNav: {(restored ? "restored" : "auto-selected")} {count} target(s) on zone change.");
+    }
+
+    private static bool IsSupplyTarget(NavTarget target) =>
+        target.MatchKey == SupplyTerrain.Path || Poe2Live.IsSupplyChest(target.MatchKey);
+
+    // Supplies can be revealed after zone entry. Remember which chests have already been selected
+    // so toggling a route off, clearing routes, or revisiting the instance keeps that choice.
+    private void SelectDiscoveredSupplyChests()
+    {
+        lock (_navLock)
+        {
+            // Remove stale estimate routes before allocating a slot to the exact pin.
+            _selectedIds.RemoveAll(id => id.StartsWith("t:" + SupplyTerrain.Path + "@", StringComparison.Ordinal)
+                && !_navTargets.Any(target => target.Id == id));
+            foreach (var target in _navTargets)
+            {
+                if (!target.AutoPath || !IsSupplyTarget(target)) continue;
+                if (_selectedIds.Contains(target.Id))
+                {
+                    _trackedSupplies.Add(target.Id);
+                    continue;
+                }
+                if (_selectedIds.Count < MaxSelectedTargets && _trackedSupplies.Add(target.Id))
+                    _selectedIds.Add(target.Id);
+            }
+        }
     }
 
     /// <summary>
@@ -2208,15 +2229,15 @@ public sealed class RadarApp : IDisposable
                 if (!id.StartsWith("e:", StringComparison.Ordinal) || !uint.TryParse(id.AsSpan(2), out var eid))
                     return false;
                 foreach (var e in _entities)
-                    if (e.Id == eid) return e.IconComplete; // present → prune iff completed; else keep
+                    if (e.Id == eid) return e.IconComplete || (e.Opened && Poe2Live.IsSupplyChest(e.Metadata));
                 return false; // absent (out of range) → keep; it may return
             });
         }
     }
 
-    /// <summary>Store a copy of <paramref name="ids"/> under <paramref name="hash"/>, evicting the
+    /// <summary>Store the current selection and tracked supplies under <paramref name="hash"/>, evicting the
     /// oldest remembered zone when the table is full. Call under <see cref="_navLock"/>.</summary>
-    private void RememberZoneSelection(uint hash, List<string> ids)
+    private void RememberZoneSelection(uint hash)
     {
         if (!_zoneSelections.ContainsKey(hash))
         {
@@ -2227,7 +2248,7 @@ public sealed class RadarApp : IDisposable
             }
             _zoneOrder.Add(hash);
         }
-        _zoneSelections[hash] = new List<string>(ids);
+        _zoneSelections[hash] = (new(_selectedIds), new(_trackedSupplies));
     }
 
     /// <summary>Surfacing matcher fed to Poe2Live: a terrain tile surfaces as a landmark when a user
@@ -2382,7 +2403,13 @@ public sealed class RadarApp : IDisposable
         {
             var key = id[2..];
             foreach (var lm in _landmarks)
-                if (lm.Key == key) { grid = lm.Center; return true; }
+                if (lm.Key == key)
+                {
+                    grid = lm.Path == SupplyTerrain.Path
+                        ? _supplyApproaches.GetValueOrDefault(lm.Center, lm.Center)
+                        : lm.Center;
+                    return true;
+                }
             return false;
         }
 
@@ -2499,6 +2526,7 @@ public sealed class RadarApp : IDisposable
         if (string.IsNullOrEmpty(metadata)) return "(entity)";
         if (Poe2Live.IsAbyssPit(metadata)) return UiText.T("Abyss Pit");
         if (Poe2Live.IsAbyssEntrance(metadata)) return UiText.T("Abyss Entrance");
+        if (Poe2Live.IsSupplyChest(metadata)) return UiText.T(Poe2Live.SupplyChestName);
 
         // Prefer a curated friendly name from the entity-name table when one exists
         // (e.g. "Lightning Wraith"); fall back to the path-derived prettifier below.
@@ -2570,15 +2598,11 @@ public sealed class RadarApp : IDisposable
     public void ClearNavSelection() => ClearPathTargets();
 
     /// <summary>API (/api/atlas): a JSON-ready snapshot of the atlas map-data we can read — the full
-    /// map-archetype catalog and the set of map types present in the current atlas region. Inspection /
-    /// validation only (no spatial graph yet — see resources/atlas-research-notes.md). The reader scans
-    /// + caches, so the first call after entering the atlas may take a moment; called on the API thread.</summary>
+    /// WorldAreas catalog and the separately observed live node graph.</summary>
     private object AtlasJson()
     {
-        // Anchor the scan to the live game-heap slab (the catalog shares the arena with AreaInstance).
-        var d = _atlas.Read(_lastAreaInstance);
-        // Live node graph (atlas nodes are UiElements) — summary + the locally-visible highlight set.
         var nodes = _inGameStateForApi != 0 ? _atlas.ReadNodes(_inGameStateForApi) : new List<Poe2Atlas.AtlasNodeLive>();
+        var d = _atlas.Read(_lastAreaInstance, nodes);
         var vis = nodes.Where(n => n.Visible).ToList();
         return new
         {
@@ -2609,8 +2633,9 @@ public sealed class RadarApp : IDisposable
                 .OrderBy(g => g.Key).Select(g => new { tag = g.Key, count = g.Count() }),
             // Map-archetype KINDS present (Citadel / Boss / Tower / Unique / Merchant) — first-class track
             // targets (improvement 3): tracking "Tower" rings/routes EVERY tower without listing each name.
-            allKinds = nodes.Where(n => !string.IsNullOrEmpty(n.Kind) && n.Kind != "Normal").GroupBy(n => n.Kind)
-                .OrderByDescending(g => g.Count()).Select(g => new { tag = g.Key, count = g.Count() }),
+            allKinds = nodes.Select(n => n.Kind).Concat(new[] { "Castle", "Citadel" })
+                .Where(k => !string.IsNullOrEmpty(k) && k != "Normal").Distinct()
+                .Select(k => new { tag = k, count = nodes.Count(n => n.Kind == k) }).OrderByDescending(k => k.count),
             // maps.json classification tokens (#7): the map TYPE (e.g. "unique") + cross-cutting TAGS
             // (lineage/arbiter). Selectable as one-click route/track targets like allKinds. De-duped union.
             allDataTags = nodes.SelectMany(n =>
@@ -2652,7 +2677,8 @@ public sealed class RadarApp : IDisposable
                     id = n.Id, biome = (int)n.Biome, type = n.IconType, hasContent = n.HasContent,
                     unlocked = n.Unlocked, visited = n.Visited, visible = n.Visible,
                     accessible = n.Accessible, completed = n.Completed, kind = n.Kind,
-                    x = (int)n.X, y = (int)n.Y, map = n.MapName, tags = n.Tags,
+                    x = (int)n.X, y = (int)n.Y, map = n.MapName, code = n.MapCode,
+                    gridX = n.GridX, gridY = n.GridY, tags = n.Tags,
                 }),
         };
     }
@@ -2693,6 +2719,15 @@ public sealed class RadarApp : IDisposable
     {
         if (!_atlas.AllTagsResolved) return;
         var changed = false;
+
+        if (!_settings.AtlasCastlesSeeded)
+        {
+            foreach (var tags in new[] { _settings.AtlasHighlightTags ??= new(), _settings.AtlasNavTags ??= new(), _settings.AtlasArrowTags ??= new() })
+                if (!tags.Contains("Castle", StringComparer.OrdinalIgnoreCase)) tags.Add("Castle");
+            _settings.AtlasHighlightColors.TryAdd("Castle", "#ef8752");
+            _settings.AtlasCastlesSeeded = true;
+            changed = true;
+        }
 
         if (!_settings.AtlasTargetsSeeded)
         {
@@ -2756,6 +2791,11 @@ public sealed class RadarApp : IDisposable
             return;                                          // (manual START/END grids persist)
         }
         _atlasGoodAt = DateTime.UtcNow;
+        // One-time defaults (#6 + #7): seed the built-in "Map Targets" preset (Citadels/bosses/key uniques,
+        // matched by exact internal MapId via the maps.json layer and resolved to the live display name so
+        // the rules stay editable in the dashboard) + the colour groups. Waits for AllTagsResolved (tag
+        // resolution is budget-limited per tick) so the full node set — incl. names/ids — is available.
+        SeedAtlasDefaults(nodes);
         // Live zoom = the nodes' shared canvas scale (+0x130). Use the median (robust to a stray 0/odd node).
         // Drives both the ring projection and the route projection (relPos × winH/1600 × zoom).
         var scales = nodes.Where(n => n.Scale > 0.01f).Select(n => n.Scale).OrderBy(s => s).ToList();
@@ -2801,15 +2841,11 @@ public sealed class RadarApp : IDisposable
         // Rebuild when the #3 hide filters, #5 icon toggle, or #7 group set change.
         sig = sig * 1000003L ^ (_settings.AtlasHideCompleted ? 2L : 0L) ^ (_settings.AtlasHideAccessible ? 4L : 0L)
             ^ (_settings.AtlasShowContentIcons ? 8L : 0L) ^ ((long)(_settings.AtlasGroups?.Count ?? 0) << 4);
+        sig = sig * 1000003L ^ _atlas.GraphNodeCount;
+        sig = sig * 1000003L ^ System.Threading.Volatile.Read(ref _atlasRulesVersion);
         if (_builtAtlasOnce && _atlas.AllTagsResolved && sig == _lastAtlasSig)
             return;   // view + inputs unchanged → marks/route stay frozen (off-screen arrows don't jitter)
-        _lastAtlasSig = sig; _builtAtlasOnce = true;
-
-        // One-time defaults (#6 + #7): seed the built-in "Map Targets" preset (Citadels/bosses/key uniques,
-        // matched by exact internal MapId via the maps.json layer and resolved to the live display name so
-        // the rules stay editable in the dashboard) + the colour groups. Waits for AllTagsResolved (tag
-        // resolution is budget-limited per tick) so the full node set — incl. names/ids — is available.
-        SeedAtlasDefaults(nodes);
+        _lastAtlasSig = sig; _builtAtlasOnce = _atlas.AllTagsResolved;
 
         // A node matches a rule set if its map name or one of its content tags is in the set; returns the
         // matched tag (drives label + colour). Track set ⇒ draw a ring; Arrow set ⇒ off-screen edge arrow.
@@ -2821,6 +2857,7 @@ public sealed class RadarApp : IDisposable
         static string? Match(HashSet<string> set, in Poe2Atlas.AtlasNodeLive nd)
         {
             if (set.Count == 0) return null;
+            if (!string.IsNullOrEmpty(nd.MapCode) && set.Contains(nd.MapCode)) return nd.MapCode;
             if (!string.IsNullOrEmpty(nd.MapName) && set.Contains(nd.MapName)) return nd.MapName;
             if (nd.Tags is { Count: > 0 }) foreach (var t in nd.Tags) if (set.Contains(t)) return t;
             if (!string.IsNullOrEmpty(nd.Kind) && nd.Kind != "Normal" && set.Contains(nd.Kind)) return nd.Kind;
@@ -2982,11 +3019,13 @@ public sealed class RadarApp : IDisposable
             if (nav) navs.Add(tag);
             if (arrow) arrows.Add(tag);
             if (!string.IsNullOrWhiteSpace(color)) colors[tag] = color;
+            else if (_settings.AtlasHighlightColors.TryGetValue(tag, out var previous)) colors[tag] = previous;
         }
         _settings.AtlasHighlightTags = tags;
         _settings.AtlasNavTags = navs;
         _settings.AtlasArrowTags = arrows;
         _settings.AtlasHighlightColors = colors;
+        System.Threading.Interlocked.Increment(ref _atlasRulesVersion);
         _settings.AtlasRulesInitialized = true;   // any explicit edit locks out the Citadel default-seed
         _settings.Save();
     }

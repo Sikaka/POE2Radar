@@ -34,9 +34,8 @@ public readonly record struct PriceResult(string Name, double Exalted, int Quant
 ///   name/icon/price/listingCount all inline on each <c>lines[]</c> row.</item>
 /// </list>
 ///
-/// <para>Price unit: every line's <c>primaryValue</c> is in <b>Divine Orbs</b> (validated against known
-/// anchors — Divine=1, Exalted≈0.0066, and the dirt-cheap unique floor ≈0.0017 div), and
-/// <c>core.rates.exalted</c> is Exalted-per-Divine, so <c>ex = primaryValue × rates.exalted</c> uniformly.</para>
+/// <para>Each overview expresses <c>primaryValue</c> in its own <c>core.primary</c> currency. The
+/// exchange rates give units of each listed currency per primary unit. The primary itself has rate 1.</para>
 ///
 /// <para>Resolve the game's league name against poe.ninja's economy league list, and use that
 /// endpoint's league ID for overviews.</para>
@@ -66,6 +65,7 @@ public sealed class PriceBook
 
     private const string NinjaExchange = "https://poe.ninja/poe2/api/economy/exchange/current/overview";
     private const string NinjaStashItem = "https://poe.ninja/poe2/api/economy/stash/current/item/overview";
+    private const int CacheVersion = 1;
 
     private static readonly HttpClient Http = CreateHttp();
     private static readonly JsonSerializerOptions Json = new()
@@ -284,20 +284,28 @@ public sealed class PriceBook
             var byArt = new Dictionary<string, PricedItem>(StringComparer.OrdinalIgnoreCase);
             var byName = new Dictionary<string, PricedItem>(StringComparer.OrdinalIgnoreCase);
 
-            // Rates default to "not yet known"; the first overview response that carries core.rates sets
-            // them, and ApplyRates fixes ExPerDivine/ExPerChaos for the rest of the fetch + conversions.
-            double exPerDivine = 0;
-
+            double? exPerDivine = null;
+            double? exPerChaos = null;
             foreach (var type in ExchangeTypes)
-                await FetchExchangeAsync(lg, type, byArt, byName, () => exPerDivine, r => exPerDivine = r).ConfigureAwait(false);
+            {
+                var core = await FetchExchangeAsync(lg, type, byArt, byName).ConfigureAwait(false);
+                exPerDivine ??= core?.ExaltedPer("divine");
+                exPerChaos ??= core?.ExaltedPer("chaos");
+            }
             foreach (var type in UniqueTypes)
-                await FetchUniquesAsync(lg, type, byArt, byName, () => exPerDivine, r => exPerDivine = r).ConfigureAwait(false);
+            {
+                var core = await FetchUniquesAsync(lg, type, byArt, byName).ConfigureAwait(false);
+                exPerDivine ??= core?.ExaltedPer("divine");
+                exPerChaos ??= core?.ExaltedPer("chaos");
+            }
 
             if (byArt.Count == 0 && byName.Count == 0) { Status = "fetch returned no rows"; return; }
 
             _byArt = byArt;
             _byName = byName;
             _league = league;
+            ExPerDivine = exPerDivine ?? 1;
+            ExPerChaos = exPerChaos ?? 1;
             _lastFetchUtc = DateTime.UtcNow;
             Status = $"loaded {byName.Count} by name + {byArt.Count} by art for '{league}'";
             SaveCache();
@@ -333,31 +341,14 @@ public sealed class PriceBook
         return leagues.FirstOrDefault()?.Id ?? "";
     }
 
-    // Convert poe.ninja core.rates → our Exalted-per-Divine / Exalted-per-Chaos. rates are "units per
-    // Divine": exalted = ex/div directly; chaos = chaos/div, so ex/chaos = (ex/div)/(chaos/div).
-    private void ApplyRates(NinjaCore? core)
-    {
-        if (core?.Rates == null) return;
-        if (core.Rates.TryGetValue("exalted", out var exPerDiv) && exPerDiv > 0)
-        {
-            ExPerDivine = exPerDiv;
-            if (core.Rates.TryGetValue("chaos", out var chaosPerDiv) && chaosPerDiv > 0)
-                ExPerChaos = exPerDiv / chaosPerDiv;
-        }
-    }
-
-    private async Task FetchExchangeAsync(string leagueEscaped, string type,
-        Dictionary<string, PricedItem> byArt, Dictionary<string, PricedItem> byName,
-        Func<double> getRate, Action<double> setRate)
+    private async Task<NinjaCore?> FetchExchangeAsync(string leagueEscaped, string type,
+        Dictionary<string, PricedItem> byArt, Dictionary<string, PricedItem> byName)
     {
         try
         {
             var url = $"{NinjaExchange}?league={leagueEscaped}&type={type}";
             var data = JsonSerializer.Deserialize<NinjaOverview>(await Http.GetStringAsync(url).ConfigureAwait(false), Json);
-            if (data?.Lines == null) return;
-            if (getRate() <= 0) { ApplyRates(data.Core); setRate(ExPerDivine); }
-            var rate = getRate();
-            if (rate <= 0) return; // can't price without a rate
+            if (data?.Lines == null || data.Core?.ExaltedPerPrimary is not double rate) return null;
 
             // items[] maps id → name/image; join the priced lines[] to it by id.
             var meta = new Dictionary<string, NinjaItem>(StringComparer.Ordinal);
@@ -380,22 +371,19 @@ public sealed class PriceBook
                 var art = ArtBasenameFromIcon(m.Image);
                 if (art != null) Upsert(byArt, art, item, preferVolume: true);
             }
+            return data.Core;
         }
-        catch { /* a missing/empty category is fine — skip it */ }
+        catch { return null; } // Categories can be unavailable in some leagues.
     }
 
-    private async Task FetchUniquesAsync(string leagueEscaped, string type,
-        Dictionary<string, PricedItem> byArt, Dictionary<string, PricedItem> byName,
-        Func<double> getRate, Action<double> setRate)
+    private async Task<NinjaCore?> FetchUniquesAsync(string leagueEscaped, string type,
+        Dictionary<string, PricedItem> byArt, Dictionary<string, PricedItem> byName)
     {
         try
         {
             var url = $"{NinjaStashItem}?league={leagueEscaped}&type={type}";
             var data = JsonSerializer.Deserialize<NinjaOverview>(await Http.GetStringAsync(url).ConfigureAwait(false), Json);
-            if (data?.Lines == null) return;
-            if (getRate() <= 0) { ApplyRates(data.Core); setRate(ExPerDivine); }
-            var rate = getRate();
-            if (rate <= 0) return;
+            if (data?.Lines == null || data.Core?.ExaltedPerPrimary is not double rate) return null;
 
             foreach (var ln in data.Lines)
             {
@@ -407,8 +395,9 @@ public sealed class PriceBook
                 var art = ArtBasenameFromIcon(ln.Icon);
                 if (art != null) Upsert(byArt, art, item, preferVolume: true);
             }
+            return data.Core;
         }
-        catch { }
+        catch { return null; }
     }
 
     /// <summary>Insert/replace on a key collision. By NAME (unique keys) keep the higher value. By ART,
@@ -444,6 +433,7 @@ public sealed class PriceBook
 
     private sealed class CacheDto
     {
+        public int Version { get; set; }
         public string League { get; set; } = "";
         public DateTime FetchedUtc { get; set; }
         public double ExPerDivine { get; set; }
@@ -458,7 +448,11 @@ public sealed class PriceBook
         {
             if (!File.Exists(_cachePath)) { Status = "no cache; will fetch"; return; }
             var dto = JsonSerializer.Deserialize<CacheDto>(File.ReadAllText(_cachePath), Json);
-            if (dto == null) return;
+            if (dto?.Version != CacheVersion)
+            {
+                Status = "outdated price cache; will fetch";
+                return;
+            }
             // Honor a configured league: a cache for a different league shouldn't be used.
             if (_leagueOverride != null && !string.Equals(dto.League, _leagueOverride, StringComparison.OrdinalIgnoreCase)) return;
             _byArt = new Dictionary<string, PricedItem>(dto.ByArt, StringComparer.OrdinalIgnoreCase);
@@ -480,7 +474,8 @@ public sealed class PriceBook
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             var dto = new CacheDto
             {
-                League = _league, FetchedUtc = _lastFetchUtc, ExPerDivine = ExPerDivine, ExPerChaos = ExPerChaos,
+                Version = CacheVersion, League = _league, FetchedUtc = _lastFetchUtc,
+                ExPerDivine = ExPerDivine, ExPerChaos = ExPerChaos,
                 ByArt = new(_byArt), ByName = new(_byName),
             };
             File.WriteAllText(_cachePath, JsonSerializer.Serialize(dto, Json));
@@ -505,9 +500,19 @@ public sealed class PriceBook
     }
     private sealed class NinjaCore
     {
-        public Dictionary<string, double>? Rates { get; set; }   // "units per Divine": exalted, chaos
+        public Dictionary<string, double>? Rates { get; set; }   // Units per primary currency.
         public string? Primary { get; set; }
-        public string? Secondary { get; set; }
+        public double? ExaltedPerPrimary => UnitsPerPrimary("exalted");
+
+        public double? ExaltedPer(string currency) => ExaltedPerPrimary / UnitsPerPrimary(currency);
+
+        private double? UnitsPerPrimary(string currency)
+        {
+            if (string.IsNullOrWhiteSpace(Primary)) return null;
+            if (string.Equals(Primary, currency, StringComparison.OrdinalIgnoreCase)) return 1;
+            return Rates != null && Rates.TryGetValue(currency, out var rate) && double.IsFinite(rate) && rate > 0
+                ? rate : null;
+        }
     }
     private sealed class NinjaItem
     {
@@ -522,7 +527,7 @@ public sealed class PriceBook
         public JsonElement Id { get; set; }
         public string? Name { get; set; }            // uniques: display name
         public string? Icon { get; set; }            // uniques: absolute art url
-        public double PrimaryValue { get; set; }     // value in Divine Orbs (× rates.exalted → Exalted)
+        public double PrimaryValue { get; set; }     // Value in the overview's primary currency.
         public double? VolumePrimaryValue { get; set; } // exchange: trade volume (confidence)
         public int? ListingCount { get; set; }       // uniques: listing count (confidence)
     }

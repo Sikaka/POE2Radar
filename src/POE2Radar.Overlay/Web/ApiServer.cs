@@ -241,7 +241,7 @@ public sealed class ApiServer : IDisposable
                     .Select(e => new
                     {
                         id = e.Id, addr = $"0x{e.Address:X}", category = e.Category.ToString(), metadata = e.Metadata,
-                        name = EntityNameResolver.Shared.ResolveOrShorten(e.Metadata),
+                        name = Poe2Live.IsSupplyChest(e.Metadata) ? Poe2Live.SupplyChestName : EntityNameResolver.Shared.ResolveOrShorten(e.Metadata),
                         poi = e.Poi, iconComplete = e.IconComplete, opened = e.Opened, reaction = e.Reaction, friendly = e.IsFriendly, rarity = e.Rarity.ToString(),
                         mods = e.ModList, itemArt = e.ItemArt, itemName = e.ItemName,
                         x = e.Grid.X, y = e.Grid.Y, hpCur = e.HpCur, hpMax = e.HpMax,

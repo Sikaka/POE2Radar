@@ -184,10 +184,12 @@ public sealed class DisplayRules
         rules.Add(new DisplayRule { Name = "Hide dead monsters",        Categories = new() { "Monster" }, Life = "Dead",     Hide = true });
         rules.Add(new DisplayRule { Name = "Hide opened chests",        Categories = new() { "Chest" },   Chest = "Opened",  Hide = true });
         rules.Add(new DisplayRule { Name = "Hide completed encounters", Encounter = "Complete",                              Hide = true });
+        rules.Add(SupplyChestRule());
 
         // 1b) Built-in tracked tiles (Tile-category rules match terrain paths, not entities, so they're
         //     independent of the entity resolution order — placement here is purely cosmetic).
         rules.AddRange(BuiltInTileRules());
+        rules.Add(SupplyEstimateRule());
 
         // 2) Watched highlights (force-draw + label; substring, any category) — before mechanics so
         //    watched still wins, matching the old DrawMap precedence.
@@ -241,6 +243,30 @@ public sealed class DisplayRules
 
         return rules;
     }
+
+    public static DisplayRule SupplyChestRule() => new()
+    {
+        Name = Poe2Live.SupplyChestName,
+        Categories = new() { "Chest" },
+        Match = new() { Poe2Live.SupplyChestMetadata, Poe2Live.SupplyChestDirectoryMetadata + "*" },
+        Chest = "Unopened",
+        Poi = "Yes",
+        Encounter = "Active",
+        Shape = "Chest",
+        Color = "#F2E55A",
+        Size = 6f,
+        Label = Poe2Live.SupplyChestName,
+        Navigable = true,
+    };
+
+    public static DisplayRule SupplyEstimateRule() => new()
+    {
+        Name = "Supplies Chest (estimate)",
+        Categories = new() { "Tile" },
+        Match = new() { SupplyTerrain.Path },
+        Shape = "Ring", Color = "#FFB347", Size = 7f,
+        Label = SupplyTerrain.Label, Navigable = true,
+    };
 
     /// <summary>
     /// The built-in "auto-track this tile" rules seeded into every fresh ruleset (and folded into existing
