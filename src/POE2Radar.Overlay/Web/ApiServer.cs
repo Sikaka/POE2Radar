@@ -63,6 +63,9 @@ public sealed class ApiServer : IDisposable
     private readonly Action<IReadOnlyList<(string tag, string color, bool track, bool nav, bool arrow)>>? _atlasHighlight;
     // Version/update info provider ({current, latest, updateAvailable, url}) for the dashboard banner.
     private readonly Func<object>? _version;
+    // Classic Expedition planner state & action controller (all settings/controls live in the web dashboard).
+    private readonly Func<object>? _expedition;
+    private readonly Func<string, object>? _expeditionAction;
     private volatile bool _running;
 
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
@@ -83,13 +86,17 @@ public sealed class ApiServer : IDisposable
         Action<IReadOnlyList<long>>? atlasSelect = null,
         Action<IReadOnlyList<(string tag, string color, bool track, bool nav, bool arrow)>>? atlasHighlight = null,
         Func<object>? versionProvider = null,
-        int port = 7777)
+        int port = 7777,
+        Func<object>? expeditionProvider = null,
+        Func<string, object>? expeditionAction = null)
     {
         _state = state;
         _atlas = atlasProvider;
         _atlasSelect = atlasSelect;
         _atlasHighlight = atlasHighlight;
         _version = versionProvider;
+        _expedition = expeditionProvider;
+        _expeditionAction = expeditionAction;
         _settings = settings;
         _navGet = navGet;
         _navToggle = navToggle;
@@ -406,6 +413,44 @@ public sealed class ApiServer : IDisposable
                 catch (JsonException) { }
                 _atlasHighlight?.Invoke(rules);
                 Write(ctx, 200, JsonSerializer.Serialize(new { ok = true, count = rules.Count }, Json));
+                break;
+            }
+
+            case "/api/expedition":
+            {
+                if (_expedition == null) { Write(ctx, 200, JsonSerializer.Serialize(new { hasEncounter = false }, Json)); break; }
+                Write(ctx, 200, JsonSerializer.Serialize(_expedition(), Json));
+                break;
+            }
+
+            case "/api/expedition/action":
+            {
+                if (ctx.Request.HttpMethod != "POST") { Write(ctx, 405, JsonSerializer.Serialize(new { error = "method not allowed" }, Json)); break; }
+                if (!IsLoopbackHost(ctx.Request)) { Write(ctx, 403, JsonSerializer.Serialize(new { error = "forbidden host" }, Json)); break; }
+                var action = "";
+                try
+                {
+                    using var doc = JsonDocument.Parse(ReadBody(ctx));
+                    if (doc.RootElement.TryGetProperty("action", out var av) && av.ValueKind == JsonValueKind.String)
+                        action = av.GetString() ?? "";
+                }
+                catch (JsonException) { }
+                var resp = _expeditionAction != null ? _expeditionAction(action) : new { ok = false };
+                Write(ctx, 200, JsonSerializer.Serialize(resp, Json));
+                break;
+            }
+
+            case "/api/expedition/settings":
+            {
+                if (ctx.Request.HttpMethod == "GET")
+                {
+                    Write(ctx, 200, JsonSerializer.Serialize(_settings.Expedition, Json));
+                    break;
+                }
+                if (ctx.Request.HttpMethod != "POST") { Write(ctx, 405, JsonSerializer.Serialize(new { error = "method not allowed" }, Json)); break; }
+                if (!IsLoopbackHost(ctx.Request)) { Write(ctx, 403, JsonSerializer.Serialize(new { error = "forbidden host" }, Json)); break; }
+                var ok = ApplyExpeditionSettings(ReadBody(ctx));
+                Write(ctx, 200, JsonSerializer.Serialize(new { ok, settings = _settings.Expedition }, Json));
                 break;
             }
 
@@ -1019,6 +1064,94 @@ public sealed class ApiServer : IDisposable
         ctx.Response.ContentLength64 = bytes.Length;
         ctx.Response.OutputStream.Write(bytes, 0, bytes.Length);
         ctx.Response.OutputStream.Close();
+    }
+
+    private bool ApplyExpeditionSettings(string body)
+    {
+        if (string.IsNullOrWhiteSpace(body)) return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return false;
+            var e = _settings.Expedition ??= new ExpeditionSettings();
+            var root = doc.RootElement;
+
+            if (root.TryGetProperty("resetDefaults", out var rd) && rd.ValueKind == JsonValueKind.True)
+            {
+                _settings.Expedition = new ExpeditionSettings();
+                _settings.Save();
+                return true;
+            }
+
+            static bool Bool(JsonElement o, string k, bool cur) => o.TryGetProperty(k, out var v) && (v.ValueKind is JsonValueKind.True or JsonValueKind.False) ? v.GetBoolean() : cur;
+            static float Flt(JsonElement o, string k, float cur, float min, float max) => o.TryGetProperty(k, out var v) && v.TryGetSingle(out var f) && float.IsFinite(f) ? Math.Clamp(f, min, max) : cur;
+            static int Int(JsonElement o, string k, int cur, int min, int max) => o.TryGetProperty(k, out var v) && v.TryGetInt32(out var i) ? Math.Clamp(i, min, max) : cur;
+            static string Col(JsonElement o, string k, string cur) => o.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String && HexColor.IsMatch(v.GetString() ?? "") ? v.GetString()!.ToUpperInvariant() : cur;
+
+            e.Enabled = Bool(root, "enabled", e.Enabled);
+            e.ShowPlannedCircles = Bool(root, "showPlannedCircles", e.ShowPlannedCircles);
+            e.ShowPlacedCircles = Bool(root, "showPlacedCircles", e.ShowPlacedCircles);
+            e.MergeOverlappingCircles = Bool(root, "mergeOverlappingCircles", e.MergeOverlappingCircles);
+            e.ShowPathInWorld = Bool(root, "showPathInWorld", e.ShowPathInWorld);
+            e.ShowPathOnMap = Bool(root, "showPathOnMap", e.ShowPathOnMap);
+            e.ShowWarningRemnants = Bool(root, "showWarningRemnants", e.ShowWarningRemnants);
+            e.HideNavPathsInExpedition = Bool(root, "hideNavPathsInExpedition", e.HideNavPathsInExpedition);
+
+            e.PlannedCircleColor = Col(root, "plannedCircleColor", e.PlannedCircleColor);
+            e.PlacedCircleColor  = Col(root, "placedCircleColor",  e.PlacedCircleColor);
+            e.WorldPathColor     = Col(root, "worldPathColor",     e.WorldPathColor);
+            e.MapPathColor       = Col(root, "mapPathColor",       e.MapPathColor);
+
+            e.RunicMonsterWeight        = Flt(root, "runicMonsterWeight",        e.RunicMonsterWeight,        0f, 20f);
+            e.RunicMonsterLogbookWeight = Flt(root, "runicMonsterLogbookWeight", e.RunicMonsterLogbookWeight, 0f, 20f);
+            e.NormalMonsterWeight       = Flt(root, "normalMonsterWeight",       e.NormalMonsterWeight,       0f, 10f);
+            e.ChestCurrencyWeight       = Flt(root, "chestCurrencyWeight",       e.ChestCurrencyWeight,       0f, 20f);
+            e.ChestLeagueWeight         = Flt(root, "chestLeagueWeight",         e.ChestLeagueWeight,         0f, 20f);
+            e.ChestMapsWeight           = Flt(root, "chestMapsWeight",           e.ChestMapsWeight,           0f, 20f);
+            e.ChestUniquesWeight        = Flt(root, "chestUniquesWeight",        e.ChestUniquesWeight,        0f, 20f);
+            e.ChestOtherWeight          = Flt(root, "chestOtherWeight",          e.ChestOtherWeight,          0f, 20f);
+            e.MonolithExWeight          = Flt(root, "monolithExWeight",          e.MonolithExWeight,          0f, 10f);
+            e.LogbookCaveRunicMul       = Int(root, "logbookCaveRunicMul",       e.LogbookCaveRunicMul,       0, 20);
+            e.LogbookCaveArtifactMul    = Int(root, "logbookCaveArtifactMul",    e.LogbookCaveArtifactMul,    0, 20);
+            e.LogbookBossRunicMul       = Int(root, "logbookBossRunicMul",       e.LogbookBossRunicMul,       0, 30);
+
+            e.ExplosivesOverride        = Int(root, "explosivesOverride",        e.ExplosivesOverride,        0, 40);
+            e.RadiusOverrideGrid        = Flt(root, "radiusOverrideGrid",        e.RadiusOverrideGrid,        0f, 200f);
+            e.RangeOverrideGrid         = Flt(root, "rangeOverrideGrid",         e.RangeOverrideGrid,         0f, 300f);
+
+            e.MaxSearchSeconds          = Flt(root, "maxSearchSeconds",          e.MaxSearchSeconds,          0.5f, 30f);
+            e.SearchThreads             = Int(root, "searchThreads",             e.SearchThreads,             1, 12);
+            e.PopulationSize            = Int(root, "populationSize",            e.PopulationSize,            20, 500);
+            e.ValidatedIntermediatePoints = Int(root, "validatedIntermediatePoints", e.ValidatedIntermediatePoints, 0, 5);
+
+            if (root.TryGetProperty("warnKeys", out var wk) && wk.ValueKind == JsonValueKind.Array)
+            {
+                var list = new List<string>();
+                foreach (var item in wk.EnumerateArray())
+                    if (item.ValueKind == JsonValueKind.String && item.GetString() is { Length: > 0 } ks)
+                        list.Add(ks);
+                e.WarnKeys = list;
+            }
+
+            if (root.TryGetProperty("remnantWeights", out var rw) && rw.ValueKind == JsonValueKind.Object)
+            {
+                var map = new Dictionary<string, ExpeditionRemnantWeight>(StringComparer.OrdinalIgnoreCase);
+                foreach (var prop in rw.EnumerateObject())
+                {
+                    if (prop.Value.ValueKind != JsonValueKind.Object) continue;
+                    map[prop.Name] = new ExpeditionRemnantWeight
+                    {
+                        Multiplier = Flt(prop.Value, "multiplier", 1f, 0f, 10f),
+                        Increase = Flt(prop.Value, "increase", 0f, 0f, 10f),
+                    };
+                }
+                if (map.Count > 0) e.RemnantWeights = map;
+            }
+
+            _settings.Save();
+            return true;
+        }
+        catch (JsonException) { return false; }
     }
 
     private static void TryWrite(HttpListenerContext ctx, int status, string body)

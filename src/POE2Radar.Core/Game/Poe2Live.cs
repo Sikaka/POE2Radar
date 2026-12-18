@@ -422,8 +422,9 @@ public sealed partial class Poe2Live
             if (cat is EntityCategory.Monster or EntityCategory.Player) (hpCur, hpMax) = ReadHp(entity);
             if (cat is EntityCategory.Monster or EntityCategory.Chest) rarity = ReadRarity(entity);
             if (cat == EntityCategory.Chest) opened = ReadChestOpened(entity);
-            var mods = cat == EntityCategory.Monster ? ReadMods(entity) : null;
             var meta = _meta.GetValueOrDefault(entity, "");
+            var mods = (cat == EntityCategory.Monster || meta.EndsWith("/ExpeditionRelic", StringComparison.Ordinal))
+                ? ReadMods(entity) : null;
             // Dropped items (WorldItem containers, categorized Other) carry a price-lookup identity: art
             // basename + rarity, read once off the inner item entity. Rarity then reflects the item.
             string? itemArt = null, itemName = null;
@@ -941,6 +942,9 @@ public sealed partial class Poe2Live
         var name = slash >= 0 ? path[(slash + 1)..] : path;
         return name.EndsWith(".tdt", StringComparison.OrdinalIgnoreCase) ? name[..^4] : name;
     }
+
+    /// <summary>Resolve a named component on <paramref name="entity"/> using the per-area lookup cache.</summary>
+    public nint ResolveEntityComponent(nint entity, string componentName) => ResolveComponent(entity, componentName);
 
     /// <summary>Read the packed walkable grid (one nibble per cell, 2 cells/byte) into a flat 0/1 array.</summary>
     public TerrainData? Terrain(nint areaInstance)

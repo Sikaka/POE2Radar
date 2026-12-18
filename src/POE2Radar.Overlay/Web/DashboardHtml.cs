@@ -401,6 +401,7 @@ internal static class DashboardHtml
         <button class="tab on" data-tab="filters">Rules</button>
         <button class="tab" data-tab="landmarks">Landmarks</button>
         <button class="tab" data-tab="atlas">Atlas</button>
+        <button class="tab" data-tab="expedition">Expedition</button>
         <button class="tab" data-tab="value">Item Value</button>
         <button class="tab" data-tab="settings">Settings</button>
       </div>
@@ -523,6 +524,91 @@ internal static class DashboardHtml
               <button class="chip" id="atlasGroupAdd">+ Add group</button>
             </h3>
             <div id="atlasGroups"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="view" data-view="expedition" hidden>
+        <div class="panel-grid">
+          <div class="card" style="grid-column:1/-1">
+            <h3 style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">Expedition Explosive Planner
+              <span class="tag" id="expStatus">no encounter</span>
+              <span style="flex:1"></span>
+              <button class="addbtn" id="expStart" style="width:auto;margin:0;padding:7px 14px">&#9654; Start Search</button>
+              <button class="chip" id="expStop" style="padding:7px 12px" hidden>&#9632; Stop</button>
+              <button class="chip" id="expClear" style="padding:7px 12px">&#10005; Clear</button>
+            </h3>
+            <div class="row"><div class="rl hint-row">All Expedition settings and scoring live here in the web app. The in-game overlay strictly renders <b>explosive blast circles, pathing lines (#1&ndash;#N), and red X markers on avoided remnants</b>.</div></div>
+            <div id="expSummary" class="controls" style="margin:6px 0 10px;gap:10px;flex-wrap:wrap"></div>
+            <div id="expStepsWrap" hidden>
+              <div style="font-size:12px;opacity:.75;margin:6px 0 4px" id="expScoreHdr"></div>
+              <div style="overflow-x:auto"><table id="expStepsTbl" style="width:100%;border-collapse:collapse;font-size:12px;font-family:monospace"></table></div>
+            </div>
+            <div id="expRemnantsWrap" hidden style="margin-top:10px">
+              <div style="font-size:12px;opacity:.75;margin-bottom:4px">Detected Remnants in Area</div>
+              <div id="expRemnantsList" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:6px;font-size:11px"></div>
+            </div>
+          </div>
+
+          <div class="card" style="grid-column:1/-1">
+            <h3>Bricking / Danger Remnants <span class="tag">&middot; avoided by planner &amp; marked with a red X</span></h3>
+            <div class="row"><div class="rl hint-row">Toggle mods that brick or threaten your build. Highlighted with a dot when present in your current Expedition.</div></div>
+            <div id="expDangerChips" class="controls" style="flex-wrap:wrap;gap:6px;margin-top:6px"></div>
+          </div>
+
+          <div class="card">
+            <h3>Overlay &amp; Explosives</h3>
+            <div class="row"><div class="rl">Enable Expedition overlay</div>
+              <label class="sw"><input type="checkbox" data-exp="enabled"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Planned explosive circles<small>purple blast rings for suggested placements</small></div>
+              <span class="trow-ctl"><input type="color" class="i-color" data-expc="plannedCircleColor"><label class="sw"><input type="checkbox" data-exp="showPlannedCircles"><span class="track"></span><span class="knob"></span></label></span></div>
+            <div class="row"><div class="rl">Placed explosive circles<small>live blast rings for charges you placed</small></div>
+              <span class="trow-ctl"><input type="color" class="i-color" data-expc="placedCircleColor"><label class="sw"><input type="checkbox" data-exp="showPlacedCircles"><span class="track"></span><span class="knob"></span></label></span></div>
+            <div class="row"><div class="rl">Merge overlapping circles<small>draw outer perimeter only</small></div>
+              <label class="sw"><input type="checkbox" data-exp="mergeOverlappingCircles"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Pathing in 3D world<small>connect Detonator &rarr; #1 &rarr; #N</small></div>
+              <span class="trow-ctl"><input type="color" class="i-color" data-expc="worldPathColor"><label class="sw"><input type="checkbox" data-exp="showPathInWorld"><span class="track"></span><span class="knob"></span></label></span></div>
+            <div class="row"><div class="rl">Pathing on large map</div>
+              <span class="trow-ctl"><input type="color" class="i-color" data-expc="mapPathColor"><label class="sw"><input type="checkbox" data-exp="showPathOnMap"><span class="track"></span><span class="knob"></span></label></span></div>
+            <div class="row"><div class="rl">Red X on bricking remnants<small>shows why the path curves away</small></div>
+              <label class="sw"><input type="checkbox" data-exp="showWarningRemnants"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Hide A* nav lines in Grand Expeditions<small>keeps monolith reward values visible without path clutter</small></div>
+              <label class="sw"><input type="checkbox" data-exp="hideNavPathsInExpedition"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Explosives override<small>0 = auto-read from HUD</small></div>
+              <input class="numin" type="number" step="1" min="0" max="40" data-expn="explosivesOverride"></div>
+            <div class="row"><div class="rl">Radius override (grid)<small>0 = auto (30 + area %)</small></div>
+              <input class="numin" type="number" step="1" min="0" max="200" data-expn="radiusOverrideGrid"></div>
+            <div class="row"><div class="rl">Range override (grid)<small>0 = auto (87 + area %)</small></div>
+              <input class="numin" type="number" step="1" min="0" max="300" data-expn="rangeOverrideGrid"></div>
+            <div class="row"><div class="rl">Search time (seconds)</div>
+              <input class="numin" type="number" step="0.5" min="0.5" max="30" data-expn="maxSearchSeconds"></div>
+            <div class="row"><div class="rl">Search threads</div>
+              <input class="numin" type="number" step="1" min="1" max="12" data-expn="searchThreads"></div>
+          </div>
+
+          <div class="card">
+            <h3>Target Weights</h3>
+            <div class="row"><div class="rl">Monolith value weight (per 1 ex)<small>high-value monoliths (e.g. 222 ex) pull the explosive path</small></div><input class="numin" type="number" step="0.1" min="0" max="10" data-expn="monolithExWeight"></div>
+            <div class="row"><div class="rl">Runic Monster (map)</div><input class="numin" type="number" step="0.1" min="0" max="20" data-expn="runicMonsterWeight"></div>
+            <div class="row"><div class="rl">Runic Monster (logbook)</div><input class="numin" type="number" step="0.1" min="0" max="20" data-expn="runicMonsterLogbookWeight"></div>
+            <div class="row"><div class="rl">Normal Monster</div><input class="numin" type="number" step="0.1" min="0" max="10" data-expn="normalMonsterWeight"></div>
+            <div class="row"><div class="rl">Currency Chest</div><input class="numin" type="number" step="0.1" min="0" max="20" data-expn="chestCurrencyWeight"></div>
+            <div class="row"><div class="rl">League / Artifact Chest</div><input class="numin" type="number" step="0.1" min="0" max="20" data-expn="chestLeagueWeight"></div>
+            <div class="row"><div class="rl">Waystone / Map Chest</div><input class="numin" type="number" step="0.1" min="0" max="20" data-expn="chestMapsWeight"></div>
+            <div class="row"><div class="rl">Unique Chest</div><input class="numin" type="number" step="0.1" min="0" max="20" data-expn="chestUniquesWeight"></div>
+            <div class="row"><div class="rl">Other Chests</div><input class="numin" type="number" step="0.1" min="0" max="20" data-expn="chestOtherWeight"></div>
+            <div class="row"><div class="rl">Logbook Cave (Runic &times; / Artifact &times;)</div>
+              <span class="trow-ctl"><input class="numin" type="number" step="1" min="0" max="20" data-expn="logbookCaveRunicMul" style="width:54px"><input class="numin" type="number" step="1" min="0" max="20" data-expn="logbookCaveArtifactMul" style="width:54px"></span></div>
+            <div class="row"><div class="rl">Logbook Boss (Runic &times;)</div><input class="numin" type="number" step="1" min="0" max="30" data-expn="logbookBossRunicMul"></div>
+            <div class="controls" style="margin-top:10px">
+              <button class="chip" id="expReset">Reset Defaults</button>
+              <span class="saved" id="savedMsgExp">&#10003; saved</span>
+            </div>
+          </div>
+
+          <div class="card" style="grid-column:1/-1">
+            <h3>Remnant Upside Modifiers <span class="tag">&middot; Multiplier &times; (1 + Increase) applied to same &amp; later explosives</span></h3>
+            <div id="expUpsideTable" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:8px;margin-top:6px"></div>
           </div>
         </div>
       </section>
@@ -748,6 +834,7 @@ $$('.tab').forEach(t=>t.onclick=()=>{
   if(activeTab==='filters') loadFilters();
   if(activeTab==='landmarks') loadLandmarks();
   if(activeTab==='atlas'){ if(!atlasData) loadAtlas(); else renderAtlas(); }
+  if(activeTab==='expedition') pollExpedition(true);
 });
 
 /* ── polling (left rail vitals/zone/census) ── */
@@ -761,6 +848,7 @@ async function tick(){
     try{ zone = await getJSON('/api/zone'); }catch(e){ zone=null; }
     renderState();
     if(activeTab==='value') pollPrices();   // keep the league/status live (prices load a few s after launch)
+    if(activeTab==='expedition') pollExpedition(false);
   }catch(e){ setConn(false); }
 }
 
@@ -1598,7 +1686,162 @@ async function checkVersion(){
   }catch(e){}
 }
 
-wireSettings(); wireHpBars(); wireTerrain(); wireGround(); wireHover(); wireMono(); wireExchange();
+/* ── expedition planner tab ── */
+let expData=null, expSettings=null, expWired=false;
+async function pollExpedition(forceControls){
+  try{
+    expData = await getJSON('/api/expedition');
+    if(!expSettings || forceControls){
+      expSettings = JSON.parse(JSON.stringify(expData.settings || {}));
+      renderExpeditionControls();
+    }
+    renderExpeditionLive();
+  }catch(e){}
+}
+async function saveExpedition(payload){
+  try{
+    const r = await fetch('/api/expedition/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload||expSettings)});
+    const j = await r.json();
+    if(j && j.settings){ expSettings = j.settings; }
+    const el=$('#savedMsgExp'); if(el){ el.classList.add('show'); clearTimeout(el._t); el._t=setTimeout(()=>el.classList.remove('show'),1400); }
+    pollExpedition(false);
+  }catch(e){}
+}
+async function expAction(act){
+  try{
+    await fetch('/api/expedition/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:act})});
+    pollExpedition(false);
+  }catch(e){}
+}
+function renderExpeditionControls(){
+  if(!expSettings || !expData) return;
+  $$('[data-exp]').forEach(el=>{ el.checked = !!expSettings[el.dataset.exp]; });
+  $$('[data-expc]').forEach(el=>{ if(expSettings[el.dataset.expc]) el.value = expSettings[el.dataset.expc]; });
+  $$('[data-expn]').forEach(el=>{ const v=expSettings[el.dataset.expn]; if(v!==undefined) el.value = v; });
+
+  const present = new Set(expData.presentDangerKeys || []);
+  const warns = new Set(expSettings.warnKeys || []);
+  const dc = $('#expDangerChips');
+  if(dc && expData.dangerCatalog){
+    dc.innerHTML = expData.dangerCatalog.map(d=>{
+      const on = warns.has(d.key);
+      const here = present.has(d.key);
+      const style = on ? 'border-color:#e05252;background:rgba(224,82,82,.22);color:#ffaaaa' : '';
+      const dot = here ? '<span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:#ff5555;margin-right:5px" title="Present in current area"></span>' : '';
+      return '<button class="chip'+(on?' on':'')+'" data-warn="'+esc(d.key)+'" style="'+style+'">'+dot+esc(d.label)+'</button>';
+    }).join('');
+    $$('#expDangerChips [data-warn]').forEach(b=>b.onclick=()=>{
+      const k=b.dataset.warn;
+      const set=new Set(expSettings.warnKeys||[]);
+      if(set.has(k)) set.delete(k); else set.add(k);
+      expSettings.warnKeys=[...set];
+      renderExpeditionControls();
+      saveExpedition();
+    });
+  }
+
+  const ut = $('#expUpsideTable');
+  if(ut && expData.upsideCatalog){
+    const rw = expSettings.remnantWeights || {};
+    ut.innerHTML = expData.upsideCatalog.map(u=>{
+      const cur = rw[u.key] || {multiplier:u.defMult, increase:u.defInc};
+      return '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:12px">'
+        +'<span>'+esc(u.label)+'</span>'
+        +'<span style="display:flex;gap:4px;align-items:center">'
+        +'<span style="opacity:.6">×</span><input class="numin" type="number" step="0.05" min="0" max="10" style="width:52px" data-rwk="'+esc(u.key)+'" data-rwf="multiplier" value="'+cur.multiplier+'">'
+        +'<span style="opacity:.6">+</span><input class="numin" type="number" step="0.05" min="0" max="10" style="width:52px" data-rwk="'+esc(u.key)+'" data-rwf="increase" value="'+cur.increase+'">'
+        +'</span></div>';
+    }).join('');
+    $$('#expUpsideTable [data-rwk]').forEach(inp=>inp.onchange=()=>{
+      const k=inp.dataset.rwk, f=inp.dataset.rwf;
+      expSettings.remnantWeights = expSettings.remnantWeights || {};
+      expSettings.remnantWeights[k] = expSettings.remnantWeights[k] || {multiplier:1, increase:0};
+      expSettings.remnantWeights[k][f] = parseFloat(inp.value)||0;
+      saveExpedition();
+    });
+  }
+}
+function renderExpeditionLive(){
+  const d = expData; if(!d) return;
+  const st = $('#expStatus');
+  if(!d.hasEncounter) st.textContent = 'no expedition in area';
+  else if(d.detonated) st.textContent = 'detonated';
+  else st.textContent = (d.isLogbook ? 'Logbook · ' : 'Map · ') + d.searchState;
+
+  const btnStart = $('#expStart'), btnStop = $('#expStop');
+  if(btnStart) btnStart.disabled = !d.hasEncounter || d.detonated;
+  if(btnStop) btnStop.hidden = d.searchState !== 'searching';
+
+  const present = new Set(d.presentDangerKeys || []);
+  $$('#expDangerChips [data-warn]').forEach(b=>{
+    const has = present.has(b.dataset.warn);
+    b.style.boxShadow = has ? '0 0 0 1px rgba(255,100,100,.7)' : '';
+  });
+
+  const sum = $('#expSummary');
+  if(sum){
+    if(!d.hasEncounter){
+      sum.innerHTML = '<span style="opacity:.65;font-size:12px">Enter a map or Logbook with an Expedition encounter to scan remnants and plan explosive placement.</span>';
+    } else {
+      const chip = (k,v,col)=>'<span class="chip" style="cursor:default'+(col?';color:'+col:'')+'">'+k+': <b>'+v+'</b></span>';
+      sum.innerHTML =
+        chip('Explosives', d.remainingExplosives+'/'+d.totalExplosives, '#ffd24d') +
+        chip('Radius', Math.round(d.radiusGrid)+'g'+(d.radiusBonusPct?' (+'+d.radiusBonusPct+'%)':'')) +
+        chip('Range', Math.round(d.rangeGrid)+'g'+(d.rangeBonusPct?' (+'+d.rangeBonusPct+'%)':'')) +
+        chip('Remnants', d.remnantCount) +
+        chip('Runic', d.runicCount, '#73a6ff') +
+        chip('Chests', d.chestCount, '#e6c84d') +
+        (d.monolithCount ? chip('Monoliths', d.monolithCount+' ('+Math.round(d.monolithTotalEx)+' ex)', '#66e066') : '') +
+        (d.caveCount ? chip('Caves', d.caveCount, '#66e066') : '') +
+        (d.bossCount ? chip('Boss', d.bossCount, '#ff7300') : '') +
+        (d.warningCount ? chip('Avoid (Red X)', d.warningCount, '#ff6666') : '');
+    }
+  }
+
+  const sw = $('#expStepsWrap'), tbl = $('#expStepsTbl'), hdr = $('#expScoreHdr');
+  if(d.plan && d.plan.steps && d.plan.steps.length){
+    sw.hidden = false;
+    hdr.innerHTML = 'Best Score: <b style="color:#66e066">'+d.plan.totalScore.toFixed(2)+'</b>'
+      + (d.plan.totalMonolithEx>0 ? ' · Captured Monoliths: <b style="color:#ffd24d">'+Math.round(d.plan.totalMonolithEx)+' ex</b>' : '')
+      + ' · '+d.plan.iterations+' iters · '+(d.plan.elapsedMs/1000).toFixed(1)+'s'
+      + (d.plan.warningsHit>0 ? ' · <b style="color:#ff6666">WARNING: '+d.plan.warningsHit+' avoided remnant(s) hit</b>' : ' · <span style="color:#66e066">0 warnings hit</span>');
+    tbl.innerHTML = '<tr style="border-bottom:1px solid var(--border);opacity:.7;text-align:left"><th>#</th><th>Grid</th><th>+Score</th><th>Running</th><th>+Rem</th><th>+Loot</th><th>Warn</th><th>High-Value Capture</th></tr>'
+      + d.plan.steps.map(s=>'<tr style="border-bottom:1px solid rgba(255,255,255,.05)">'
+        +'<td style="padding:3px 6px;color:#ffd24d">#'+s.index+'</td>'
+        +'<td style="padding:3px 6px">('+s.x+','+s.y+')</td>'
+        +'<td style="padding:3px 6px;color:#66e066">+'+s.scoreDiff.toFixed(2)+'</td>'
+        +'<td style="padding:3px 6px">'+s.runningScore.toFixed(2)+'</td>'
+        +'<td style="padding:3px 6px">'+(s.newRemnants||'-')+'</td>'
+        +'<td style="padding:3px 6px">'+(s.newLoot||'-')+'</td>'
+        +'<td style="padding:3px 6px;color:'+(s.warnings?'#ff5555':'inherit')+'">'+(s.warnings||'-')+'</td>'
+        +'<td style="padding:3px 6px;color:#ffd24d">'+esc(s.note||'')+'</td></tr>').join('');
+  } else { sw.hidden = true; }
+
+  const rw = $('#expRemnantsWrap'), rl = $('#expRemnantsList');
+  if(d.remnants && d.remnants.length){
+    rw.hidden = false;
+    rl.innerHTML = d.remnants.map(r=>{
+      const bad = !!r.warning;
+      const bdr = bad ? 'border-color:#e05252;background:rgba(224,82,82,.10)' : '';
+      return '<div style="padding:6px 8px;border:1px solid var(--border);border-radius:6px;'+bdr+'">'
+        +'<div style="display:flex;justify-content:space-between;margin-bottom:2px"><span style="opacity:.7">('+r.x+','+r.y+')</span>'
+        +(bad ? '<b style="color:#ff6666">X '+esc(r.warning)+'</b>' : '<span style="color:#66e066">Safe</span>')+'</div>'
+        +'<div style="opacity:.85;line-height:1.35">'+r.mods.map(m=>'<span style="color:'+(m.startsWith('-')?'#f28b82':'#81c995')+'">'+esc(m)+'</span>').join(' · ')+'</div></div>';
+    }).join('');
+  } else { rw.hidden = true; }
+}
+function wireExpedition(){
+  if(expWired) return; expWired=true;
+  $('#expStart')?.addEventListener('click',()=>expAction('start'));
+  $('#expStop')?.addEventListener('click',()=>expAction('stop'));
+  $('#expClear')?.addEventListener('click',()=>expAction('clear'));
+  $('#expReset')?.addEventListener('click',()=>saveExpedition({resetDefaults:true}).then(()=>pollExpedition(true)));
+  $$('[data-exp]').forEach(el=>el.addEventListener('change',()=>{ if(!expSettings)return; expSettings[el.dataset.exp]=el.checked; saveExpedition(); }));
+  $$('[data-expc]').forEach(el=>el.addEventListener('change',()=>{ if(!expSettings)return; expSettings[el.dataset.expc]=el.value; saveExpedition(); }));
+  $$('[data-expn]').forEach(el=>el.addEventListener('change',()=>{ if(!expSettings)return; expSettings[el.dataset.expn]=parseFloat(el.value)||0; saveExpedition(); }));
+}
+
+wireSettings(); wireHpBars(); wireTerrain(); wireGround(); wireHover(); wireMono(); wireExchange(); wireExpedition();
 loadIcons().then(()=>{ loadSettings(); loadFilters(); }); // Rules is the default tab
 tick(); setInterval(tick, 1000);
 checkVersion();

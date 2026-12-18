@@ -212,6 +212,9 @@ public sealed class RadarSettings
     //    offered/wanted ratios + depth. Mirrors the GroundItems/Monoliths settings pattern. ──
     public CurrencyExchangeSettings CurrencyExchange { get; set; } = new();
 
+    // ── Classic Expedition explosive path planner & overlay (settings in web app; overlay strictly draws circles/path/red X). ──
+    public ExpeditionSettings Expedition { get; set; } = new();
+
     private static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -466,6 +469,89 @@ public sealed class CurrencyExchangeSettings
     public bool Enabled { get; set; } = true;
     public int MaxRows { get; set; } = 8;        // how many ladder rows to draw per side
     public bool Collapsed { get; set; } = false; // card shrunk to a small "expand" tab (click to toggle)
+}
+
+/// <summary>Classic Expedition explosive path planner &amp; placement overlay settings (managed via the web dashboard).</summary>
+public sealed class ExpeditionSettings
+{
+    public bool Enabled { get; set; } = true;
+    public bool ShowPlannedCircles { get; set; } = true;
+    public bool ShowPlacedCircles { get; set; } = true;
+    public bool MergeOverlappingCircles { get; set; } = true;
+    public bool ShowPathInWorld { get; set; } = true;
+    public bool ShowPathOnMap { get; set; } = true;
+    public bool ShowWarningRemnants { get; set; } = true;
+    public bool HideNavPathsInExpedition { get; set; } = true;
+
+    public string PlannedCircleColor { get; set; } = "#B060FF";
+    public string PlacedCircleColor { get; set; } = "#FF4444";
+    public string WorldPathColor { get; set; } = "#FFA833";
+    public string MapPathColor { get; set; } = "#FF5555";
+
+    /// <summary>Enabled bricking/danger remnant keys (ExpeditionPlanner.DangerCatalog). Any remnant carrying one is avoided + marked with a red X.</summary>
+    public List<string> WarnKeys { get; set; } =
+        Core.Game.ExpeditionPlanner.DangerCatalog.Where(d => d.DefaultWarn).Select(d => d.Key).ToList();
+
+    /// <summary>Per-upside remnant scoring weights (key → {multiplier, increase}).</summary>
+    public Dictionary<string, ExpeditionRemnantWeight> RemnantWeights { get; set; } =
+        Core.Game.ExpeditionPlanner.UpsideCatalog.ToDictionary(
+            u => u.Key,
+            u => new ExpeditionRemnantWeight { Multiplier = u.DefaultMult, Increase = u.DefaultInc },
+            StringComparer.OrdinalIgnoreCase);
+
+    public float RunicMonsterWeight { get; set; } = 3.0f;
+    public float RunicMonsterLogbookWeight { get; set; } = 3.0f;
+    public float NormalMonsterWeight { get; set; } = 0.2f;
+    public float ChestCurrencyWeight { get; set; } = 2.0f;
+    public float ChestLeagueWeight { get; set; } = 2.0f;
+    public float ChestMapsWeight { get; set; } = 1.2f;
+    public float ChestUniquesWeight { get; set; } = 1.0f;
+    public float ChestOtherWeight { get; set; } = 0.8f;
+    public float MonolithExWeight { get; set; } = 0.5f;
+    public int LogbookCaveRunicMul { get; set; } = 3;
+    public int LogbookCaveArtifactMul { get; set; } = 3;
+    public int LogbookBossRunicMul { get; set; } = 10;
+
+    /// <summary>Manual overrides (0 = auto-detect from HUD / area mods).</summary>
+    public int ExplosivesOverride { get; set; } = 0;
+    public float RadiusOverrideGrid { get; set; } = 0f;
+    public float RangeOverrideGrid { get; set; } = 0f;
+
+    public float MaxSearchSeconds { get; set; } = 5f;
+    public int SearchThreads { get; set; } = 4;
+    public int PopulationSize { get; set; } = 100;
+    public int ValidatedIntermediatePoints { get; set; } = 1;
+
+    public Core.Game.ExpeditionPlanner.Config ToPlannerConfig() => new()
+    {
+        WarnKeys = new HashSet<string>(WarnKeys ?? new(), StringComparer.OrdinalIgnoreCase),
+        RemnantWeights = (RemnantWeights ?? new()).ToDictionary(
+            kv => kv.Key,
+            kv => new Core.Game.ExpeditionPlanner.RemnantWeight(kv.Value.Multiplier, kv.Value.Increase),
+            StringComparer.OrdinalIgnoreCase),
+        RunicMonsterWeight = RunicMonsterWeight,
+        RunicMonsterLogbookWeight = RunicMonsterLogbookWeight,
+        NormalMonsterWeight = NormalMonsterWeight,
+        ChestCurrencyWeight = ChestCurrencyWeight,
+        ChestLeagueWeight = ChestLeagueWeight,
+        ChestMapsWeight = ChestMapsWeight,
+        ChestUniquesWeight = ChestUniquesWeight,
+        ChestOtherWeight = ChestOtherWeight,
+        MonolithExWeight = MonolithExWeight,
+        LogbookCaveRunicMul = LogbookCaveRunicMul,
+        LogbookCaveArtifactMul = LogbookCaveArtifactMul,
+        LogbookBossRunicMul = LogbookBossRunicMul,
+        MaxSearchSeconds = MaxSearchSeconds,
+        SearchThreads = SearchThreads,
+        PopulationSize = PopulationSize,
+        ValidatedIntermediatePoints = ValidatedIntermediatePoints,
+    };
+}
+
+public sealed class ExpeditionRemnantWeight
+{
+    public float Multiplier { get; set; } = 1f;
+    public float Increase { get; set; } = 0f;
 }
 
 public sealed class GroundItemSettings

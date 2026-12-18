@@ -112,6 +112,7 @@ public sealed class OverlayRenderer : IDisposable
             {
                 DrawNameplates(rt, ctx);                   // world-space HP bars over hostile mobs
                 DrawItemLabels(rt, ctx);                   // priced unique drops over their loot icons
+                DrawExpeditionWorld(rt, ctx);              // Expedition explosive circles, path, #1..#N, red X warnings
                 if (ctx.Map.IsVisible)
                     DrawMap(rt, ctx);                      // terrain + dots + on-map path polylines
                 else
@@ -890,6 +891,235 @@ public sealed class OverlayRenderer : IDisposable
         }
     }
 
+    /// <summary>Classic Expedition 3D world overlay: strictly explosive blast circles (with optional
+    /// overlap merging), Detonator→#1→#N path polyline, numbered placement markers, and red X marks on
+    /// bricking/avoided remnants (zero in-game settings/score UI).</summary>
+    private void DrawExpeditionWorld(ID2D1RenderTarget rt, RenderContext ctx)
+    {
+        if (ctx.Expedition is not { } exp || ctx.CameraMatrix is not { } m) return;
+        float W = ctx.WindowWidth, H = ctx.WindowHeight;
+        var playerWorld = ctx.PlayerWorld;
+
+        NumVec2? Proj(float wx, float wy, float wz)
+        {
+            var cw = wx * m[3] + wy * m[7] + wz * m[11] + m[15];
+            if (cw <= 0.0001f) return null;
+            var cxp = wx * m[0] + wy * m[4] + wz * m[8] + m[12];
+            var cyp = wx * m[1] + wy * m[5] + wz * m[9] + m[13];
+            float sx = (cxp / cw / 2f + 0.5f) * W;
+            float sy = (0.5f - cyp / cw / 2f) * H;
+            return float.IsFinite(sx) && float.IsFinite(sy) ? new NumVec2(sx, sy) : null;
+        }
+
+        void DrawCircles(IReadOnlyList<POE2Radar.Core.Game.Vector3> centers, float radiusWorld, Color4 color, float stroke)
+        {
+            if (centers.Count == 0 || radiusWorld <= 1f) return;
+            const int segs = 72;
+            const float stepRad = MathF.PI * 2f / segs;
+            float maxDist = 110f * Poe2.WorldToGridRatio + radiusWorld;
+            float maxDistSq = maxDist * maxDist;
+            float rSq = radiusWorld * radiusWorld;
+
+            _bStyle!.Color = color;
+            for (int c = 0; c < centers.Count; c++)
+            {
+                var pos = centers[c];
+                if (playerWorld is { } pw)
+                {
+                    float pdx = pos.X - pw.X, pdy = pos.Y - pw.Y;
+                    if (pdx * pdx + pdy * pdy > maxDistSq) continue;
+                }
+
+                for (int s = 0; s < segs; s++)
+                {
+                    float a1 = s * stepRad, a2 = (s + 1) * stepRad;
+                    var (s1, c1) = MathF.SinCos(a1);
+                    var (s2, c2) = MathF.SinCos(a2);
+                    float x1 = pos.X + c1 * radiusWorld, y1 = pos.Y + s1 * radiusWorld;
+                    float x2 = pos.X + c2 * radiusWorld, y2 = pos.Y + s2 * radiusWorld;
+
+                    if (exp.MergeCircles && centers.Count > 1)
+                    {
+                        bool insideOther = false;
+                        for (int o = 0; o < centers.Count; o++)
+                        {
+                            if (o == c) continue;
+                            var op = centers[o];
+                            float dx1 = x1 - op.X, dy1 = y1 - op.Y;
+                            float dx2 = x2 - op.X, dy2 = y2 - op.Y;
+                            if (dx1 * dx1 + dy1 * dy1 < rSq && dx2 * dx2 + dy2 * dy2 < rSq)
+                            {
+                                insideOther = true;
+                                break;
+                            }
+                        }
+                        if (insideOther) continue;
+                    }
+
+                    var p1 = Proj(x1, y1, pos.Z);
+                    var p2 = Proj(x2, y2, pos.Z);
+                    if (p1 is { } sp1 && p2 is { } sp2)
+                    {
+                        if ((sp1.X < -60f && sp2.X < -60f) || (sp1.X > W + 60f && sp2.X > W + 60f) ||
+                            (sp1.Y < -60f && sp2.Y < -60f) || (sp1.Y > H + 60f && sp2.Y > H + 60f))
+                            continue;
+                        rt.DrawLine(sp1, sp2, _bStyle, stroke);
+                    }
+                }
+            }
+        }
+
+        if (exp.ShowPlacedCircles && exp.PlacedExplosives.Count > 0)
+            DrawCircles(exp.PlacedExplosives, exp.RadiusWorld, ParseColor(exp.PlacedCircleColor, 0.85f), 1.8f);
+
+        if (exp.ShowPlannedCircles && exp.PlannedSteps.Count > 0)
+        {
+            var plannedWorlds = new POE2Radar.Core.Game.Vector3[exp.PlannedSteps.Count];
+            for (int i = 0; i < exp.PlannedSteps.Count; i++) plannedWorlds[i] = exp.PlannedSteps[i].World;
+            DrawCircles(plannedWorlds, exp.RadiusWorld, ParseColor(exp.PlannedCircleColor, 0.85f), 1.8f);
+        }
+
+        if (exp.ShowPathInWorld && exp.PlannedSteps.Count > 0)
+        {
+            _bStyle!.Color = ParseColor(exp.WorldPathColor, 0.90f);
+            NumVec2? prev = Proj(exp.DetonatorWorld.X, exp.DetonatorWorld.Y, exp.DetonatorWorld.Z);
+            foreach (var st in exp.PlannedSteps)
+            {
+                var cur = Proj(st.World.X, st.World.Y, st.World.Z);
+                if (prev is { } pr && cur is { } cr)
+                    rt.DrawLine(pr, cr, _bStyle, 2.2f);
+                prev = cur;
+
+                if (cur is { } sp && sp.X >= -40f && sp.X <= W + 40f && sp.Y >= -25f && sp.Y <= H + 25f)
+                {
+                    var label = st.PlacedNear ? $"#{st.Index} OK" : $"#{st.Index}";
+                    float bw = label.Length * 7.4f + 10f, bh = 19f;
+                    var box = new Vortice.RawRectF(sp.X - bw * 0.5f, sp.Y - bh * 0.5f, sp.X + bw * 0.5f, sp.Y + bh * 0.5f);
+                    rt.FillRectangle(box, _bPanel!);
+                    _bStyle.Color = st.PlacedNear ? new Color4(0.36f, 0.90f, 0.48f, 1f) : ParseColor(exp.WorldPathColor, 1f);
+                    rt.DrawRectangle(box, _bStyle, 1.3f);
+                    rt.DrawText(label, _tf!, new Rect(box.Left + 5f, box.Top + 1f, box.Right + 4f, box.Bottom), _bText!, DrawTextOptions.Clip);
+                    _bStyle.Color = ParseColor(exp.WorldPathColor, 0.90f);
+                }
+            }
+        }
+
+        if (exp.ShowWarnings && exp.Warnings.Count > 0)
+        {
+            foreach (var w in exp.Warnings)
+            {
+                if (Proj(w.World.X, w.World.Y, w.World.Z) is not { } sp) continue;
+                if (sp.X < -60f || sp.X > W + 60f || sp.Y < -40f || sp.Y > H + 40f) continue;
+
+                const float r = 11f;
+                _bStyle!.Color = new Color4(0.05f, 0.02f, 0.02f, 0.92f);
+                rt.DrawLine(new NumVec2(sp.X - r, sp.Y - r), new NumVec2(sp.X + r, sp.Y + r), _bStyle, 5.5f);
+                rt.DrawLine(new NumVec2(sp.X + r, sp.Y - r), new NumVec2(sp.X - r, sp.Y + r), _bStyle, 5.5f);
+
+                _bStyle.Color = new Color4(1.0f, 0.22f, 0.22f, 1.0f);
+                rt.DrawLine(new NumVec2(sp.X - r, sp.Y - r), new NumVec2(sp.X + r, sp.Y + r), _bStyle, 3.0f);
+                rt.DrawLine(new NumVec2(sp.X + r, sp.Y - r), new NumVec2(sp.X - r, sp.Y + r), _bStyle, 3.0f);
+
+                if (!string.IsNullOrEmpty(w.Reason))
+                {
+                    float tw = w.Reason.Length * 7.2f + 10f;
+                    var tbox = new Vortice.RawRectF(sp.X - tw * 0.5f, sp.Y + r + 3f, sp.X + tw * 0.5f, sp.Y + r + 20f);
+                    rt.FillRectangle(tbox, _bPanel!);
+                    rt.DrawRectangle(tbox, _bStyle, 1f);
+                    rt.DrawText(w.Reason, _tf!, new Rect(tbox.Left + 5f, tbox.Top, tbox.Right + 4f, tbox.Bottom), _bStyle, DrawTextOptions.Clip);
+                }
+            }
+        }
+    }
+
+    /// <summary>Classic Expedition Large Map overlay: explosive blast circles, connecting path polyline,
+    /// numbered #1..#N pips, and red X warning remnants in isometric map coordinates.</summary>
+    private void DrawExpeditionMap(ID2D1RenderTarget rt, RenderContext ctx, NumVec2 player, NumVec2 center, float scale)
+    {
+        if (ctx.Expedition is not { } exp) return;
+
+        void DrawMapCircles(IReadOnlyList<NumVec2> grids, float radiusGrid, Color4 color)
+        {
+            if (grids.Count == 0 || radiusGrid <= 1f) return;
+            const int segs = 36;
+            const float stepRad = MathF.PI * 2f / segs;
+            float rSq = radiusGrid * radiusGrid;
+            _bStyle!.Color = color;
+            for (int c = 0; c < grids.Count; c++)
+            {
+                var g = grids[c];
+                for (int s = 0; s < segs; s++)
+                {
+                    var (s1, c1) = MathF.SinCos(s * stepRad);
+                    var (s2, c2) = MathF.SinCos((s + 1) * stepRad);
+                    var g1 = new NumVec2(g.X + c1 * radiusGrid, g.Y + s1 * radiusGrid);
+                    var g2 = new NumVec2(g.X + c2 * radiusGrid, g.Y + s2 * radiusGrid);
+                    if (exp.MergeCircles && grids.Count > 1)
+                    {
+                        bool inside = false;
+                        for (int o = 0; o < grids.Count; o++)
+                        {
+                            if (o == c) continue;
+                            if (NumVec2.DistanceSquared(g1, grids[o]) < rSq && NumVec2.DistanceSquared(g2, grids[o]) < rSq)
+                            { inside = true; break; }
+                        }
+                        if (inside) continue;
+                    }
+                    rt.DrawLine(Project(g1, player, center, scale), Project(g2, player, center, scale), _bStyle, 1.3f);
+                }
+            }
+        }
+
+        if (exp.ShowPlacedCircles && exp.PlacedExplosives.Count > 0)
+        {
+            var pg = new NumVec2[exp.PlacedExplosives.Count];
+            for (int i = 0; i < pg.Length; i++)
+                pg[i] = new NumVec2(exp.PlacedExplosives[i].X / Poe2.WorldToGridRatio, exp.PlacedExplosives[i].Y / Poe2.WorldToGridRatio);
+            DrawMapCircles(pg, exp.RadiusGrid, ParseColor(exp.PlacedCircleColor, 0.70f));
+        }
+
+        if (exp.ShowPlannedCircles && exp.PlannedSteps.Count > 0)
+        {
+            var sg = new NumVec2[exp.PlannedSteps.Count];
+            for (int i = 0; i < sg.Length; i++) sg[i] = exp.PlannedSteps[i].Grid;
+            DrawMapCircles(sg, exp.RadiusGrid, ParseColor(exp.PlannedCircleColor, 0.70f));
+        }
+
+        if (exp.ShowPathOnMap && exp.PlannedSteps.Count > 0)
+        {
+            var lineCol = ParseColor(exp.MapPathColor, 0.95f);
+            _bStyle!.Color = lineCol;
+            var prev = Project(exp.DetonatorGrid, player, center, scale);
+            foreach (var st in exp.PlannedSteps)
+            {
+                var p = Project(st.Grid, player, center, scale);
+                rt.DrawLine(prev, p, _bStyle, 2.0f);
+                prev = p;
+
+                var pipCol = st.PlacedNear ? new Color4(0.36f, 0.90f, 0.48f, 1f) : lineCol;
+                _bStyle.Color = pipCol;
+                rt.FillEllipse(new Ellipse(p, 3.2f, 3.2f), _bStyle);
+                rt.DrawText($"#{st.Index}", _tf!, new Rect(p.X + 4f, p.Y - 8f, p.X + 36f, p.Y + 8f), _bText!, DrawTextOptions.Clip);
+                _bStyle.Color = lineCol;
+            }
+        }
+
+        if (exp.ShowWarnings && exp.Warnings.Count > 0)
+        {
+            foreach (var w in exp.Warnings)
+            {
+                var p = Project(w.Grid, player, center, scale);
+                const float r = 6.5f;
+                _bStyle!.Color = new Color4(0.05f, 0.02f, 0.02f, 0.92f);
+                rt.DrawLine(new NumVec2(p.X - r, p.Y - r), new NumVec2(p.X + r, p.Y + r), _bStyle, 4.0f);
+                rt.DrawLine(new NumVec2(p.X + r, p.Y - r), new NumVec2(p.X - r, p.Y + r), _bStyle, 4.0f);
+                _bStyle.Color = new Color4(1.0f, 0.22f, 0.22f, 1.0f);
+                rt.DrawLine(new NumVec2(p.X - r, p.Y - r), new NumVec2(p.X + r, p.Y + r), _bStyle, 2.2f);
+                rt.DrawLine(new NumVec2(p.X + r, p.Y - r), new NumVec2(p.X - r, p.Y + r), _bStyle, 2.2f);
+            }
+        }
+    }
+
     /// <summary>
     /// Draw-only guidance routes rendered on the WORLD GROUND, shown when the big map is CLOSED.
     /// Each selected target's smoothed grid waypoints are converted to world space
@@ -1107,6 +1337,9 @@ public sealed class OverlayRenderer : IDisposable
 
         // Runeshape monoliths: value-coloured ring + N badge + value/reward label.
         DrawMonoliths(rt, ctx, player, center, scale);
+
+        // Classic Expedition explosive placement rings, pathing polyline, and red X warning remnants.
+        DrawExpeditionMap(rt, ctx, player, center, scale);
 
         // Player blip on top (toggleable — some prefer no self-marker).
         if (ctx.ShowPlayerBlip)
