@@ -790,6 +790,8 @@ public sealed class ApiServer : IDisposable
             parsed.RitualMinEx = Math.Max(0, parsed.RitualMinEx);
             parsed.Rares ??= new();
             parsed.Rares.PriceTtlDays = Math.Clamp(parsed.Rares.PriceTtlDays, 1, 90);
+            parsed.Rares.MinKeepChaos = Math.Max(0, parsed.Rares.MinKeepChaos);
+            if (parsed.Rares.MinKeepEx <= 0) parsed.Rares.MinKeepEx = 5.0;
             parsed.MinSupply = Math.Clamp(parsed.MinSupply, 0, 100000);
             parsed.League = (parsed.League ?? "").Trim();
             parsed.Categories = (parsed.Categories ?? new())

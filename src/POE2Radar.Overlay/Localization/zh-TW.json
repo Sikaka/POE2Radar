@@ -540,7 +540,11 @@
     "rate": "比率",
     "depth →": "深度 →",
     "POE2Radar — right-click to Exit": "POE2Radar — 按右鍵結束",
-    "Exit POE2Radar": "結束 POE2Radar"
+    "Exit POE2Radar": "結束 POE2Radar",
+    "Worth keeping from": "值得留門檻",
+    "magic and rare items priced below this are never marked worth keeping, whatever their mods": "估價低於這個的魔法與稀有裝備，不論詞綴好壞都不標「值得留」",
+    "Chaos": "混沌石",
+    "Exalted": "崇高石"
   },
   "html": {
     "drIntro": "所有實體如何繪製的唯一依據。每個實體會<b>由上而下</b>比對；<b>第一條符合且啟用的規則</b>決定一切 — 圖示與顏色、是否隱藏、是否顯示血條，以及是否自動導航。使用 &#9650;/&#9660; 調整順序以改變優先權。規則可依任意組合比對：<i>類型、metadata 關鍵字、怪物詞綴（光環／增益）、稀有度、反應、生命、寶箱／興趣點／遭遇戰狀態</i>；空白條件代表「任意」。不再有互相衝突的篩選 — 若兩條規則都符合，以較上方者為準。",

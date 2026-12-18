@@ -661,6 +661,9 @@ internal static class DashboardHtml
             <h3>Most Valuable Mod Combinations <span class="tag">&middot; from your price checks</span></h3>
             <div class="row"><div class="rl">Price checks expire after (days)<small>confidence is high for a day, medium for the next, then low until it expires</small></div>
               <input class="numin" type="number" step="1" min="1" max="90" id="ttlDays"></div>
+            <div class="row"><div class="rl">Worth keeping from<small>magic and rare items priced below this are never marked worth keeping, whatever their mods</small></div>
+              <span style="display:flex;gap:6px"><input class="numin" type="number" step="0.5" min="0.1" id="keepBar" style="width:80px">
+              <select class="numin selin" id="keepUnit"><option value="chaos">Chaos</option><option value="ex">Exalted</option></select></span></div>
             <div class="row"><div class="rl hint-row"><span>Checked items in use:</span> <span id="lcItems" data-noi18n-text>0</span></div></div>
             <div id="lcList"></div>
             <div class="row"><div class="rl hint-row">A combination appears once 3 checked items of the same kind share it. Mods of the same tier count as equal.</div></div>
@@ -930,11 +933,22 @@ $('#bgUpdate').onclick=async()=>{
 };
 /* ── mod combinations learned from price checks ── */
 $('#ttlDays').onchange=e=>{ const v=Math.round(parseFloat(e.target.value)); if(v>=1&&v<=90&&gi){ gi.rares=gi.rares||{}; gi.rares.priceTtlDays=v; saveGround(); } };
+function saveKeepBar(){
+  const v=parseFloat($('#keepBar').value); if(!(v>0)||!gi) return;
+  gi.rares=gi.rares||{};
+  if($('#keepUnit').value==='chaos'){ gi.rares.minKeepChaos=v; } else { gi.rares.minKeepChaos=0; gi.rares.minKeepEx=v; }
+  saveGround();
+}
+$('#keepBar').onchange=saveKeepBar; $('#keepUnit').onchange=saveKeepBar;
 let lcKey='';
 async function pollLearned(){
   try{
     const l=await getJSON('/api/learned'); const t=$('#ttlDays');
     if(gi&&gi.rares&&document.activeElement!==t) t.value=gi.rares.priceTtlDays;
+    const kb=$('#keepBar'), ku=$('#keepUnit');
+    if(gi&&gi.rares&&document.activeElement!==kb&&document.activeElement!==ku){
+      const c=gi.rares.minKeepChaos>0; ku.value=c?'chaos':'ex'; kb.value=c?gi.rares.minKeepChaos:gi.rares.minKeepEx;
+    }
     $('#lcItems').textContent=l.items;
     const key=JSON.stringify(l.slots); if(key===lcKey) return; lcKey=key;
     const box=$('#lcList'); box.textContent='';

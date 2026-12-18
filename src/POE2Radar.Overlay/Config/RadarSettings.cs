@@ -551,6 +551,8 @@ public sealed class RareScoringSettings
     public bool Enabled { get; set; } = true;
     public double MinScore { get; set; } = 7.0;   // build-fit points needed (a T1 mod is worth 1–5 points)
     public double MinKeepEx { get; set; } = 5.0;  // once price checks exist: worth keeping from this many Exalted
+    // The same bar in Chaos Orbs, which follows the Exalted price as it falls; 0 = use MinKeepEx.
+    public double MinKeepChaos { get; set; } = 0.0;
     public bool LearnPrices { get; set; } = true; // learn from Exiled-Exchange-2 price checks
     public int PriceTtlDays { get; set; } = 7;   // price checks expire after this many days; they lose trust before that
     public int MaxShownMods { get; set; } = 3;    // mods listed on the label

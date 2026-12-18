@@ -1051,7 +1051,7 @@ public sealed class RadarApp : IDisposable
                 // Neither (a tablet nobody checked): fall through to poe.ninja's price for its kind.
                 if (scored != null || known != null)
                 {
-                    var verdict = scored ?? new Pricing.RareItemScorer.Verdict(known!.Value.Ex >= rares.MinKeepEx, 0, [], []);
+                    var verdict = scored ?? new Pricing.RareItemScorer.Verdict(known!.Value.Ex >= KeepBarEx(), 0, [], []);
                     var (worth, reason) = JudgeRare(hb, aff.ItemLevel, hm, verdict);
                     var head = UiText.T(worth ? "Worth keeping" : "Ordinary") + (reason.Length > 0 ? " · " + reason : "");
                     var hits = ninja is { } np ? string.Format(System.Globalization.CultureInfo.InvariantCulture, UiText.T("this kind {0}"), _priceBook.Format(np.Exalted))
@@ -1097,6 +1097,13 @@ public sealed class RadarApp : IDisposable
 
     /// <summary>Final keep/sell call for a scored rare: the user's own price checks decide when this item was
     /// checked or ≥3 similar ones were; until then the build fit decides. Reason = price and/or builds.</summary>
+    /// <summary>The "worth keeping" bar in Exalted: the Chaos bar when one is set, so it follows the Exalted price.</summary>
+    private double KeepBarEx()
+    {
+        var rares = _settings.GroundItems.Rares;
+        return rares.MinKeepChaos > 0 && _priceBook.ExPerChaos > 0 ? rares.MinKeepChaos * _priceBook.ExPerChaos : rares.MinKeepEx;
+    }
+
     private (bool Worth, string Reason) JudgeRare(string baseMeta, int itemLevel, ItemModRoll[] mods, Pricing.RareItemScorer.Verdict v)
     {
         var rares = _settings.GroundItems.Rares;
@@ -1105,7 +1112,7 @@ public sealed class RadarApp : IDisposable
         var parts = new List<string>(2);
         if (rares.LearnPrices && _priceChecks.Lookup(baseMeta, itemLevel, mods) is { } est)
         {
-            var bar = rares.MinKeepEx;
+            var bar = KeepBarEx();
             var trust = est.Trust;
             var high = Pricing.PriceCheckHistory.Level.High;
             string P(double ex) => _priceBook.Format(ex);
@@ -1144,6 +1151,8 @@ public sealed class RadarApp : IDisposable
                     Pricing.PriceCheckHistory.Basis.Score => string.Format(inv, UiText.T("estimate {0} to {1} by builds · check it"), P(est.Low), P(est.High)),
                     _ => string.Format(inv, UiText.T("guess ~{0} ({1})"), P(est.Ex), est.Count),
                 });
+                // Even its best case is under the bar: whatever the build fit says, it isn't worth the space.
+                if (est.High > 0 && est.High < bar) worth = false;
             }
             if (est.Basis != Pricing.PriceCheckHistory.Basis.Score)
                 parts.Add(UiText.T(trust switch
