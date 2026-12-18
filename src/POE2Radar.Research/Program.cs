@@ -4011,6 +4011,7 @@ static int RunMonolith(ProcessHandle process, MemoryReader reader)
             : "anchor decode FAILED";
         Console.WriteLine($"   ✓ N={m.HoleCount} holes   {kind}   collected={m.Collected}");
         Console.WriteLine($"   raw: {live.DescribeMonolithAnchor(device)}");
+        if (m.AnchorIdx < 0 && !m.IsUnique) DumpMonolithAnchor(reader, device);
 
         var offers = catalog.Offers(m.AnchorIdx, m.AnchorPos, m.HoleCount, m.IsUnique, areaLevel);
         Console.WriteLine($"   offers {offers.Count} recipe(s):");
@@ -4018,6 +4019,45 @@ static int RunMonolith(ProcessHandle process, MemoryReader reader)
             Console.WriteLine($"     size{o.Size} x{o.Count,-2} {(string.IsNullOrEmpty(o.Name) ? "(" + o.Description + ")" : o.Name),-34} [{o.Runes}]");
     }
     return 0;
+}
+
+// PR #24: report the raw anchor/table evidence when an update invalidates rune decoding.
+static void DumpMonolithAnchor(MemoryReader reader, nint device)
+{
+    var sm = ResolveComponentAddr(reader, device, "StateMachine");
+    if (sm == 0) return;
+    var first = SafePtr(reader, sm + Poe2.StateMachine.ListenerVec);
+    var last = SafePtr(reader, sm + Poe2.StateMachine.ListenerVec + 8);
+    var bytes = (long)last - first;
+    if (first == 0 || bytes <= 0 || bytes % 8 != 0 || bytes / 8 > 256) return;
+
+    for (var i = 0; i < bytes / 8; i++)
+    {
+        var node = SafePtr(reader, first + i * 8);
+        var sub = node == 0 ? 0 : SafePtr(reader, node);
+        if (sub == 0) continue;
+        var station = sub - Poe2.RuneStation.ListenerSub;
+        if (SafePtr(reader, station + Poe2.RuneStation.Owner) != device) continue;
+
+        var row = SafePtr(reader, station + Poe2.RuneStation.AnchorRef);
+        var holder = SafePtr(reader, station + Poe2.RuneStation.AnchorHolder);
+        var vector = holder == 0 ? 0 : SafePtr(reader, holder + Poe2.RuneStation.TableVectorPtr);
+        var name = row == 0 ? 0 : SafePtr(reader, row + Poe2.RuneStation.RowNamePtr);
+        var runeName = name == 0 ? "" : reader.ReadStringUtf16(name, 64);
+        Console.WriteLine($"   [diag] station=0x{station:X} row=0x{row:X} holder=0x{holder:X} name='{runeName}'");
+        if (reader.TryReadStruct<int>(station + Poe2.RuneStation.AnchorPos, out var pos))
+            Console.WriteLine($"   [diag] raw anchor position={pos}");
+        if (vector == 0 || !reader.TryReadStruct<StdVector>(vector, out var table)) return;
+
+        var span = (long)table.Last - table.First;
+        var delta = (long)row - table.First;
+        Console.WriteLine($"   [diag] table=0x{table.First:X}..0x{table.Last:X} span={span} delta={delta}");
+        if (row != 0 && span > 0 && delta >= 0 && delta < span)
+            for (var stride = 0x30; stride <= 0x180; stride += 4)
+                if (span % stride == 0 && span / stride is >= 20 and <= 80 && delta % stride == 0)
+                    Console.WriteLine($"   [diag] candidate stride=0x{stride:X} rows={span / stride} index={delta / stride}");
+        return;
+    }
 }
 
 // ── Rune-dump: identify the in-world event object near the player ─────────────────────────────────

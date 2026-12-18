@@ -356,9 +356,13 @@ public sealed class ApiServer : IDisposable
                 break;
 
             case "/api/mods":
-                // Every monster affix-mod id ever seen (persistent catalog) — the add-rule picker browses
-                // these so a Mods matcher can target any known aura/buff. Read-only.
-                Write(ctx, 200, JsonSerializer.Serialize(new { mods = _knownMods() }, Json));
+                // Keep the observed IDs for existing clients and provide English labels for the picker.
+                var mods = _knownMods();
+                Write(ctx, 200, JsonSerializer.Serialize(new
+                {
+                    mods,
+                    entries = MonsterModResolver.Shared.BuildCatalog(mods),
+                }, Json));
                 break;
 
             case "/api/prices":
