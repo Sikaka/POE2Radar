@@ -38,21 +38,33 @@ public sealed class RuneMonolithCatalog
     /// <summary>The display name of a rune by its Expedition2Runes row index (e.g. 12 → "Cyclonic").</summary>
     public string RuneName(int idx) => _runeNames.TryGetValue(idx, out var n) ? n : $"#{idx}";
 
+    /// <summary>Resolve a live rune name to the recipe catalog's index without depending on its row stride.</summary>
+    public bool TryFindRuneIndex(string name, out int index)
+    {
+        name = name.Trim();
+        foreach (var (id, label) in _runeNames)
+        {
+            if (!string.Equals(label, name, StringComparison.OrdinalIgnoreCase)) continue;
+            index = id;
+            return true;
+        }
+        index = -1;
+        return false;
+    }
+
     /// <summary>One offered reward: its display name (for pricing via PriceBook.TryByName), reward stack
     /// count, recipe size, and the rune pattern (for tooltips). <paramref name="Name"/> is empty for the
     /// rare reward-less "description" recipes (e.g. dungeon keys) — those carry <paramref name="Description"/>.</summary>
     public readonly record struct Offer(string Name, int Count, int Size, string Runes, string Description);
 
     /// <summary>The recipes a monolith offers. <paramref name="isUnique"/> true selects the anchor-less
-    /// "all size&lt;=N" branch; <paramref name="anchorIdx"/> &lt; 0 without it (anchor decode failed) offers nothing.
+    /// "all size&lt;=N" branch; an unresolved or invalid anchor on an ordinary monolith returns no recipes.
     /// <paramref name="areaLevel"/> &lt;= 0 disables level gating (offers every tier).</summary>
     public List<Offer> Offers(int anchorIdx, int anchorPos, int holeCount, bool isUnique, int areaLevel)
     {
         var result = new List<Offer>();
-        if (holeCount <= 0) return result;
-        // Anchored monolith whose anchor rune could not be decoded: its offers are unknown. Listing every
-        // recipe here (the anchor-less branch below) shows rewards it does not have, e.g. Divine Orbs.
-        if (!isUnique && anchorIdx < 0) return result;
+        if (holeCount <= 0 || (!isUnique &&
+            (!_runeNames.ContainsKey(anchorIdx) || anchorPos < 0 || anchorPos >= holeCount))) return result;
 
         foreach (var rec in _recipes)
         {

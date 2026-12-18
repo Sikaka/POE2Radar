@@ -55,6 +55,15 @@ public sealed class LandmarkStore
         return CustomLandmarkData.TryMatch(areaCode, tilePath);
     }
 
+    /// <summary>Distinguish an explicit user rename or suppression from an absent room override.</summary>
+    public (bool Found, string? Label) LookupRoomOverride(string areaCode, string roomPath)
+    {
+        var snap = _snap;
+        if (TryUser(snap, areaCode, roomPath, out var label)) return (true, label);
+        if (!string.Equals(areaCode, "*", StringComparison.Ordinal) && TryUser(snap, "*", roomPath, out var global)) return (true, global);
+        return (false, null);
+    }
+
     private static bool TryUser(Dictionary<string, Dictionary<string, string?>> data, string area, string path, out string? label)
     {
         label = null;

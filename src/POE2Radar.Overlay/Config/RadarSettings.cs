@@ -31,6 +31,9 @@ public sealed class RadarSettings
 
     // ── Radar display toggles. ──
     public bool ShowMonsters { get; set; } = true;
+    public bool ShowRoomLandmarks { get; set; }
+    public bool BattlefieldAdvisorEnabled { get; set; }
+    public bool BattlefieldReserveSiege { get; set; }
     public bool ShowTerrain { get; set; } = true;
     // The player position blip at map-center. Default on (prior behavior); some prefer it off.
     public bool ShowPlayerBlip { get; set; } = true;
@@ -98,6 +101,8 @@ public sealed class RadarSettings
     // preset seeds ONCE even on a config from before the preset existed (where RulesInitialized was already
     // true). The seed is ADDITIVE — it only adds the built-in target names/colours, never clears user rules.
     public bool AtlasCastlesSeeded { get; set; }
+    public bool AtlasOutpostsSeeded { get; set; }
+    public bool AtlasPlayerHideoutsSeeded { get; set; }
     public bool AtlasTargetsSeeded { get; set; }
     // DEBUG: draw EVERY atlas node (overriding the highlight-only rule) — for offset/coverage diagnostics.
     // Off by default: normally only nodes matching AtlasHighlightTags (or manually selected) are drawn.
@@ -570,6 +575,7 @@ public sealed class RareScoringSettings
 public sealed class HoverPriceSettings
 {
     public bool Enabled { get; set; } = true;
+    public bool ShowItemInspection { get; set; }
     public double HighlightMinEx { get; set; } = 10.0;   // emphasize the chip when the (stack) value ≥ this many Exalted
 }
 

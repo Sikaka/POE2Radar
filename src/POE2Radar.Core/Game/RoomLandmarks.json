@@ -1,0 +1,978 @@
+{
+  "G1_2": [
+    {
+      "Label": "Skill Gem Level 1",
+      "Patterns": [
+        "*campsite*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Beira of the Rotten (10% Cold Resistance)",
+      "Patterns": [
+        "*boss_hagwitch*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G1_3": [
+    {
+      "Label": "Devourer (T1 Support Gem)",
+      "Patterns": [
+        "*boss*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G1_4": [
+    {
+      "Label": "Areagne's Hut (T1 Support Gem + Flasks)",
+      "Patterns": [
+        "*witchhut*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G1_5": [
+    {
+      "Label": "Rust",
+      "Patterns": [
+        "*Encounter*"
+      ],
+      "ExpectedCount": 3
+    }
+  ],
+  "G1_7": [
+    {
+      "Label": "Random Ring",
+      "Patterns": [
+        "*landmark*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Mausoleum of the Praetor",
+      "Patterns": [
+        "*entrance_mausoleum*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Tomb of the Consort",
+      "Patterns": [
+        "*entrance_tomb*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G1_11": [
+    {
+      "Label": "Ogham Farmlands",
+      "Patterns": [
+        "*entrance_villageroad*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Dryadic Ritual (T1 Support Gem)",
+      "Patterns": [
+        "*landmark*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G1_12": [
+    {
+      "Label": "Ritual",
+      "Patterns": [
+        "*ritual*"
+      ],
+      "ExpectedCount": 3
+    }
+  ],
+  "G2_1": [
+    {
+      "Label": "Rare Chest",
+      "Patterns": [
+        "*landmark*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G2_4_1": [
+    {
+      "Label": "Vault (Rare Chest + Magic Amulet)",
+      "Patterns": [
+        "*buriedketh*"
+      ],
+      "ExpectedCount": 2
+    }
+  ],
+  "G2_4_2": [
+    {
+      "Label": "Rare Jewel Beetle",
+      "Patterns": [
+        "*superunique*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Golden Tomb (Spirit Gem Level 7)",
+      "Patterns": [
+        "*landmark*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G2_4_3": [
+    {
+      "Label": "T2 Support Gem",
+      "Patterns": [
+        "*terracotawarriors*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "Abyss_Intro": [
+    {
+      "Label": "Well of Souls",
+      "Patterns": [
+        "*to_well*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G2_7": [
+    {
+      "Label": "Boss",
+      "Patterns": [
+        "*boss*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Random Rune",
+      "Patterns": [
+        "*unique_0*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G2_8": [
+    {
+      "Label": "Artificer's Orb",
+      "Patterns": [
+        "*unique_0*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G2_10_1": [
+    {
+      "Label": "Artificer's Orb",
+      "Patterns": [
+        "*landmark_0*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G3_1": [
+    {
+      "Label": "Magic Ring",
+      "Patterns": [
+        "*sand/landmark*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Lesser Jeweller's Orb",
+      "Patterns": [
+        "*rooms/landmark*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G3_3": [
+    {
+      "Label": "Troubled Camp (Armour Vendor) + Rare Gloves",
+      "Patterns": [
+        "*landmark_01*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Shrine (Belt Reward)",
+      "Patterns": [
+        "*landmark_02*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G3_4": [
+    {
+      "Label": "Rare Sarcophagus + T3 Support Gem",
+      "Patterns": [
+        "*story_room*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G3_5": [
+    {
+      "Label": "Rare Chest + Rare Helm",
+      "Patterns": [
+        "*landmark_01*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G3_7": [
+    {
+      "Label": "Fire Rarity Buff",
+      "Patterns": [
+        "*burningman*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G3_8": [
+    {
+      "Label": "Rare Chest + 2 Rare Monsters",
+      "Patterns": [
+        "*three_door*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Rare Chest + Magic Monsters",
+      "Patterns": [
+        "*two_door*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Rare Chest",
+      "Patterns": [
+        "*one_door*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G3_14": [
+    {
+      "Label": "Rare Chest + Magic Chest",
+      "Patterns": [
+        "*three_door*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Rare Chest + Magic Chest + Idol",
+      "Patterns": [
+        "*two_door*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Rare Chest + Magic Chest + Idol",
+      "Patterns": [
+        "*one_door*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G3_16": [
+    {
+      "Label": "Idol",
+      "Patterns": [
+        "*filth_pools*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Idol",
+      "Patterns": [
+        "*idol_end_02*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Idol",
+      "Patterns": [
+        "*idol_end_03*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G4_3_1": [
+    {
+      "Label": "Map Piece (for the Expedition Island)",
+      "Patterns": [
+        "*map_piece*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G4_7": [
+    {
+      "Label": "Rare Mace",
+      "Patterns": [
+        "*karui_corpse*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G4_5_1": [
+    {
+      "Label": "Monster Gauntlet",
+      "Patterns": [
+        "*boss_01*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Strongbox",
+      "Patterns": [
+        "*strongbox*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G4_5_2": [
+    {
+      "Label": "Strongbox",
+      "Patterns": [
+        "*strongbox*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G5_1": [
+    {
+      "Label": "The Hideaway",
+      "Patterns": [
+        "*/Unique/exit_0*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Faustus's Boat",
+      "Patterns": [
+        "*/Unique/faustus_boat*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G5_2": [
+    {
+      "Label": "Boss Arena",
+      "Patterns": [
+        "*/Unique/bossroom_0*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Basement",
+      "Patterns": [
+        "*/Unique/landmark_basement*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G5_3_1": [
+    {
+      "Label": "Plaza of Patrons",
+      "Patterns": [
+        "*/Unique/exit_plaza*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Mission Room",
+      "Patterns": [
+        "*/Unique/mission_01*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G5_4": [
+    {
+      "Label": "Boss - Armando, the Showman",
+      "Patterns": [
+        "*/Unique/boss_1*",
+        "*/Unique/boss_2*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Headmistress",
+      "Patterns": [
+        "*/Unique/headmistress_0*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Mission Room",
+      "Patterns": [
+        "*/Unique/mission_0*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G5_5": [
+    {
+      "Label": "Boss Arena",
+      "Patterns": [
+        "*/Unique/boss_01*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "The Grand Arena",
+      "Patterns": [
+        "*/Unique/exit_arena*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Eternal Pantheon",
+      "Patterns": [
+        "*/Unique/exit_temples*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Sculptor",
+      "Patterns": [
+        "*/Unique/sculptor_landmark*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G5_6": [
+    {
+      "Label": "Boss - Thrax, Cyclops of Trarthus",
+      "Patterns": [
+        "*/Unique/arena_0*",
+        "*/Unique/arena_gamescom*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G5_7": [
+    {
+      "Label": "Boss - Temple of Wealth",
+      "Patterns": [
+        "*/Unique/Temple_of_Wealth_boss*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Temple of Innocence",
+      "Patterns": [
+        "*/Unique/Temple_of_Innocence*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Statue Puzzle",
+      "Patterns": [
+        "*/Unique/Landmark_StatuePuzzle*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "The Hallowed Tombs",
+      "Patterns": [
+        "*/Unique/exit_0*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G5_8_1": [
+    {
+      "Label": "Boss - Caretaker",
+      "Patterns": [
+        "*/Unique/boss_caretaker*",
+        "*/Unique/boss_yard*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Blighted Crypt",
+      "Patterns": [
+        "*/Unique/entrance_crypt*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Gardens of Cecilia",
+      "Patterns": [
+        "*/Unique/entrance_gardens*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G5_8_2": [
+    {
+      "Label": "Boss - The Blighted Revulsion",
+      "Patterns": [
+        "*/Unique/boss_1*",
+        "*/Unique/boss_2*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G5_9": [
+    {
+      "Label": "Fallen Estates",
+      "Patterns": [
+        "*/Unique/Exit_Estates*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Maze",
+      "Patterns": [
+        "*/Unique/Maze_01*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G5_10": [
+    {
+      "Label": "Den of Pleasure",
+      "Patterns": [
+        "*/Unique/DenEntrance*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Estate of the High Templar",
+      "Patterns": [
+        "*/Unique/DominusEntrance*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Checkpoint",
+      "Patterns": [
+        "*/Unique/checkpoint_01*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Wine Cellar",
+      "Patterns": [
+        "*/Unique/WineCellar_Landmark*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G5_11": [
+    {
+      "Label": "Lever Room",
+      "Patterns": [
+        "*/Unique/lever_room_*"
+      ],
+      "ExpectedCount": 4
+    },
+    {
+      "Label": "Grand Hall",
+      "Patterns": [
+        "*/Unique/grand_hall_*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Map Device",
+      "Patterns": [
+        "*/Unique/map_device*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G5_12": [
+    {
+      "Label": "Boss - Rafe, the Rat Eater",
+      "Patterns": [
+        "*/Unique/boss_1*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Prison",
+      "Patterns": [
+        "*/Unique/prison*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Cradle of the Nine",
+      "Patterns": [
+        "*/Unique/exit_1*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G5_13": [
+    {
+      "Label": "Boss - Paulius, Protector of the Nine",
+      "Patterns": [
+        "*/Unique/bossman_arena*",
+        "*/Unique/bossman",
+        "*/Unique/bossman.arm",
+        "*/Unique/bossman_02*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "The Procession Hall",
+      "Patterns": [
+        "*/Unique/bossman_exit*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Countess",
+      "Patterns": [
+        "*/Unique/countess_landmark*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G5_14": [
+    {
+      "Label": "Boss - Nero, Pontifex of Utopia",
+      "Patterns": [
+        "*/Unique/boss_01*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Noble Terraces",
+      "Patterns": [
+        "*/Unique/exit_0*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Currency Room",
+      "Patterns": [
+        "*/Unique/currency_room*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G5_15": [
+    {
+      "Label": "Square of the Saviour",
+      "Patterns": [
+        "*/Unique/exit_0*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Square",
+      "Patterns": [
+        "*/Unique/square_01*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G5_16": [
+    {
+      "Label": "Oriath Square",
+      "Patterns": [
+        "*/Unique/oriath_square_0*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Mission Room",
+      "Patterns": [
+        "*/Unique/mission_01*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G6_1": [
+    {
+      "Label": "Asala's Dream",
+      "Patterns": [
+        "*/Unique/exit_2_*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Doryani's Dream",
+      "Patterns": [
+        "*/Unique/exit_3_*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Tavakai's Dream",
+      "Patterns": [
+        "*/Unique/exit_4_*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G6_2": [
+    {
+      "Label": "Mission Room",
+      "Patterns": [
+        "*/Unique/mission_01*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G6_3": [
+    {
+      "Label": "Boss - Doryani, the Prodigium",
+      "Patterns": [
+        "*/Unique/boss_01*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G6_4": [
+    {
+      "Label": "Boss - Tavakai, the Ngakuramakoi",
+      "Patterns": [
+        "*/Unique/boss_01*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Mission Room",
+      "Patterns": [
+        "*/Unique/mission_0*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G6_5": [
+    {
+      "Label": "Boss - Oriana, the Fractured",
+      "Patterns": [
+        "*/Unique/temple_arena*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G6_6_1": [
+    {
+      "Label": "Checkpoint",
+      "Patterns": [
+        "*/Unique/4open_checkpoint*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Nexus of Nightmare",
+      "Patterns": [
+        "*/Unique/exit_1*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "G6_6_2": [
+    {
+      "Label": "Boss - The Beast",
+      "Patterns": [
+        "*/Unique/boss",
+        "*/Unique/boss.arm",
+        "*/Unique/boss_part2*",
+        "*/Unique/boss_transition*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "P1_1": [
+    {
+      "Label": "Skill Gem Level 13",
+      "Patterns": [
+        "*feature_una*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Shrine",
+      "Patterns": [
+        "*shrine*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Blackwood",
+      "Patterns": [
+        "*block_transition*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Boss",
+      "Patterns": [
+        "*feature_hamlet*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "P1_2": [
+    {
+      "Label": "Monolith",
+      "Patterns": [
+        "*Stone_0*"
+      ],
+      "ExpectedCount": 5
+    },
+    {
+      "Label": "Monolith",
+      "Patterns": [
+        "*Entrance_01*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "P1_6": [
+    {
+      "Label": "3 Magic Chests",
+      "Patterns": [
+        "*landmark_treasure_downstairs*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "2 Rare Chests",
+      "Patterns": [
+        "*landmark_treasure_upstairs*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "P2_1": [
+    {
+      "Label": "Monster Gauntlet + Rare Chest",
+      "Patterns": [
+        "*landmark_01*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "5% Maximum Life",
+      "Patterns": [
+        "*exit_04*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Rare Monsters + Caster and Jewellery Vendor",
+      "Patterns": [
+        "*landmark_04*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "P2_2": [
+    {
+      "Label": "Essence",
+      "Patterns": [
+        "*essence*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "P2_3": [
+    {
+      "Label": "Seal",
+      "Patterns": [
+        "*djinn*"
+      ],
+      "ExpectedCount": 2
+    },
+    {
+      "Label": "Rare Chest + 3 Magic Chests",
+      "Patterns": [
+        "*treasure_02*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Gold",
+      "Patterns": [
+        "*treasure_01*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "P2_5": [
+    {
+      "Label": "Shrine",
+      "Patterns": [
+        "*landmark_01*"
+      ],
+      "ExpectedCount": 3
+    }
+  ],
+  "P2_6": [
+    {
+      "Label": "Strongbox",
+      "Patterns": [
+        "*strongbox*"
+      ],
+      "ExpectedCount": 2
+    }
+  ],
+  "P2_7": [
+    {
+      "Label": "Random Currency",
+      "Patterns": [
+        "*landmark_vase*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Random Currency",
+      "Patterns": [
+        "*landmark_well*"
+      ],
+      "ExpectedCount": 2
+    }
+  ],
+  "P3_1": [
+    {
+      "Label": "Skill Gem Level 14",
+      "Patterns": [
+        "*landmark_artefact*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "P3_3": [
+    {
+      "Label": "Ice Essence",
+      "Patterns": [
+        "*forced_rare*"
+      ],
+      "ExpectedCount": 1
+    }
+  ],
+  "*": [
+    {
+      "Label": "Rune",
+      "Patterns": [
+        "*rune*"
+      ],
+      "ExpectedCount": 1
+    },
+    {
+      "Label": "Boss Room",
+      "Patterns": [
+        "*boss*"
+      ],
+      "ExpectedCount": 1
+    }
+  ]
+}

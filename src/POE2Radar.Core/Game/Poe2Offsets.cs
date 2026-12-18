@@ -54,6 +54,7 @@ public static class Poe2
     /// <summary>AreaInstance owns a row reference and its WorldAreas.dat file holder.</summary>
     public static class AreaInstance
     {
+        public const int AreaGraphs       = 0x4D8; // ✓ Steam 27491293: validated Shoreline Hideout room graph
         public const int WorldAreasFile   = 0x0B0;
         public const int AreaInfoPtr      = 0x0A8;  // 1.0 Steam: row pointer consumed by the area transition logger
         public const int LocalPlayers     = 0x5D0;  // 1.0 Steam: vector of local-player entities; first inline entry at +0x5E8
@@ -201,6 +202,8 @@ public static class Poe2
         public const int AnchorPos   = 0x3c; // ✓ int — anchor hole index (0-based)
         public const int ListenerSub = 0xA0; // ✓ listener node ptr = station + 0xA0 (2026-06-25 patch shifted +0x08, was 0x98; re-validated live: N=4 Tidal @ hole 3)
         public const int RuneStride  = 0x7C; // ✓ Expedition2Runes row stride (anchorIdx = (rowPtr-base)/stride) = the .datc64 row size. 2026-06-25 patch: 0x6c→0x68; 2026-12 patch: 0x68→0x7C (balance/expedition2runes.datc64: 34 rows × 124 B; live deltas 0xD14/0x7C=27, 0xA2C/0x7C=21)
+        public const int RowNamePtr     = 0x00; // Expedition2Runes row → UTF-16 rune name
+        public const int TableVectorPtr = 0x28; // AnchorHolder → StdVector of rune rows
         public const int RuneCount   = 34;   // ✓ Expedition2Runes rows 0..33
     }
 
@@ -332,6 +335,8 @@ public static class Poe2
     public static class SocketsComponent
     {
         public const int Owner          = 0x08; // ComponentHeader.EntityPtr
+        public const int SocketTypes    = 0x18; // ✓ Steam 27491293: inline int[6]; one-socket armour and staff
+        public const int MaxSocketSlots = 6;
         public const int SocketedItems  = 0x30; // ⚠ first socketed item entity ptr (then +0x38, …)
     }
 
@@ -448,6 +453,28 @@ public static class Poe2
     public static class TgtFileStruct
     {
         public const int TgtPath = 0x08; // ✓ StdWString — full tile .tdt path (e.g. .../Feature/arena_01.tdt)
+        public const int TgtDetailPtr = 0x28; // ✓ Steam 27491293: Shoreline_Hideout.tdt short name "Hideout"
+    }
+
+    public static class TgtDetailStruct
+    {
+        public const int Name = 0x00; // ✓ StdWString short tile detail name
+    }
+
+    // ✓ Steam 27491293: Shoreline Hideout graph and room descriptor resolve at these offsets.
+    public static class AreaGraph
+    {
+        public const int Stride = 0x98;
+        public const int Rooms  = 0x58;
+    }
+
+    public static class AreaGraphRoom
+    {
+        public const int Stride         = 0x38;
+        public const int Descriptor     = 0x00;
+        public const int MinTile        = 0x08;
+        public const int MaxTile        = 0x10;
+        public const int DescriptorName = 0x08;
     }
 
     // Steam 27464856: distinct parents, confirmed by walking up from both (0,-20) elements.
@@ -577,6 +604,21 @@ public static class Poe2
     public static class Ritual
     {
         public const int TileSlotItem = 0x4E0; // ✓ 2026-12 patch: was 0x4F8 (re-discover: Research --itemslots). item-slot UiElement → reward item Entity (also the flask-bar slot field)
+        public const int AlternateTileSlotItem = 0x4F8; // previous layout; validate RenderItem before use
+    }
+
+    /// <summary>Conquerors troop portraits and packed troop table (Steam 27464856, davidgao93 fork).</summary>
+    public static class Battlefield
+    {
+        public const int TroopRow         = 0x2D8;
+        public const int TroopHolder      = 0x2E0;
+        public const int TroopStride      = 0x136;
+        public const int TroopId          = 0x000;
+        public const int TroopName        = 0x01D;
+        public const int TroopProperties  = 0x02D;
+        public const int TroopDescription = 0x0B5;
+        public const int TroopTags        = 0x0DD;
+        public const int TroopResistances = 0x101;
     }
 
     /// <summary>Atlas map-node UiElement (a subclass with its own vtable; ~1200+ instances live in the
@@ -630,7 +672,9 @@ public static class Poe2
     /// <summary>Steam 27464856. Validated all 1,007 source/target pairs against the live node grids.</summary>
     public static class AtlasGraph
     {
-        public const int ConnectionsVec = 0x5F8;
+        public const int ConnectionsVec           = 0x5F8;
+        public const int StandaloneConnectionsVec = 0x5F0;
+        public const int EarlierConnectionsVec    = 0x5E8;
         public const int EdgeStride     = 20;
         public const int EdgeSourceOff  = 0x04;  // StdTuple2D<int>
         public const int EdgeTargetOff  = 0x0C;  // StdTuple2D<int>

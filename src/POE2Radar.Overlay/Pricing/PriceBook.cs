@@ -65,7 +65,7 @@ public sealed class PriceBook
 
     private const string NinjaExchange = "https://poe.ninja/poe2/api/economy/exchange/current/overview";
     private const string NinjaStashItem = "https://poe.ninja/poe2/api/economy/stash/current/item/overview";
-    private const int CacheVersion = 1;
+    private const int CacheVersion = 2;
 
     private static readonly HttpClient Http = CreateHttp();
     private static readonly JsonSerializerOptions Json = new()
@@ -166,21 +166,32 @@ public sealed class PriceBook
     }
 
     /// <summary>Look up a unique by its 2D-art basename (e.g. "Earthbound") — the in-game item read key.</summary>
-    public PriceResult? TryByArt(string? artBasename)
+    public PriceResult? TryByArt(string? artBasename, string? baseType = null)
     {
         if (string.IsNullOrWhiteSpace(artBasename)) return null;
-        return _byArt.TryGetValue(artBasename.Trim(), out var p)
-            ? new PriceResult(p.Name, p.Exalted, p.Quantity, p.Category, p.Supply) : null;
+        return Lookup(_byArt, artBasename.Trim(), baseType);
     }
 
     /// <summary>Look up any priced item (unique or currency) by display name. A fresh in-game market ratio
     /// (<see cref="ObserveMarket"/>) wins over poe.ninja's value for the same item.</summary>
-    public PriceResult? TryByName(string? name)
+    public PriceResult? TryByName(string? name, string? baseType = null)
     {
-        if (ResolveKey(name) is not { } key || !_byName.TryGetValue(key, out var p)) return null;
+        if (ResolveKey(name) is not { } key || Lookup(_byName, key, baseType) is not { } p) return null;
         var ex = p.Exalted;
         if (_market.TryGetValue(key, out var m) && DateTime.UtcNow - m.Utc < MarketTtl) ex = m.Exalted;
         return new PriceResult(p.Name, ex, p.Quantity, p.Category, p.Supply);
+    }
+
+    // Entries for known base variants live in the same immutable index as their ordinary keys.
+    // A separator outside item names avoids collisions and keeps cache serialization straightforward.
+    private static string VariantKey(string key, string baseType) => key + '\u001f' + baseType.Trim();
+
+    private static PriceResult? Lookup(Dictionary<string, PricedItem> index, string key, string? baseType)
+    {
+        if (!string.IsNullOrWhiteSpace(baseType) && index.TryGetValue(VariantKey(key, baseType), out var exact))
+            return new PriceResult(exact.Name, exact.Exalted, exact.Quantity, exact.Category, exact.Supply);
+        return index.TryGetValue(key, out var item)
+            ? new PriceResult(item.Name, item.Exalted, item.Quantity, item.Category, item.Supply) : null;
     }
 
     /// <summary>The <see cref="_byName"/> key for a display name. poe.ninja names are English; a Traditional-
@@ -390,10 +401,16 @@ public sealed class PriceBook
                 if (string.IsNullOrWhiteSpace(ln.Name) || ln.PrimaryValue <= 0) continue;
                 var ex = ln.PrimaryValue * rate;
                 var item = new PricedItem(ln.Name.Trim(), ex, ln.ListingCount ?? 0, type, ln.ListingCount ?? -1);
-                // Variants share a name (rolls, corruption): the one most people sell is the likely one, not the dearest.
-                Upsert(byName, Normalize(ln.Name), item, preferVolume: true);
+                // Variants share a name (rolls, corruption, base type): the one most people sell is the likely one, not the dearest.
+                var key = Normalize(ln.Name);
+                Upsert(byName, key, item, preferVolume: true);
+                if (!string.IsNullOrWhiteSpace(ln.BaseType)) Upsert(byName, VariantKey(key, ln.BaseType), item, preferVolume: true);
                 var art = ArtBasenameFromIcon(ln.Icon);
-                if (art != null) Upsert(byArt, art, item, preferVolume: true);
+                if (art != null)
+                {
+                    Upsert(byArt, art, item, preferVolume: true);
+                    if (!string.IsNullOrWhiteSpace(ln.BaseType)) Upsert(byArt, VariantKey(art, ln.BaseType), item, preferVolume: true);
+                }
             }
             return data.Core;
         }
@@ -448,7 +465,7 @@ public sealed class PriceBook
         {
             if (!File.Exists(_cachePath)) { Status = "no cache; will fetch"; return; }
             var dto = JsonSerializer.Deserialize<CacheDto>(File.ReadAllText(_cachePath), Json);
-            if (dto?.Version != CacheVersion)
+            if (dto is null || dto.Version is < 1 or > CacheVersion)
             {
                 Status = "outdated price cache; will fetch";
                 return;
@@ -458,7 +475,7 @@ public sealed class PriceBook
             _byArt = new Dictionary<string, PricedItem>(dto.ByArt, StringComparer.OrdinalIgnoreCase);
             _byName = new Dictionary<string, PricedItem>(dto.ByName, StringComparer.OrdinalIgnoreCase);
             _league = dto.League;
-            _lastFetchUtc = dto.FetchedUtc;
+            _lastFetchUtc = dto.Version == CacheVersion ? dto.FetchedUtc : DateTime.MinValue;
             if (dto.ExPerDivine > 0) ExPerDivine = dto.ExPerDivine;
             if (dto.ExPerChaos > 0) ExPerChaos = dto.ExPerChaos;
             Status = $"cache: {ItemCount} entries for '{_league}'";
@@ -526,6 +543,7 @@ public sealed class PriceBook
         // branch on ValueKind (uniques carry name/icon inline so their id is unused).
         public JsonElement Id { get; set; }
         public string? Name { get; set; }            // uniques: display name
+        public string? BaseType { get; set; }        // uniques: base item variant
         public string? Icon { get; set; }            // uniques: absolute art url
         public double PrimaryValue { get; set; }     // Value in the overview's primary currency.
         public double? VolumePrimaryValue { get; set; } // exchange: trade volume (confidence)

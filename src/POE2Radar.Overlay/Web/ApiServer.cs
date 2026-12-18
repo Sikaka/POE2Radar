@@ -514,6 +514,9 @@ public sealed class ApiServer : IDisposable
         landmarkClusterGap = _settings.LandmarkClusterGap,
         language = _settings.Language,
         showMonsters = _settings.ShowMonsters,
+        showRoomLandmarks = _settings.ShowRoomLandmarks,
+        battlefieldAdvisorEnabled = _settings.BattlefieldAdvisorEnabled,
+        battlefieldReserveSiege = _settings.BattlefieldReserveSiege,
         showTerrain = _settings.ShowTerrain,
         showPlayerBlip = _settings.ShowPlayerBlip,
         fpsCap = _settings.FpsCap,
@@ -575,6 +578,9 @@ public sealed class ApiServer : IDisposable
                 case "offX" when TryFloat(p.Value, out var f): _settings.OffX = f; applied.Add(p.Name); break;
                 case "offY" when TryFloat(p.Value, out var f): _settings.OffY = f; applied.Add(p.Name); break;
                 case "showMonsters" when TryBool(p.Value, out var b): _settings.ShowMonsters = b; applied.Add(p.Name); break;
+                case "showRoomLandmarks" when TryBool(p.Value, out var b): _settings.ShowRoomLandmarks = b; applied.Add(p.Name); break;
+                case "battlefieldAdvisorEnabled" when TryBool(p.Value, out var b): _settings.BattlefieldAdvisorEnabled = b; applied.Add(p.Name); break;
+                case "battlefieldReserveSiege" when TryBool(p.Value, out var b): _settings.BattlefieldReserveSiege = b; applied.Add(p.Name); break;
                 case "showTerrain" when TryBool(p.Value, out var b): _settings.ShowTerrain = b; applied.Add(p.Name); break;
                 case "showPlayerBlip" when TryBool(p.Value, out var b): _settings.ShowPlayerBlip = b; applied.Add(p.Name); break;
                 case "fpsCap" when TryInt(p.Value, out var n): _settings.FpsCap = Math.Clamp(n, 15, 360); applied.Add(p.Name); break;

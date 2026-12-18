@@ -161,6 +161,7 @@ public sealed class OverlayRenderer : IDisposable
                 DrawHoverPrice(rt, ctx);               // price chip beside the hovered item's tooltip (screen-space)
                 DrawMonolithPanel(rt, ctx);            // nearby-monolith reward list (screen-space)
                 DrawCurrencyExchange(rt, ctx);         // currency-exchange order-book depth panel (top-right, screen-space)
+                DrawBattlefield(rt, ctx);              // read-only Conquerors troop placement suggestions
             }
         }
         finally { rt.EndDraw(); }
@@ -773,6 +774,52 @@ public sealed class OverlayRenderer : IDisposable
         }
     }
 
+    private void DrawBattlefield(ID2D1RenderTarget rt, RenderContext ctx)
+    {
+        if (ctx.BattlefieldPlan is not { } plan) return;
+        foreach (var badge in plan.Badges)
+        {
+            var slot = badge.Slot;
+            if (!float.IsFinite(slot.X) || !float.IsFinite(slot.Y) || slot.W < 1 || slot.H < 1) continue;
+            var width = Math.Min(slot.W, 150f);
+            var x = slot.X + (slot.W - width) / 2f;
+            var y = slot.Y + slot.H - 32f;
+            var rect = new Rect(x, y, x + width, y + 32f);
+            rt.FillRectangle(rect, _bPanel!);
+            _bStyle!.Color = badge.Grade switch
+            {
+                BattlefieldAdvisor.Grade.Strong => ColorFromU(0xFF66E066),
+                BattlefieldAdvisor.Grade.Good => ColorFromU(0xFF8FE3FF),
+                BattlefieldAdvisor.Grade.Weak => ColorFromU(0xFFE06666),
+                _ => ColorFromU(0xFFE6C84D),
+            };
+            rt.DrawRectangle(rect, _bStyle, 1f);
+            rt.DrawText(badge.TargetCode, _tf!, new Rect(x + 4, y + 1, x + width - 3, y + 16), _bStyle, DrawTextOptions.Clip);
+            rt.DrawText(badge.Reason, _tf!, new Rect(x + 4, y + 16, x + width - 3, y + 31), _bText!, DrawTextOptions.Clip);
+        }
+        var right = ctx.WindowWidth - 10f;
+        var panel = new Rect(Math.Max(4f, right - 330f), 10f, right, 127f);
+        rt.FillRectangle(panel, _bPanel!);
+        rt.DrawText("Battlefield placement suggestions", _tf!, new Rect(panel.Left + 5, 12, right - 4, 28), _bText!, DrawTextOptions.Clip);
+        rt.DrawText($"Power {plan.PlayerPower:N0} vs {plan.EnemyPower:N0}", _tf!, new Rect(panel.Left + 5, 29, right - 4, 45), _bText!, DrawTextOptions.Clip);
+        rt.DrawText("F front · B back · lane 1 top-left", _tf!, new Rect(panel.Left + 5, 46, right - 4, 64), _bText!, DrawTextOptions.Clip);
+        var laneWidth = (right - panel.Left - 8f) / 4f;
+        foreach (var enemy in plan.Enemies)
+        {
+            var x = panel.Left + 4f + enemy.Lane * laneWidth;
+            var edge = x + laneWidth - 2f;
+            rt.DrawText($"Lane {enemy.Lane + 1}", _tf!, new Rect(x, 65, edge, 81), _bText!, DrawTextOptions.Clip);
+            foreach (var cell in plan.Cells.Where(c => c.Lane == enemy.Lane))
+            {
+                var y = cell.IsFront ? 81f : 97f;
+                var unit = cell.IsSiege ? "Siege" : cell.Unit is { } squad ? $"#{squad.SlotIndex}" : "—";
+                rt.DrawText($"{cell.Code} {unit}", _tf!, new Rect(x, y, edge, y + 16), _bText!, DrawTextOptions.Clip);
+            }
+            _bStyle!.Color = ColorFromU(0xFFE6C84D);
+            rt.DrawText(enemy.FrontTag.Length > 0 ? enemy.FrontTag : enemy.BackTag, _tf!, new Rect(x, 112, edge, 126), _bStyle, DrawTextOptions.Clip);
+        }
+    }
+
     /// <summary>Value chips drawn ON the game's own loot tags. Each rect is the tag's LIVE screen rect
     /// (from Poe2Live.TryUiElementRect, re-read per frame in RadarApp) — game-computed, so the chip tracks
     /// the tag exactly with no world projection and no jitter. Covers items the game already names (currency,
@@ -808,7 +855,8 @@ public sealed class OverlayRenderer : IDisposable
         var chipH = (twoRow ? 2f * rowH : rowH) + 6f;
         // Chip width fits the longer line (monospace ⇒ width ≈ char count); wide enough for all the text.
         var maxLen = Math.Max(TextUnits(hp.Text), TextUnits(hp.Sub));
-        var w = MathF.Max(56f, maxLen * charW + 2f * pad);
+        if (ctx.WindowWidth <= 4f) return;
+        var w = Math.Min(ctx.WindowWidth - 4f, MathF.Max(56f, maxLen * charW + 2f * pad));
 
         // Anchor to the item icon: centre the chip on the slot, just below it; flip above if no room below,
         // and clamp inside the screen so it never runs off an edge.

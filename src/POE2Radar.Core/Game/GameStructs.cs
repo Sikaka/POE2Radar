@@ -52,4 +52,9 @@ public struct VitalStruct
         if (Current < -Max || Current > Max + 1) return false;
         return ReservedFlat >= 0 && ReservedFlat <= Max;
     }
+
+    /// <summary>At the configured pool offset, allow transient over-cap life without relocating to a decoy.</summary>
+    public readonly bool LooksValidAtKnownOffset() => Max is > 0 and <= 10_000_000 &&
+        Current >= -Max && Current <= 10_000_000 && ReservedFlat >= 0 && ReservedFlat <= Max &&
+        ReservedFraction is >= 0 and <= 10000;
 }
