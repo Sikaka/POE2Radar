@@ -476,6 +476,7 @@ internal static class DashboardHtml
             <!-- quick presets -->
             <div class="controls" id="atlasPresets" style="gap:6px;margin:0 0 8px;flex-wrap:wrap">
               <span class="hint-row" style="opacity:.7;margin-right:2px">Quick&nbsp;set:</span>
+              <button class="chip" data-preset="castles">Castles</button>
               <button class="chip" data-preset="citadels">&#9733; Citadels</button>
               <button class="chip" data-preset="deadly">&#9760; Deadly Boss</button>
               <button class="chip" data-preset="bosses">Bosses</button>
@@ -660,6 +661,9 @@ internal static class DashboardHtml
             <h3>Most Valuable Mod Combinations <span class="tag">&middot; from your price checks</span></h3>
             <div class="row"><div class="rl">Price checks expire after (days)<small>confidence is high for a day, medium for the next, then low until it expires</small></div>
               <input class="numin" type="number" step="1" min="1" max="90" id="ttlDays"></div>
+            <div class="row"><div class="rl">Worth keeping from<small>magic and rare items priced below this are never marked worth keeping, whatever their mods</small></div>
+              <span style="display:flex;gap:6px"><input class="numin" type="number" step="0.5" min="0.1" id="keepBar" style="width:80px">
+              <select class="numin selin" id="keepUnit"><option value="chaos">Chaos</option><option value="ex">Exalted</option></select></span></div>
             <div class="row"><div class="rl hint-row"><span>Checked items in use:</span> <span id="lcItems" data-noi18n-text>0</span></div></div>
             <div id="lcList"></div>
             <div class="row"><div class="rl hint-row">A combination appears once 3 checked items of the same kind share it. Mods of the same tier count as equal.</div></div>
@@ -714,7 +718,7 @@ internal static class DashboardHtml
           <!-- Monolith (expedition) reward overlay — a value/pricing feature, grouped here. -->
           <div class="card">
             <h3>Monolith Rewards <span class="tag">&middot; expedition</span></h3>
-            <div class="row"><div class="rl">Enabled<small>read + price runeshape-monolith rewards</small></div>
+            <div class="row"><div class="rl">Enabled<small>Experimental on 1.0. Reward predictions and prices may be wrong. Map markers still work when off.</small></div>
               <label class="sw"><input type="checkbox" data-mono="enabled"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Min value to show / auto-path<small>hide the monolith entirely (icon, panel, auto-nav) below this (Ex). 0 = show every monolith</small></div>
               <input class="numin" type="number" step="1" min="0" data-mono="minValueEx"></div>
@@ -735,7 +739,7 @@ internal static class DashboardHtml
               <label class="sw"><input type="checkbox" data-ce="enabled"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Max rows<small>ladder rows to show per side</small></div>
               <input class="numin" type="number" step="1" min="1" max="64" data-ce="maxRows"></div>
-            <div class="row"><div class="rl hint-row">When the in-game Currency Exchange is open, a top-right panel lists the best offered/wanted ratios + depth (the best row of each side is highlighted).</div></div>
+            <div class="row"><div class="rl hint-row">The exchange guide shows I Want per I Have, available stock and an estimated fill for whole lots.</div></div>
           </div>
         </div>
         <div style="margin-top:18px; height:14px"><span class="saved" id="savedMsg2">&#10003; saved to config</span></div>
@@ -929,11 +933,22 @@ $('#bgUpdate').onclick=async()=>{
 };
 /* ── mod combinations learned from price checks ── */
 $('#ttlDays').onchange=e=>{ const v=Math.round(parseFloat(e.target.value)); if(v>=1&&v<=90&&gi){ gi.rares=gi.rares||{}; gi.rares.priceTtlDays=v; saveGround(); } };
+function saveKeepBar(){
+  const v=parseFloat($('#keepBar').value); if(!(v>0)||!gi) return;
+  gi.rares=gi.rares||{};
+  if($('#keepUnit').value==='chaos'){ gi.rares.minKeepChaos=v; } else { gi.rares.minKeepChaos=0; gi.rares.minKeepEx=v; }
+  saveGround();
+}
+$('#keepBar').onchange=saveKeepBar; $('#keepUnit').onchange=saveKeepBar;
 let lcKey='';
 async function pollLearned(){
   try{
     const l=await getJSON('/api/learned'); const t=$('#ttlDays');
     if(gi&&gi.rares&&document.activeElement!==t) t.value=gi.rares.priceTtlDays;
+    const kb=$('#keepBar'), ku=$('#keepUnit');
+    if(gi&&gi.rares&&document.activeElement!==kb&&document.activeElement!==ku){
+      const c=gi.rares.minKeepChaos>0; ku.value=c?'chaos':'ex'; kb.value=c?gi.rares.minKeepChaos:gi.rares.minKeepEx;
+    }
     $('#lcItems').textContent=l.items;
     const key=JSON.stringify(l.slots); if(key===lcKey) return; lcKey=key;
     const box=$('#lcList'); box.textContent='';
@@ -1470,7 +1485,7 @@ async function loadAtlas(){
 function renderAtlas(){
   const d=atlasData; if(!d){ return; }
   const st=$('#atlasStatus'); const nd=d.nodes;
-  if(!(nd&&nd.total)) st.textContent = d.note ? 'scanning…' : 'atlas closed — open it in-game + Refresh';
+  if(!(nd&&nd.total)) st.textContent = d.note || 'atlas closed — open it in-game + Refresh';
   else st.textContent = nd.total+' nodes · '+nd.hasContent+' with content · '
         +(d.allKinds?.length||0)+' kind / '+(d.allTags?.length||0)+' content / '+(d.allMaps?.length||0)+' map filters';
   // Seed active rules from the overlay (once): tracked + arrow sets. Then render the filter table.
@@ -1487,7 +1502,7 @@ const biomeName=i=>(i>=0&&i<BIOMES.length)?BIOMES[i]:('biome '+i);
 function catContent(t){ const s=t.toLowerCase(); if(/not shown|\[dnt\]/.test(s))return'Hidden'; if(/boss/.test(s))return'Boss'; if(/influence/.test(s))return'Influence'; return'Mechanic'; }
 function catMap(t){ const s=t.toLowerCase(); if(/citadel/.test(s))return'Citadel'; if(/tower/.test(s))return'Tower'; if(/temple/.test(s))return'Temple'; if(/vaal/.test(s))return'Vaal'; return'Map'; }
 // Per-category colour (badge tint).
-const CATCOL={Boss:'#e0533a',Mechanic:'#3ca0ff',Influence:'#a06cff',Hidden:'#ff5db1',Citadel:'#e0b341',Tower:'#2fb6a8',Temple:'#d98a2b',Vaal:'#c0395a',Unique:'#c678dd',Merchant:'#5aa9e6',Map:'#8a93a0',Type:'#d98a2b'};
+const CATCOL={Boss:'#e0533a',Mechanic:'#3ca0ff',Influence:'#a06cff',Hidden:'#ff5db1',Citadel:'#e0b341',Castle:'#ef8752',Tower:'#2fb6a8',Temple:'#d98a2b',Vaal:'#c0395a',Unique:'#c678dd',Merchant:'#5aa9e6',Map:'#8a93a0',Type:'#d98a2b'};
 function catBadge(cat){ const c=CATCOL[cat]||'#8a93a0'; return '<span style="display:inline-block;padding:1px 8px;border-radius:10px;font-size:11px;font-weight:600;background:'+c+'26;color:'+c+';border:1px solid '+c+'66">'+esc(cat)+'</span>'; }
 // Build the unified filter list (content + map) with {title,count,cat,group}.
 function atlasFilterRows(d){
@@ -1576,6 +1591,11 @@ async function postAtlasHighlight(){
   const rows=atlasData?atlasFilterRows(atlasData):[];
   const rules=rows.filter(r=>{const k=r.title.toLowerCase(); return atlasHl.has(k)||atlasNav.has(k)||atlasArrow.has(k);})
     .map(r=>{const k=r.title.toLowerCase(); return {tag:r.title, color:(CATCOL[r.cat]||'#3ca0ff'), track:atlasHl.has(k), nav:atlasNav.has(k), arrow:atlasArrow.has(k)};});
+  // Retain saved targets absent from this character's current atlas.
+  const posted=new Set(rules.map(r=>r.tag.toLowerCase()));
+  for(const k of new Set([...atlasHl,...atlasNav,...atlasArrow])){
+    if(!posted.has(k)) rules.push({tag:k,track:atlasHl.has(k),nav:atlasNav.has(k),arrow:atlasArrow.has(k)});
+  }
   try{ await fetch('/api/atlas-highlight',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({rules})}); }catch(e){}
 }
 $('#atlasHlClear')?.addEventListener('click',()=>{ atlasHl.clear(); atlasNav.clear(); atlasArrow.clear(); if(atlasData) renderAtlasHighlight(atlasData); postAtlasHighlight(); });
@@ -1586,6 +1606,7 @@ $('#atlasHelp')?.addEventListener('click',()=>{ const b=$('#atlasHelpBox'); if(b
 $$('[data-group]').forEach(b=>b.addEventListener('click',()=>{ atlasGroup=b.dataset.group; $$('[data-group]').forEach(x=>x.classList.toggle('on',x===b)); if(atlasData) renderAtlasHighlight(atlasData); }));
 // Quick presets: select matching rows and flip the relevant toggles in one click.
 const ATLAS_PRESETS={
+  castles: {m:r=>r.group==='Kind'&&r.title==='Castle', trk:1,nav:1,arw:1},
   citadels:{m:r=>r.cat==='Citadel'||/citadel/i.test(r.title), trk:1,nav:1,arw:1},
   deadly:  {m:r=>/deadly/i.test(r.title),                     trk:1,nav:1,arw:0},
   bosses:  {m:r=>/boss/i.test(r.title),                       trk:1,nav:0,arw:0},

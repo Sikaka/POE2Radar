@@ -18,7 +18,7 @@ public sealed class PriceCheckHistory
     /// <summary>One priced item. <see cref="Ex"/> = its price in Exalted Orbs (see <see cref="Rate"/>),
     /// <see cref="LowEx"/> = the cheapest ask, <see cref="Agree"/> (0–1) = how close together the cheapest asks are.</summary>
     public sealed record Entry(DateTime Utc, string League, string Base, int ItemLevel, string[] ModIds, int[][] Values, double Ex, int Total, int StatFilters = 0, double? ListedDays = null,
-        double? LowEx = null, double? Agree = null)
+        double? LowEx = null, double? Agree = null, string? Step = null)
     {
         /// <summary>0–1, how much a market stands behind the price: full from 20 listings that sell within a day
         /// and ask about the same.
@@ -31,11 +31,20 @@ public sealed class PriceCheckHistory
 
         /// <summary>So many matches that the search describes a common item, not this one: a floor only.</summary>
         [System.Text.Json.Serialization.JsonIgnore] public bool Loose => Total >= LooseListings;
+
+        /// <summary>A search EE2's smart price check widened on its own (lower rolls or fewer mods): the items it
+        /// found are worse than this one, so their price is a floor.</summary>
+        [System.Text.Json.Serialization.JsonIgnore] public bool Widened => Step is "relaxed" or "drop" or "core" or "tight_relaxed";
     }
+
+    /// <summary>One item listed on the trade site, seen among the results of a check: its own ask and its mods as
+    /// trade stat ids with their tiers. <see cref="Base"/> = the checked item's base (the search's slot).</summary>
+    public sealed record Sample(DateTime Utc, string League, string Base, string? Id, double Ex, double? Hours, string[] Stats, int[] Tiers);
 
     /// <summary>Exact = this very item was checked. Same = items with the same mods at the same tiers. Similar =
     /// close to that. Combo = inferred from what items sharing some of its mods were worth.</summary>
-    public enum Basis { Exact, Same, Similar, Combo }
+    /// <summary>Score = only the build fit of its mods, through what such fits were worth.</summary>
+    public enum Basis { Exact, Same, Similar, Combo, Score }
 
     /// <summary>What an item is worth. For <see cref="Basis.Exact"/>: <see cref="Floor"/> = only checked by a loose
     /// search, so worth at least <see cref="Ex"/>; <see cref="AskEx"/> = what the <see cref="AskCount"/> closest matches
@@ -62,9 +71,13 @@ public sealed class PriceCheckHistory
     public sealed record Combo(string Slot, string[] Mods, int Band, double Ex, double Low, double High, int Count, double Confidence);
 
     /// <summary>One checked item, reduced to what prices depend on: mod types and tiers, not the exact rolls.</summary>
-    private sealed record Item(string Base, string Slot, bool Tiered, List<RareItemScorer.ValuedMod> Mods, double Ex, double Weight, DateTime Utc);
+    private sealed record Item(string Base, string Slot, bool Tiered, List<RareItemScorer.ValuedMod> Mods, double Ex, double Weight, DateTime Utc, bool Sample = false);
 
-    private sealed record Model(int Version, int Profiles, DateTime BuiltUtc, double TtlDays, List<Item> Items, List<Combo> Combos)
+    /// <summary>log2(price) ≈ <see cref="A"/> + <see cref="B"/> × build value + the slot's offset, typically off by
+    /// <see cref="Sd"/> (log2), fitted on <see cref="N"/> items.</summary>
+    private sealed record Fit(double A, double B, Dictionary<string, double> Offsets, double Sd, int N);
+
+    private sealed record Model(int Version, int Profiles, DateTime BuiltUtc, double TtlDays, List<Item> Items, List<Combo> Combos, Fit? Fit = null)
     {
         public static readonly Model Empty = new(-1, -1, DateTime.MinValue, 0, [], []);
     }
@@ -80,6 +93,15 @@ public sealed class PriceCheckHistory
     private const double UnsoldDays = 3;
     private const int MinComboItems = 3, MaxCombosPerSlot = 5;
     private static readonly TimeSpan HoverWindow = TimeSpan.FromMinutes(10);
+    private const double SampleWeight = 0.35;                      // one seller's ask against a whole search's price
+    private const int MinFitItems = 15;
+    private const double HalfBand = 0.674;                         // ± this many sd holds half of the prices
+
+    private readonly string _samplePath, _statMapPath;
+    private readonly List<Sample> _samples = new();
+    private readonly HashSet<string> _sampleIds = new(StringComparer.Ordinal);
+    // trade stat id ("explicit.stat_123") → mod type → times a checked item's roll matched it
+    private readonly Dictionary<string, Dictionary<string, int>> _statMap = new(StringComparer.Ordinal);
 
     private readonly string _storePath, _ee2Path;
     private readonly Func<string, double?> _toEx;                  // currency name → Exalted per unit
@@ -112,14 +134,113 @@ public sealed class PriceCheckHistory
     public PriceCheckHistory(string storePath, string ee2Path, Func<string, double?> currencyToEx)
     {
         _storePath = storePath; _ee2Path = ee2Path; _toEx = currencyToEx;
+        var dir = Path.GetDirectoryName(storePath) ?? "";
+        _samplePath = Path.Combine(dir, "price_samples.ndjson");
+        _statMapPath = Path.Combine(dir, "trade_stat_map.json");
         try
         {
             if (File.Exists(storePath))
                 foreach (var line in File.ReadLines(storePath))
                     try { if (JsonSerializer.Deserialize<Entry>(line) is { ModIds: not null, Values: not null } e) Keep(e); }
                     catch (JsonException) { /* skip a torn line */ }
+            var oldest = DateTime.UtcNow.AddDays(-90);
+            if (File.Exists(_samplePath))
+                foreach (var line in File.ReadLines(_samplePath))
+                    try
+                    {
+                        if (JsonSerializer.Deserialize<Sample>(line) is { Stats: not null, Tiers: not null } x && x.Utc >= oldest
+                            && (x.Id == null || _sampleIds.Add(x.Id)))
+                            _samples.Add(x);
+                    }
+                    catch (JsonException) { }
+            if (File.Exists(_statMapPath)
+                && JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, int>>>(File.ReadAllText(_statMapPath)) is { } map)
+                foreach (var (k, v) in map) _statMap[k] = new Dictionary<string, int>(v, StringComparer.Ordinal);
         }
-        catch (IOException) { }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { }
+    }
+
+    /// <summary>Listed items seen in checks (any thread reads the count only).</summary>
+    public int SampleCount => _samples.Count;
+
+    /// <summary>"stat.explicit.stat_1|2" → "explicit.stat_1": EE2 and the trade site spell ids a little differently.</summary>
+    private static string NormStat(string id)
+    {
+        if (id.StartsWith("stat.", StringComparison.Ordinal)) id = id[5..];
+        var bar = id.IndexOf('|');
+        return bar >= 0 ? id[..bar] : id;
+    }
+
+    /// <summary>The mod type a trade stat stands for, once checked items agree on it.</summary>
+    private string? TypeOfStat(string id)
+    {
+        if (!_statMap.TryGetValue(id, out var votes) || votes.Count == 0) return null;
+        var (type, n) = votes.MaxBy(kv => kv.Value);
+        return n * 3 >= votes.Values.Sum() * 2 ? type : null;
+    }
+
+    /// <summary>The trade site's tier "P1" / "S3" / "P1+S2" → its best number (1 = best), or 0.</summary>
+    private static int ParseTier(string? tier)
+    {
+        var best = 0;
+        foreach (Match m in Regex.Matches(tier ?? "", @"\d+"))
+            if (int.TryParse(m.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && (best == 0 || n < best)) best = n;
+        return best;
+    }
+
+    /// <summary>Which trade stat each of the checked item's rolls is: the one roll value only one of its mods has.</summary>
+    private bool LearnStats(JsonElement record, Seen seen)
+    {
+        if (!record.TryGetProperty("stats", out var stats) || stats.ValueKind != JsonValueKind.Array) return false;
+        var table = ItemTierTable.Shared;
+        var changed = false;
+        foreach (var st in stats.EnumerateArray())
+        {
+            if (!st.TryGetProperty("id", out var idEl) || idEl.GetString() is not { } raw
+                || !st.TryGetProperty("v", out var vEl) || vEl.ValueKind != JsonValueKind.Number) continue;
+            var id = NormStat(raw);
+            if (id.StartsWith("pseudo.", StringComparison.Ordinal)) continue;
+            var v = (int)Math.Round(Math.Abs(vEl.GetDouble()));
+            if (v == 0) continue;
+            var types = seen.Mods.Where(m => m.Values.Any(x => Math.Abs(x) == v)).Select(m => table.TypeOf(m.Id))
+                .Where(t => t != null).Distinct().ToList();
+            if (types.Count != 1) continue;
+            if (!_statMap.TryGetValue(id, out var votes)) _statMap[id] = votes = new(StringComparer.Ordinal);
+            votes[types[0]!] = votes.GetValueOrDefault(types[0]!) + 1;
+            changed = true;
+        }
+        return changed;
+    }
+
+    /// <summary>Keep every listed item of a check that shows its mods: each is one more priced item of this slot.</summary>
+    private int LearnSamples(JsonElement record, Seen seen, DateTime utc, string league)
+    {
+        if (!ItemTierTable.Shared.KnowsBase(seen.Base)) return 0;
+        var added = new List<Sample>();
+        foreach (var p in record.GetProperty("prices").EnumerateArray())
+        {
+            if (!p.TryGetProperty("mods", out var mods) || mods.ValueKind != JsonValueKind.Array) continue;
+            var id = p.TryGetProperty("id", out var idEl) ? idEl.GetString() : null;
+            if (id != null && _sampleIds.Contains(id)) continue;
+            var amount = p.GetProperty("amount").GetDouble();
+            if (!(amount > 0) || ToEx(p.GetProperty("currency").GetString() ?? "") is not { } rate) continue;
+            var stats = new List<string>(); var tiers = new List<int>();
+            foreach (var m in mods.EnumerateArray())
+                if (m.TryGetProperty("h", out var h) && h.GetString() is { } hs)
+                {
+                    stats.Add(NormStat(hs));
+                    tiers.Add(ParseTier(m.TryGetProperty("t", out var t) ? t.GetString() : null));
+                }
+            if (stats.Count == 0) continue;
+            double? hours = p.TryGetProperty("listedHours", out var lh) && lh.ValueKind == JsonValueKind.Number ? lh.GetDouble() : null;
+            var x = new Sample(utc, league, seen.Base, id, Math.Round(amount * rate, 3), hours, stats.ToArray(), tiers.ToArray());
+            if (id != null) _sampleIds.Add(id);
+            _samples.Add(x);
+            added.Add(x);
+        }
+        if (added.Count > 0)
+            File.AppendAllLines(_samplePath, added.Select(x => JsonSerializer.Serialize(x)));
+        return added.Count;
     }
 
     public int Count => _entries.Count;
@@ -233,14 +354,21 @@ public sealed class PriceCheckHistory
             // A search on one mod or none prices the base, not this item (unless one mod is all it has).
             if (filters < Math.Min(2, seen.Mods.Length)) return false;
 
+            var utc = DateTimeOffset.FromUnixTimeMilliseconds(r.GetProperty("ts").GetInt64()).UtcDateTime;
+            var league = r.GetProperty("league").GetString() ?? "";
+            var step = r.TryGetProperty("smart", out var sm) && sm.ValueKind == JsonValueKind.String ? sm.GetString() : null;
+            if (LearnStats(r, seen))
+                File.WriteAllText(_statMapPath, JsonSerializer.Serialize(_statMap));
+            LearnSamples(r, seen, utc, league);
+
             var rate = Rate(prices);
             // Many listings by one or two sellers are still one or two opinions.
             var opinions = r.TryGetProperty("sellers", out var sel) && sel.TryGetInt32(out var n) ? Math.Min(n, prices.Count) : prices.Count;
-            var entry = new Entry(DateTimeOffset.FromUnixTimeMilliseconds(r.GetProperty("ts").GetInt64()).UtcDateTime, r.GetProperty("league").GetString() ?? "", seen.Base, ilvl,
+            var entry = new Entry(utc, league, seen.Base, ilvl,
                 seen.Mods.Select(m => m.Id).ToArray(), seen.Mods.Select(m => m.Values).ToArray(),
                 rate.Ex,
                 opinions < MinListings ? opinions : r.GetProperty("total").GetInt32(), filters,
-                rate.ListedDays, rate.LowEx, rate.Agree);
+                rate.ListedDays, rate.LowEx, rate.Agree, step is "exact" ? null : step);
             Keep(entry);
             _version++;
             File.AppendAllText(_storePath, JsonSerializer.Serialize(entry) + "\n");
@@ -259,7 +387,7 @@ public sealed class PriceCheckHistory
     {
         var mods = ToRolls(entry);
         _entries.RemoveAll(e => e.Base == entry.Base && e.ItemLevel == entry.ItemLevel && e.League == entry.League
-            && e.StatFilters == entry.StatFilters && SameMods(ToRolls(e), mods));
+            && e.StatFilters == entry.StatFilters && e.Step == entry.Step && SameMods(ToRolls(e), mods));
         _entries.Add(entry);
     }
 
@@ -268,7 +396,8 @@ public sealed class PriceCheckHistory
     /// price, and a stricter one with fewer listings shows what the closest matches ask.</summary>
     private static (Entry? Market, Entry? Closest) Judge(IEnumerable<Entry> checks)
     {
-        var byStrict = checks.OrderByDescending(e => e.StatFilters).ThenByDescending(e => e.Utc).ToList();
+        // The same mods at lower rolls is looser than the user's search with as many filters.
+        var byStrict = checks.OrderByDescending(e => e.StatFilters).ThenBy(e => e.Widened).ThenByDescending(e => e.Utc).ToList();
         var market = byStrict.FirstOrDefault(e => !e.Thin);
         var closest = byStrict.FirstOrDefault(e => e.Thin && (market == null || e.StatFilters > market.StatFilters));
         return (market, closest);
@@ -320,12 +449,12 @@ public sealed class PriceCheckHistory
             && e.Base == baseMeta && e.ItemLevel == itemLevel && SameMods(ToRolls(e), mods)));
         if ((market ?? closest) is { } best)
             return new Estimate(market?.Ex ?? 0, 1, Basis.Exact, market?.Ex ?? 0, market?.Ex ?? 0,
-                Recency(best.Utc) * best.Liquidity * (market?.Loose == true ? 0.6 : 1), (now - best.Utc).TotalDays,
-                market?.Loose == true, closest?.Ex ?? 0, closest?.Total ?? 0,
+                Recency(best.Utc) * best.Liquidity * (market?.Loose == true || market?.Widened == true ? 0.6 : 1), (now - best.Utc).TotalDays,
+                market?.Loose == true || market?.Widened == true, closest?.Ex ?? 0, closest?.Total ?? 0,
                 market?.Total ?? 0, market?.ListedDays ?? 0, closest?.ListedDays ?? 0, market?.LowEx ?? 0);
 
         var mine = Features(baseMeta, mods, out var tiered);
-        if (mine.Count < (tiered ? 2 : 1)) return null;
+        if (mine.Count < (tiered ? 2 : 1)) return tiered && mine.Count > 0 ? ByFit(model, baseMeta, mine) : null;
         var near = new List<(Item Item, double W, bool Same)>();
         foreach (var it in model.Items)
             if (it.Tiered == tiered && (tiered ? it.Slot == Slot(baseMeta) : it.Base == baseMeta) && Likeness(mine, it.Mods) is var like && like >= 0.8)
@@ -334,28 +463,67 @@ public sealed class PriceCheckHistory
         var same = near.Where(x => x.Same).ToList();
         if (same.Count > 0) return Summarize(same.Select(x => (x.Item, x.W)).ToList(), Basis.Same, 0.5);
         if (near.Count > 0) return Summarize(near.Select(x => (x.Item, x.W)).ToList(), Basis.Similar, 1.5);
-        if (!tiered) return null;
+        // Nothing alike was checked or listed: what items wanted this much by builds were worth (a wide guess; the
+        // learned mod combinations tested worse than this, so they stay on the dashboard only).
+        return tiered ? ByFit(model, baseMeta, mine) : null;
+    }
 
-        // Nothing alike was checked: the most specific, best supported combination this item contains.
-        var have = Labels(mine);
-        var combo = AllCombos(model.Items.Where(it => it.Tiered && it.Slot == Slot(baseMeta)).ToList(), have)
-            .OrderByDescending(c => c.Mods.Length).ThenBy(c => c.Band).ThenByDescending(c => c.Confidence).FirstOrDefault();
-        return combo == null ? null : new Estimate(combo.Ex, combo.Count, Basis.Combo, combo.Low, combo.High, combo.Confidence * 0.7, 0);
+    private static Estimate? ByFit(Model model, string baseMeta, List<RareItemScorer.ValuedMod> mine)
+    {
+        if (model.Fit is not { } f) return null;
+        var p = f.A + f.B * RareItemScorer.Value(baseMeta, mine) + f.Offsets.GetValueOrDefault(Slot(baseMeta));
+        return new Estimate(Math.Pow(2, p), f.N, Basis.Score, Math.Pow(2, p - HalfBand * f.Sd), Math.Pow(2, p + HalfBand * f.Sd), 0.1, 0);
+    }
+
+    /// <summary>log2(price) against build value, one offset per slot pulled towards 0 when the slot has few items.</summary>
+    private static Fit? FitPrices(List<Item> items)
+    {
+        var pts = items.Where(it => it.Tiered && it.Ex > 0)
+            .Select(it => (it.Slot, X: RareItemScorer.Value(it.Base, it.Mods), Y: Math.Log2(Math.Max(0.1, it.Ex)), W: Math.Max(1e-3, it.Weight))).ToList();
+        if (pts.Count < MinFitItems) return null;
+        double sw = pts.Sum(p => p.W), mx = pts.Sum(p => p.W * p.X) / sw, my = pts.Sum(p => p.W * p.Y) / sw;
+        var sxx = pts.Sum(p => p.W * (p.X - mx) * (p.X - mx));
+        var b = sxx > 1e-9 ? Math.Max(0, pts.Sum(p => p.W * (p.X - mx) * (p.Y - my)) / sxx) : 0;
+        var a = my - b * mx;
+        var offsets = pts.GroupBy(p => p.Slot).ToDictionary(g => g.Key, g => g.Sum(p => p.Y - (a + b * p.X)) / (g.Count() + 3));
+        // Every item counts the same for the spread: weighting it to the well-checked ones made the band too narrow.
+        var sd = Math.Sqrt(pts.Sum(p => Math.Pow(p.Y - (a + b * p.X + offsets[p.Slot]), 2)) / Math.Max(1, pts.Count - 2));
+        return new Fit(a, b, offsets, Math.Max(1, sd), pts.Count);
     }
 
     /// <summary>Weighted median + confidence: total evidence w (recency × search quality) against
     /// <paramref name="half"/> (the evidence that earns 50%), cut when the prices disagree.</summary>
     private static Estimate Summarize(List<(Item Item, double W)> items, Basis basis, double half)
     {
-        var mid = WeightedMedian(items.Select(x => (x.Item.Ex, x.W)).ToList());
-        var w = items.Sum(x => x.W);
+        // Listed items are single asks, dearer than what sells: the more of the evidence they are, the lower the pick.
+        var share = items.Where(x => x.Item.Sample).Sum(x => x.W) / Math.Max(1e-9, items.Sum(x => x.W));
+        var mid = WeightedQuantile(items.Select(x => (x.Item.Ex, x.W)).ToList(), 0.5 - 0.2 * share);
+        // The listings of one search are much the same evidence: together they count as one checked item at most.
+        var w = items.Where(x => !x.Item.Sample).Sum(x => x.W)
+            + items.Where(x => x.Item.Sample).GroupBy(x => x.Item.Utc).Sum(g => Math.Min(g.Sum(x => x.W), g.Max(x => x.W) / SampleWeight));
+        var confidence = w / (w + half) * Agreement(items.Select(x => (x.Item.Ex, x.W)).ToList(), mid);
+        // Asks alone, nothing anyone paid: medium at best.
+        if (share > 0.999) confidence = Math.Min(confidence, 0.5);
         return new Estimate(mid, items.Count, basis, items.Min(x => x.Item.Ex), items.Max(x => x.Item.Ex),
-            w / (w + half) * Agreement(items.Select(x => (x.Item.Ex, x.W)).ToList(), mid), items.Min(x => (DateTime.UtcNow - x.Item.Utc).TotalDays));
+            confidence, items.Min(x => (DateTime.UtcNow - x.Item.Utc).TotalDays));
     }
 
     // 1 when all prices agree, 0.5 when they are typically a factor of 4 off the median.
     private static double Agreement(List<(double Ex, double W)> items, double mid)
         => 1 / (1 + items.Sum(x => x.W * Math.Abs(Math.Log2(Math.Max(0.1, x.Ex) / Math.Max(0.1, mid)))) / items.Sum(x => x.W) / 2);
+
+    private static double WeightedQuantile(List<(double Ex, double W)> v, double q)
+    {
+        if (Math.Abs(q - 0.5) < 1e-9) return WeightedMedian(v);
+        v.Sort((a, b) => a.Ex.CompareTo(b.Ex));
+        double target = v.Sum(x => x.W) * q, acc = 0;
+        foreach (var x in v)
+        {
+            acc += x.W;
+            if (acc >= target) return x.Ex;
+        }
+        return v[^1].Ex;
+    }
 
     private static double WeightedMedian(List<(double Ex, double W)> v)
     {
@@ -407,14 +575,22 @@ public sealed class PriceCheckHistory
         if (_building || (m.Version == _version && m.Profiles == RareItemScorer.ProfilesVersion && m.TtlDays == TtlDays
             && DateTime.UtcNow - m.BuiltUtc < TimeSpan.FromHours(1))) return;
         _building = true;
-        var (snapshot, version) = (_entries.ToArray(), _version);
-        _ = Task.Run(() => { try { _model = Build(snapshot, version); } finally { _building = false; } });
+        var (snapshot, samples, stats, version) = (_entries.ToArray(), _samples.ToArray(), StatTypes(), _version);
+        _ = Task.Run(() => { try { _model = Build(snapshot, samples, stats, version); } finally { _building = false; } });
     }
 
     /// <summary>The same, synchronously.</summary>
-    public void Rebuild() => _model = Build(_entries.ToArray(), _version);
+    public void Rebuild() => _model = Build(_entries.ToArray(), _samples.ToArray(), StatTypes(), _version);
 
-    private Model Build(Entry[] entries, int version)
+    private Dictionary<string, string> StatTypes()
+    {
+        var r = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var id in _statMap.Keys)
+            if (TypeOfStat(id) is { } t) r[id] = t;
+        return r;
+    }
+
+    private Model Build(Entry[] entries, Sample[] samples, Dictionary<string, string> statTypes, int version)
     {
         var (profiles, ttl) = (RareItemScorer.ProfilesVersion, TtlDays);
         var items = new List<Item>();
@@ -424,11 +600,21 @@ public sealed class PriceCheckHistory
             var league = entries[^1].League;
             foreach (var g in entries.Where(e => e.Utc >= cutoff && e.League == league)
                          .GroupBy(e => $"{e.Base}|{e.ItemLevel}|{ModKey(ToRolls(e))}"))      // one vote per item, not per search
-                if (Judge(g).Market is { Loose: false } e && Features(e.Base, ToRolls(e), out var tiered) is { Count: > 0 } f)
+                if (Judge(g).Market is { Loose: false, Widened: false } e && Features(e.Base, ToRolls(e), out var tiered) is { Count: > 0 } f)
                     items.Add(new Item(e.Base, Slot(e.Base), tiered, f, e.Ex, Recency(e.Utc) * e.Liquidity, e.Utc));
+            foreach (var x in samples.Where(x => x.Utc >= cutoff && x.League == league))
+            {
+                var typed = new List<(string, int)>();
+                for (var i = 0; i < x.Stats.Length; i++)
+                    if (x.Tiers[i] > 0 && statTypes.TryGetValue(x.Stats[i], out var type)) typed.Add((type, x.Tiers[i]));
+                // An ask that has sat for days is a wish, and a listing whose mods we can't read says little.
+                if (RareItemScorer.ValuedTypes(x.Base, typed) is { Count: >= 2 } f)
+                    items.Add(new Item(x.Base, Slot(x.Base), true, f, x.Ex,
+                        SampleWeight * Recency(x.Utc) * Math.Clamp(Math.Pow(0.5, ((x.Hours ?? 0) / 24 - 1) / 3), 0.25, 1), x.Utc, Sample: true));
+            }
         }
         var combos = new List<Combo>();
-        foreach (var slot in items.Where(x => x.Tiered).GroupBy(x => x.Slot))
+        foreach (var slot in items.Where(x => x.Tiered && !x.Sample).GroupBy(x => x.Slot))
         {
             var kept = new List<Combo>();
             foreach (var c in AllCombos(slot.ToList(), null).OrderByDescending(c => c.Ex * c.Confidence).ThenBy(c => c.Mods.Length))
@@ -440,7 +626,7 @@ public sealed class PriceCheckHistory
             }
             combos.AddRange(kept);
         }
-        return new Model(version, profiles, DateTime.UtcNow, ttl, items, combos);
+        return new Model(version, profiles, DateTime.UtcNow, ttl, items, combos, FitPrices(items));
     }
 
     /// <summary>Best tier (T4 or better) per kind of mod: "+Life", "Ele Res", …</summary>

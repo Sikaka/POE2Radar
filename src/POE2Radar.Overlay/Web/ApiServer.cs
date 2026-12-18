@@ -241,7 +241,7 @@ public sealed class ApiServer : IDisposable
                     .Select(e => new
                     {
                         id = e.Id, addr = $"0x{e.Address:X}", category = e.Category.ToString(), metadata = e.Metadata,
-                        name = EntityNameResolver.Shared.ResolveOrShorten(e.Metadata),
+                        name = Poe2Live.IsSupplyChest(e.Metadata) ? Poe2Live.SupplyChestName : EntityNameResolver.Shared.ResolveOrShorten(e.Metadata),
                         poi = e.Poi, iconComplete = e.IconComplete, opened = e.Opened, reaction = e.Reaction, friendly = e.IsFriendly, rarity = e.Rarity.ToString(),
                         mods = e.ModList, itemArt = e.ItemArt, itemName = e.ItemName,
                         x = e.Grid.X, y = e.Grid.Y, hpCur = e.HpCur, hpMax = e.HpMax,
@@ -790,6 +790,8 @@ public sealed class ApiServer : IDisposable
             parsed.RitualMinEx = Math.Max(0, parsed.RitualMinEx);
             parsed.Rares ??= new();
             parsed.Rares.PriceTtlDays = Math.Clamp(parsed.Rares.PriceTtlDays, 1, 90);
+            parsed.Rares.MinKeepChaos = Math.Max(0, parsed.Rares.MinKeepChaos);
+            if (parsed.Rares.MinKeepEx <= 0) parsed.Rares.MinKeepEx = 5.0;
             parsed.MinSupply = Math.Clamp(parsed.MinSupply, 0, 100000);
             parsed.League = (parsed.League ?? "").Trim();
             parsed.Categories = (parsed.Categories ?? new())

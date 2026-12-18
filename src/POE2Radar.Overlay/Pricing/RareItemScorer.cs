@@ -453,14 +453,30 @@ public static class RareItemScorer
     /// <summary>The item's mods that matter on its base, with the highest weight any build gives them: what
     /// two items are compared by.</summary>
     public static List<ValuedMod> ValuedMods(string baseMeta, IReadOnlyList<ItemModRoll> mods)
+        => ValuedTypes(baseMeta, TieredMods(baseMeta, mods).Select(m => (m.Type, m.Tier)));
+
+    /// <summary>The same for mods known only by type and tier (a listed item, read off the trade site).</summary>
+    public static List<ValuedMod> ValuedTypes(string baseMeta, IEnumerable<(string Type, int Tier)> mods)
     {
         if (ItemTierTable.Shared.TagsOf(baseMeta) is not { } tags) return [];
         var weights = new Dictionary<string, double>(StringComparer.Ordinal);
         foreach (var b in Profiles)
             if (WantsFor(b, tags) is { } wants)
                 foreach (var (t, w) in wants) weights[t] = Math.Max(w, weights.GetValueOrDefault(t));
-        return TieredMods(baseMeta, mods).Where(m => weights.ContainsKey(m.Type))
+        return mods.Where(m => weights.ContainsKey(m.Type))
             .Select(m => new ValuedMod(m.Type, m.Tier, weights[m.Type])).ToList();
+    }
+
+    /// <summary>How much the one build that wants them most wants these mods at these tiers: what prices are fitted
+    /// against. (Summing every build's wants rated items full of off-build mods too high.)</summary>
+    public static double Value(string baseMeta, IReadOnlyList<ValuedMod> mods)
+    {
+        if (ItemTierTable.Shared.TagsOf(baseMeta) is not { } tags) return 0;
+        var best = 0.0;
+        foreach (var b in Profiles)
+            if (WantsFor(b, tags) is { } wants)
+                best = Math.Max(best, mods.Sum(m => wants.TryGetValue(m.Type, out var w) ? w * TierFactor(m.Tier) : 0));
+        return best;
     }
 
     /// <summary><see cref="Key"/> = a price-driving mod at a good tier; similar items must share all of these.</summary>
