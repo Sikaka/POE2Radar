@@ -111,7 +111,7 @@ public sealed class RadarApp : IDisposable
     //    priced item by name, and publishes a spec per match (the tag's UiElement address + value). The
     //    RENDER thread re-reads each element's LIVE screen rect (game-computed → smooth) and draws on it.
     //    Same lock-free published-record idiom as the runeforge/HP-bar pipelines. ──
-    private readonly record struct LootTagSpec(nint El, string TagText, string Value, bool Highlight);
+    private readonly record struct LootTagSpec(nint El, string TagText, string Value, bool Highlight, PriceTier Tier = PriceTier.None);
     private sealed record LootTagRender(IReadOnlyList<LootTagSpec> Specs)
     {
         public static readonly LootTagRender Empty = new(Array.Empty<LootTagSpec>());
@@ -129,7 +129,7 @@ public sealed class RadarApp : IDisposable
     //    render thread draws as a value chip anchored to the item icon. Stacks get two lines: the stack
     //    TOTAL (Text) and the per-unit breakdown (Sub); Sub is empty for singles. ──
     private readonly record struct HoverPriceSpec(float BoxX, float BoxY, float BoxW, float BoxH,
-        string Text, string Sub, bool Highlight);
+        string Text, string Sub, bool Highlight, PriceTier Tier = PriceTier.None);
     private sealed record HoverPriceRender(HoverPriceSpec Spec);  // reference wrapper (nullable struct can't be volatile)
     private readonly Pricing.PriceCheckHistory _priceChecks;     // rare prices learned from EE2 checks (world thread)
     private volatile HoverPriceRender? _hoverPrice;               // null = nothing priced under the cursor
@@ -182,7 +182,7 @@ public sealed class RadarApp : IDisposable
     // live world position is re-read every RENDER frame into _itemFrame so the label tracks smoothly
     // (dropped items bob, so a 30 Hz-sampled position aliases/jitters when projected at render rate —
     // same reason HP bars re-read per frame).
-    private readonly record struct ItemLabelSpec(nint Render, string Name, string Value, bool Highlight, bool ShowName, string TagText);
+    private readonly record struct ItemLabelSpec(nint Render, string Name, string Value, bool Highlight, bool ShowName, string TagText, PriceTier Tier = PriceTier.None);
     private readonly List<ItemLabel> _itemFrame = new();   // render-thread scratch (rebuilt per frame)
     private IReadOnlyList<Poe2Live.Landmark> _landmarks = Array.Empty<Poe2Live.Landmark>(); // world only
     private Poe2Live.TerrainData? _terrain;                 // world only
@@ -336,13 +336,6 @@ public sealed class RadarApp : IDisposable
             _displayRules.Replace(DisplayRules.BuildDefault(
                 _settings.Styles, _settings.ShowMonsters, _watched.All));
             Console.WriteLine($"Display rules: seeded {_displayRules.Count} from legacy config (first run).");
-        }
-        // Suspend pre-1.0 reward predictions once. The dashboard can opt back in independently.
-        if (!_settings.ExpeditionPricingResetV1)
-        {
-            _settings.Monoliths.Enabled = false;
-            _settings.ExpeditionPricingResetV1 = true;
-            _settings.Save();
         }
         if (!_settings.SupplyEstimateRuleSeeded)
         {
@@ -841,10 +834,10 @@ public sealed class RadarApp : IDisposable
             // Show ONLY the value of the offer itself (full-stack value) — no "N×" count prefix, which
             // read confusingly next to the price (e.g. "2× greater chaos orbs" → just its value).
             var text = _priceBook.Format(totalEx);
-            // Value tier (absolute Exalted): ≥5 ex green, <0.5 ex dim red, else amber.
+            // Currency-indexed 5-tier value color (Chaos & Divine scaled); thin-supply capped at Medium.
             var thin = Thin(pr);
             if (thin) text += " ?";
-            var color = totalEx < 0.5 ? 0xFFE06666u : totalEx >= 5.0 && !thin ? 0xFF66E066u : 0xFFE6C84Du;
+            var color = TierPackedColor(ClassifyPriceTier(totalEx, text, thin));
             labels.Add(new RuneLabel(r.X, r.Y, r.W, r.H, text, color));
         }
         _runeRender = new RuneRender(labels.Count > 0, labels);
@@ -919,12 +912,12 @@ public sealed class RadarApp : IDisposable
             if (pr is not { } p) continue;                       // unknown reward → no label
             if (p.Exalted < cfg.RitualMinEx) continue;           // below the user's altar floor
             var text = _priceBook.Format(p.Exalted);
-            // Value tier (absolute Exalted): ≥5 ex green, <0.5 ex dim red, else amber (same palette as runeforge).
-            // A price hardly anyone pays stays amber with a "?", however high.
+            // Currency-indexed 5-tier value color (Chaos & Divine scaled); thin-supply capped at Medium with " ?".
             var thin = Thin(p);
             if (thin) text += " ?";
-            var color = p.Exalted < 0.5 ? 0xFFE06666u : p.Exalted >= 5.0 && !thin ? 0xFF66E066u : 0xFFE6C84Du;
-            labels.Add(new RitualLabel(r.X, r.Y, r.W, r.H, text, color, p.Exalted >= cfg.HighlightMinEx && !thin));
+            var tier = ClassifyPriceTier(p.Exalted, text, thin);
+            var color = TierPackedColor(tier);
+            labels.Add(new RitualLabel(r.X, r.Y, r.W, r.H, text, color, p.Exalted >= cfg.HighlightMinEx && !thin, tier));
         }
         _ritualRender = new RitualRender(labels.Count > 0, labels, rewards.ConvertAll(r => (r.X, r.Y, r.W, r.H)));
     }
@@ -1002,7 +995,7 @@ public sealed class RadarApp : IDisposable
             var value = _priceBook.Format(p.Exalted);
             var thin = Thin(p);
             if (thin) value += " ?";
-            specs.Add(new LootTagSpec(el, text, value, p.Exalted >= cfg.HighlightMinEx && !thin));
+            specs.Add(new LootTagSpec(el, text, value, p.Exalted >= cfg.HighlightMinEx && !thin, ClassifyPriceTier(p.Exalted, value, thin)));
         }
         _lootTags = specs.Count > 0 ? new LootTagRender(specs) : LootTagRender.Empty;
     }
@@ -1072,7 +1065,8 @@ public sealed class RadarApp : IDisposable
         // Anchored to the item icon (small slot), so keep it to two short lines: the headline stack TOTAL,
         // and a per-unit breakdown beneath it for stacks (empty for singles). Both stay narrow so they line up.
         var stack = h.Stack > 1 ? h.Stack : 1;
-        var text = _priceBook.Format(p.Exalted * stack);
+        var totalEx = p.Exalted * stack;
+        var text = _priceBook.Format(totalEx);
         var sub = stack > 1 ? $"{stack} × {_priceBook.Format(p.Exalted)}" : "";
         var thin = Thin(p);
         if (thin)
@@ -1082,7 +1076,8 @@ public sealed class RadarApp : IDisposable
                 UiText.T(p.Category.StartsWith("Unique", StringComparison.Ordinal) ? "only {0} for sale" : "only {0} traded"), p.Supply);
             sub = sub.Length > 0 ? sub + " · " + why : why;
         }
-        var highlight = p.Exalted * stack >= cfg.HighlightMinEx && !thin;
+        var highlight = totalEx >= cfg.HighlightMinEx && !thin;
+        var tier = ClassifyPriceTier(totalEx, text, thin);
 
         // A rolled tablet's own price depends on its mods: say that this is only the price of its kind.
         if (p.Category == "PrecursorTablets" && h.Rarity is Poe2Live.Rarity.Magic or Poe2Live.Rarity.Rare)
@@ -1092,7 +1087,7 @@ public sealed class RadarApp : IDisposable
         }
 
         _hoverPrice = new HoverPriceRender(new HoverPriceSpec(
-            h.BoxX, h.BoxY, h.BoxW, h.BoxH, text, sub, highlight));
+            h.BoxX, h.BoxY, h.BoxW, h.BoxH, text, sub, highlight, tier));
     }
 
     /// <summary>Final keep/sell call for a scored rare: the user's own price checks decide when this item was
@@ -1199,13 +1194,16 @@ public sealed class RadarApp : IDisposable
 
             var offers = _monoCatalog.Offers(m.AnchorIdx, m.AnchorPos, m.HoleCount, m.IsUnique, areaLevel);
             var rewards = new List<MonolithReward>(offers.Count);
-            double best = 0; var bestName = "";
+            double best = 0; var bestName = ""; var bestThin = false;
             foreach (var o in offers)
             {
-                var ex = o.Name.Length > 0 && _priceBook.TryByName(o.Name) is { } pr ? pr.Exalted * Math.Max(1, o.Count) : 0;
+                var pr = o.Name.Length > 0 ? _priceBook.TryByName(o.Name) : null;
+                var ex = pr is { } p ? p.Exalted * Math.Max(1, o.Count) : 0;
+                var thin = pr is { } p2 && Thin(p2);
+                var tier = ex > 0 ? ClassifyPriceTier(ex, null, thin) : PriceTier.None;
                 // Priced by the English name; displayed in the selected language.
-                rewards.Add(new MonolithReward(o.Name.Length > 0 ? GameLocale.ItemName(o.Name) : o.Description, o.Count, ex, o.Size, o.Runes));
-                if (ex > best) { best = ex; bestName = GameLocale.ItemName(o.Name); }
+                rewards.Add(new MonolithReward(o.Name.Length > 0 ? GameLocale.ItemName(o.Name) : o.Description, o.Count, ex, o.Size, o.Runes, tier));
+                if (ex > best) { best = ex; bestName = GameLocale.ItemName(o.Name); bestThin = thin; }
             }
             // Whole-structure value gate: below the floor, surface nothing (no icon/panel) — and, because
             // BuildNavTargets keys auto-pathing off a surviving marker, no auto-route either.
@@ -1213,21 +1211,11 @@ public sealed class RadarApp : IDisposable
             rewards.Sort((a, b) => b.Ex.CompareTo(a.Ex));
 
             var anchor = m.IsUnique ? UiText.T("Unique") : m.AnchorIdx >= 0 ? GameLocale.ItemName(_monoCatalog.RuneName(m.AnchorIdx)) : "?";
+            var color = best > 0 ? TierPackedColor(ClassifyPriceTier(best, null, bestThin)) : 0xFFFFFFFFu;
             markers.Add(new MonolithMarker(
-                e.Grid, m.HoleCount, m.IsUnique, m.Collected, anchor, best, bestName,
-                MonolithColor(best, cfg.HighlightMinEx), rewards));
+                e.Grid, m.HoleCount, m.IsUnique, m.Collected, anchor, best, bestName, color, rewards));
         }
         _monoRender = new MonolithRender(areaHash, markers);
-    }
-
-    /// <summary>Value tier for a monolith's best reward (packed 0xAARRGGBB): green at/above the threshold,
-    /// yellow from 0.6×, neutral white below (or when nothing priced). Mirrors the ground-item tiers.</summary>
-    private static uint MonolithColor(double bestEx, double threshold)
-    {
-        if (bestEx <= 0 || threshold <= 0) return 0xFFFFFFFFu;
-        if (bestEx >= threshold) return 0xFF66E066u;          // green
-        if (bestEx >= 0.6 * threshold) return 0xFFE6C84Du;    // amber
-        return 0xFFFFFFFFu;                                   // neutral
     }
 
     /// <summary>One RENDER frame (render thread): fast per-frame reads on the render reader stack
@@ -1290,7 +1278,7 @@ public sealed class RadarApp : IDisposable
             foreach (var s in snap.ItemLabels)
             {
                 if (!_liveRender.TryLiveBarAt(s.Render, 0, out var w, out _, out _)) continue;
-                _itemFrame.Add(new ItemLabel(w, s.Name, s.Value, s.Highlight, s.ShowName, s.TagText));
+                _itemFrame.Add(new ItemLabel(w, s.Name, s.Value, s.Highlight, s.ShowName, s.TagText, s.Tier));
             }
 
             // Loot-tag chips: re-read each matched tag's LIVE screen rect this frame on the render reader.
@@ -1300,7 +1288,7 @@ public sealed class RadarApp : IDisposable
             foreach (var s in lt.Specs)
             {
                 if (!_liveRender.TryUiElementRect(s.El, _window.Width, _window.Height, out var rx, out var ry, out var rw, out var rh, requireFirstLine: s.TagText)) continue;
-                _lootTagFrame.Add(new LootTagLabel(rx, ry, rw, rh, s.Value, s.Highlight));
+                _lootTagFrame.Add(new LootTagLabel(rx, ry, rw, rh, s.Value, s.Highlight, s.Tier));
             }
 
             // All the other tags too, but only when there is something of ours to keep clear of them.
@@ -1313,7 +1301,7 @@ public sealed class RadarApp : IDisposable
             // Hover price bar: the world scan resolved the tooltip's content box (aligned + placed by the
             // renderer). Box positions are static while a tooltip is up, so no per-frame re-read is needed.
             _hoverFrame = _hoverPrice is { Spec: var hs }
-                ? new HoverPriceLabel(hs.BoxX, hs.BoxY, hs.BoxW, hs.BoxH, hs.Text, hs.Sub, hs.Highlight)
+                ? new HoverPriceLabel(hs.BoxX, hs.BoxY, hs.BoxW, hs.BoxH, hs.Text, hs.Sub, hs.Highlight, hs.Tier)
                 : null;
 
             // Atlas marks/routes: re-read each node's live RelativePos this frame so the rings + route lines
@@ -1838,7 +1826,7 @@ public sealed class RadarApp : IDisposable
             var value = _priceBook.Format(pr.Exalted);
             var thin = Thin(pr);
             if (thin) value += " ?";
-            labels.Add(new ItemLabelSpec(render, GameLocale.ItemName(pr.Name), value, pr.Exalted >= cfg.HighlightMinEx && !thin, ShowName: showName, e.ItemName ?? ""));
+            labels.Add(new ItemLabelSpec(render, GameLocale.ItemName(pr.Name), value, pr.Exalted >= cfg.HighlightMinEx && !thin, ShowName: showName, e.ItemName ?? "", ClassifyPriceTier(pr.Exalted, value, thin)));
         }
         return labels;
     }
@@ -1883,6 +1871,34 @@ public sealed class RadarApp : IDisposable
     /// <summary>Too few for sale or recently traded for the price to mean much
     /// (<see cref="GroundItemSettings.MinSupply"/>): shown with a "?" and never highlighted.</summary>
     private bool Thin(Pricing.PriceResult p) => p.Thin(_settings.GroundItems.MinSupply);
+
+    /// <summary>Classify an Exalted price into the currency-indexed 5-tier hierarchy using live Chaos and
+    /// Divine rates. Thin-supply items are capped at Medium so mislisted asks never get high-value highlights.</summary>
+    private PriceTier ClassifyPriceTier(double ex, string? formattedText, bool thin)
+    {
+        var exPerChaos = _priceBook.ExPerChaos > 1.0 ? _priceBook.ExPerChaos : 12.0;
+        var exPerDivine = _priceBook.ExPerDivine;
+        if (thin) return ex >= exPerChaos ? PriceTier.Medium : PriceTier.Low;
+
+        if (exPerDivine > 1.0 && ex >= 5.0 * exPerDivine) return PriceTier.Jackpot;
+        if ((exPerDivine > 1.0 && ex >= exPerDivine)
+            || (!string.IsNullOrEmpty(formattedText) && formattedText.Contains("div", StringComparison.OrdinalIgnoreCase)))
+            return PriceTier.Divine;
+        if (ex >= 4.0 * exPerChaos) return PriceTier.Good;
+        if (ex >= exPerChaos) return PriceTier.Medium;
+        return PriceTier.Low;
+    }
+
+    /// <summary>Packed 0xAARRGGBB color for a <see cref="PriceTier"/>.</summary>
+    private static uint TierPackedColor(PriceTier tier) => tier switch
+    {
+        PriceTier.Low     => 0xFF8C8C8Cu, // muted gray (#8C8C8C)
+        PriceTier.Medium  => 0xFF5BB86Au, // soft green (#5BB86A)
+        PriceTier.Good    => 0xFFFFD43Bu, // bright yellow (#FFD43B)
+        PriceTier.Divine  => 0xFF00F0FFu, // bright cyan (#00F0FF)
+        PriceTier.Jackpot => 0xFFFF4DFFu, // bright magenta (#FF4DFF)
+        _                 => 0xFFFFFFFFu,
+    };
 
     /// <summary>Parse a "#RRGGBB" hex colour to packed 0xFFRRGGBB once (opacity = 1, matching the old
     /// per-frame ParseColor(hex, 1f) for HP bars). Falls back to opaque white on a malformed string.</summary>

@@ -26,7 +26,12 @@ public sealed class OverlayRenderer : IDisposable
     private static readonly Color4 ColOther   = new(0.70f, 0.70f, 0.70f, 0.60f);
     private static readonly Color4 ColText    = new(1f, 1f, 1f, 1f);
     private static readonly Color4 ColPanel   = new(0.05f, 0.05f, 0.05f, 0.78f);
-    private static readonly Color4 ColLandmark = new(0.95f, 0.35f, 0.95f, 1f); // magenta — static tile landmarks
+    private static readonly Color4 ColLandmark    = new(0.95f, 0.35f, 0.95f, 1f); // magenta — static tile landmarks
+    private static readonly Color4 ColTierLow     = new(0.55f, 0.55f, 0.55f, 1.0f); // muted gray (#8C8C8C)
+    private static readonly Color4 ColTierMedium  = new(0.36f, 0.72f, 0.42f, 1.0f); // soft green (#5BB86A)
+    private static readonly Color4 ColTierGood    = new(1.00f, 0.83f, 0.23f, 1.0f); // bright yellow (#FFD43B)
+    private static readonly Color4 ColTierDivine  = new(0.00f, 0.94f, 1.00f, 1.0f); // bright cyan (#00F0FF)
+    private static readonly Color4 ColTierJackpot = new(1.00f, 0.30f, 1.00f, 1.0f); // bright magenta (#FF4DFF)
     private static readonly Color4 ColTargetMark = new(1f, 1f, 1f, 1f);          // active-target highlight in the legend
     private static readonly Color4 ColLowHp   = new(1.00f, 0.20f, 0.20f, 0.95f); // HP-bar fill when below 30% (rarity-independent)
 
@@ -66,6 +71,7 @@ public sealed class OverlayRenderer : IDisposable
     private readonly Dictionary<string, ID2D1PathGeometry?> _geoCache = new(StringComparer.OrdinalIgnoreCase);
 
     private ID2D1SolidColorBrush? _bPlayer, _bOther, _bText, _bPanel, _bLandmark;
+    private ID2D1SolidColorBrush? _bTierLow, _bTierMedium, _bTierGood, _bTierDivine, _bTierJackpot;
     private ID2D1SolidColorBrush? _bPath;  // recolored per route via SetColor
     private ID2D1SolidColorBrush? _bStyle; // scratch brush for config-driven icons / HP bars (recolored per draw)
     private IDWriteTextFormat? _tf;
@@ -81,7 +87,12 @@ public sealed class OverlayRenderer : IDisposable
         _bOther    = rt.CreateSolidColorBrush(ColOther);
         _bText     = rt.CreateSolidColorBrush(ColText);
         _bPanel    = rt.CreateSolidColorBrush(ColPanel);
-        _bLandmark = rt.CreateSolidColorBrush(ColLandmark);
+        _bLandmark    = rt.CreateSolidColorBrush(ColLandmark);
+        _bTierLow     = rt.CreateSolidColorBrush(ColTierLow);
+        _bTierMedium  = rt.CreateSolidColorBrush(ColTierMedium);
+        _bTierGood    = rt.CreateSolidColorBrush(ColTierGood);
+        _bTierDivine  = rt.CreateSolidColorBrush(ColTierDivine);
+        _bTierJackpot = rt.CreateSolidColorBrush(ColTierJackpot);
         _bPath     = rt.CreateSolidColorBrush(PathPalette[0]);
         _bStyle    = rt.CreateSolidColorBrush(ColText);
         CreateTextFormat();
@@ -557,10 +568,11 @@ public sealed class OverlayRenderer : IDisposable
                 const float lineH = 20f;
                 var beside = PlaceBeside(tag.X, tag.Y, tag.W, tag.H, 7.3f * TextUnits(line) + 10f, lineH, W);
                 rt.FillRectangle(beside, _bPanel!);
-                _bStyle!.Color = it.Highlight ? ColItemHi : ColItemText;
-                if (it.Highlight) rt.DrawRectangle(beside, _bStyle, 2f);
+                var brush = TierBrush(it.Tier, it.Highlight);
+                var bw = TierBorderWidth(it.Tier, it.Highlight);
+                if (bw > 0f) rt.DrawRectangle(beside, brush, bw);
                 rt.DrawText(line, _tf!, new Rect(beside.Left + 5f, beside.Top + 2f, beside.Right - 2f, beside.Bottom - 1f),
-                    _bStyle, DrawTextOptions.Clip);
+                    brush, DrawTextOptions.Clip);
             }
             else if (it.ShowName)
             {
@@ -572,10 +584,11 @@ public sealed class OverlayRenderer : IDisposable
                 var panel = PlaceNear(sx - halfW, sy - halfH, 2f * halfW, 2f * halfH, H);
                 sy = panel.Top + halfH;
                 rt.FillRectangle(panel, _bPanel!);
-                if (it.Highlight) { _bStyle!.Color = ColItemHi; rt.DrawRectangle(panel, _bStyle, 2.5f); }
-                _bStyle!.Color = it.Highlight ? ColItemHi : ColItemText;
+                var brush = TierBrush(it.Tier, it.Highlight);
+                var bw = TierBorderWidth(it.Tier, it.Highlight, 2.5f);
+                if (bw > 0f) rt.DrawRectangle(panel, brush, bw);
                 rt.DrawText(text, _tf!, new Rect(sx - halfW + 4f, sy - halfH + 2f, sx + halfW - 2f, sy + halfH - 1f),
-                    _bStyle, DrawTextOptions.Clip);
+                    brush, DrawTextOptions.Clip);
             }
             else
             {
@@ -585,10 +598,11 @@ public sealed class OverlayRenderer : IDisposable
                 const float halfH = 11f;
                 var panel = new Vortice.RawRectF(sx - halfW, sy - halfH, sx + halfW, sy + halfH);
                 rt.FillRectangle(panel, _bPanel!);
-                if (it.Highlight) { _bStyle!.Color = ColItemHi; rt.DrawRectangle(panel, _bStyle, 2f); }
-                _bStyle!.Color = it.Highlight ? ColItemHi : ColItemText;
+                var brush = TierBrush(it.Tier, it.Highlight);
+                var bw = TierBorderWidth(it.Tier, it.Highlight);
+                if (bw > 0f) rt.DrawRectangle(panel, brush, bw);
                 rt.DrawText(it.Value, _tf!, new Rect(sx - halfW + 3f, sy - halfH + 1f, sx + halfW - 2f, sy + halfH),
-                    _bStyle, DrawTextOptions.Clip);
+                    brush, DrawTextOptions.Clip);
             }
         }
     }
@@ -679,8 +693,45 @@ public sealed class OverlayRenderer : IDisposable
         return n;
     }
 
-    private static readonly Color4 ColItemHi   = new(1.00f, 0.80f, 0.20f, 1.0f);  // gold — above-threshold name + border
-    private static readonly Color4 ColItemText = new(0.92f, 0.92f, 0.92f, 1.0f);  // off-white — below-threshold label
+    private static readonly Color4 ColItemHi   = new(1.00f, 0.80f, 0.20f, 1.0f);  // gold — rare-gear highlight name + border
+    private static readonly Color4 ColItemText = new(0.92f, 0.92f, 0.92f, 1.0f);  // off-white — rare-gear default label
+
+    private ID2D1SolidColorBrush TierBrush(PriceTier tier, bool highlight) => tier switch
+    {
+        PriceTier.Low     => _bTierLow!,
+        PriceTier.Medium  => _bTierMedium!,
+        PriceTier.Good    => _bTierGood!,
+        PriceTier.Divine  => _bTierDivine!,
+        PriceTier.Jackpot => _bTierJackpot!,
+        _                 => SetStyleBrush(highlight ? ColItemHi : ColItemText),
+    };
+
+    private ID2D1SolidColorBrush SetStyleBrush(Color4 color)
+    {
+        _bStyle!.Color = color;
+        return _bStyle;
+    }
+
+    private static float TierBorderWidth(PriceTier tier, bool highlight, float noneHighlightWidth = 2f) => tier switch
+    {
+        PriceTier.None    => highlight ? noneHighlightWidth : 0f,
+        PriceTier.Low     => 0f,
+        PriceTier.Medium  => 0f,
+        PriceTier.Good    => 1.5f,
+        PriceTier.Divine  => 2.0f,
+        PriceTier.Jackpot => 2.5f,
+        _                 => 0f,
+    };
+
+    private ID2D1SolidColorBrush PackedColorBrush(uint color) => color switch
+    {
+        0xFF8C8C8Cu => _bTierLow!,
+        0xFF5BB86Au => _bTierMedium!,
+        0xFFFFD43Bu => _bTierGood!,
+        0xFF00F0FFu => _bTierDivine!,
+        0xFFFF4DFFu => _bTierJackpot!,
+        _           => SetStyleBrush(ColorFromU(color)),
+    };
 
     /// <summary>Rune-crafting reward prices: a small value box just outside the right edge of each visible
     /// reward row in the "Runeshape Combinations" panel. Rects are screen-space (already scaled in
@@ -695,15 +746,14 @@ public sealed class OverlayRenderer : IDisposable
             var cy = r.Y + r.H * 0.5f;            // vertically centered on the row
             var box = new Vortice.RawRectF(lx, cy - boxH * 0.5f, lx + boxW, cy + boxH * 0.5f);
             rt.FillRectangle(box, _bPanel!);
-            _bStyle!.Color = ColorFromU(r.Color);
             rt.DrawText(r.Text, _tf!, new Rect(lx + 5f, cy - boxH * 0.5f + 2f, lx + boxW - 2f, cy + boxH * 0.5f - 1f),
-                _bStyle, DrawTextOptions.Clip);
+                PackedColorBrush(r.Color), DrawTextOptions.Clip);
         }
     }
 
     /// <summary>Ritual tribute-shop reward values: a value chip centered on the bottom edge of each reward
     /// tile in the open shop. Rects are screen-space (already scaled in Poe2Live.ReadRitualRewards); text +
-    /// tier color are precomputed in RadarApp. High-value rewards get a gold border. No world projection.</summary>
+    /// tier color are precomputed in RadarApp. Good/Divine/Jackpot tiers get matching borders. No world projection.</summary>
     private void DrawRitualRewards(ID2D1RenderTarget rt, RenderContext ctx)
     {
         if (ctx.RitualRewards is not { Count: > 0 } labels) return;
@@ -715,10 +765,11 @@ public sealed class OverlayRenderer : IDisposable
             var top = r.Y + r.H - boxH;            // sit on the tile's bottom edge
             var box = new Vortice.RawRectF(cx - boxW * 0.5f, top, cx + boxW * 0.5f, top + boxH);
             rt.FillRectangle(box, _bPanel!);
-            if (r.Highlight) { _bStyle!.Color = ColItemHi; rt.DrawRectangle(box, _bStyle, 2f); }
-            _bStyle!.Color = ColorFromU(r.Color);
+            var brush = r.Tier != PriceTier.None ? TierBrush(r.Tier, r.Highlight) : PackedColorBrush(r.Color);
+            var bw = TierBorderWidth(r.Tier, r.Highlight);
+            if (bw > 0f) rt.DrawRectangle(box, brush, bw);
             rt.DrawText(r.Text, _tf!, new Rect(box.Left + 3f, top + 1f, box.Right - 2f, top + boxH - 1f),
-                _bStyle, DrawTextOptions.Clip);
+                brush, DrawTextOptions.Clip);
         }
     }
 
@@ -726,7 +777,7 @@ public sealed class OverlayRenderer : IDisposable
     /// (from Poe2Live.TryUiElementRect, re-read per frame in RadarApp) — game-computed, so the chip tracks
     /// the tag exactly with no world projection and no jitter. Covers items the game already names (currency,
     /// runes, essences, fragments, identified uniques); unidentified uniques use the world-projected reveal
-    /// in DrawItemLabels. High-value matches get a gold border (same palette as the item labels).</summary>
+    /// in DrawItemLabels. Good/Divine/Jackpot tiers get matching borders.</summary>
     private void DrawLootTags(ID2D1RenderTarget rt, RenderContext ctx)
     {
         if (ctx.LootTags is not { Count: > 0 } labels) return;
@@ -738,16 +789,17 @@ public sealed class OverlayRenderer : IDisposable
             var box = PlaceBeside(t.X, t.Y, t.W, t.H, boxW, boxH, ctx.WindowWidth);   // just past the tag's right edge
             var lx = box.Left;
             rt.FillRectangle(box, _bPanel!);
-            if (t.Highlight) { _bStyle!.Color = ColItemHi; rt.DrawRectangle(box, _bStyle, 2f); }
-            _bStyle!.Color = t.Highlight ? ColItemHi : ColItemText;
+            var brush = TierBrush(t.Tier, t.Highlight);
+            var bw = TierBorderWidth(t.Tier, t.Highlight);
+            if (bw > 0f) rt.DrawRectangle(box, brush, bw);
             rt.DrawText(t.Value, _tf!, new Rect(lx + 4f, cy - boxH * 0.5f + 1f, lx + boxW - 2f, cy + boxH * 0.5f - 1f),
-                _bStyle, DrawTextOptions.Clip);
+                brush, DrawTextOptions.Clip);
         }
     }
 
     /// <summary>Price bar for the item under the cursor: a single-line styled bar aligned to the game
     /// tooltip's content box (same left + width), drawn just below the tooltip. If the tooltip sits near the
-    /// bottom of the screen the bar snaps to just ABOVE its top edge instead. Border/emphasis when highlighted.</summary>
+    /// bottom of the screen the bar snaps to just ABOVE its top edge instead. Border/emphasis by tier or rare Highlight.</summary>
     private void DrawHoverPrice(ID2D1RenderTarget rt, RenderContext ctx)
     {
         if (ctx.HoverPrice is not { } hp) return;
@@ -768,10 +820,11 @@ public sealed class OverlayRenderer : IDisposable
 
         var box = new Vortice.RawRectF(x, y, x + w, y + chipH);
         rt.FillRectangle(box, _bPanel!);
-        _bStyle!.Color = hp.Highlight ? ColItemHi : ColItemText;
-        rt.DrawRectangle(box, _bStyle, hp.Highlight ? 2f : 1f);
+        var brush = TierBrush(hp.Tier, hp.Highlight);
+        var bw = hp.Tier == PriceTier.None ? (hp.Highlight ? 2f : 1f) : MathF.Max(1f, TierBorderWidth(hp.Tier, hp.Highlight));
+        rt.DrawRectangle(box, brush, bw);
         // Row 1: stack total (emphasis colour). Row 2 (stacks only): per-unit, in dimmer white.
-        rt.DrawText(hp.Text, _tf!, new Rect(x + pad, y + 3f, x + w - pad, y + rowH + 3f), _bStyle, DrawTextOptions.Clip);
+        rt.DrawText(hp.Text, _tf!, new Rect(x + pad, y + 3f, x + w - pad, y + rowH + 3f), brush, DrawTextOptions.Clip);
         if (twoRow)
             rt.DrawText(hp.Sub, _tf!, new Rect(x + pad, y + rowH + 3f, x + w - pad, y + chipH - 2f), _bText!, DrawTextOptions.Clip);
     }
@@ -790,12 +843,12 @@ public sealed class OverlayRenderer : IDisposable
         foreach (var m in monos)
         {
             var p = Project(new NumVec2(m.Grid.X, m.Grid.Y), player, center, scale);
-            _bStyle!.Color = ColorFromU(m.Color);
-            rt.DrawEllipse(new Ellipse(p, 9f, 9f), _bStyle, 2.4f);          // value-coloured ring
+            var brush = PackedColorBrush(m.Color);
+            rt.DrawEllipse(new Ellipse(p, 9f, 9f), brush, 2.4f);          // value-coloured ring
             rt.DrawText(m.Holes.ToString(), _tf!,                           // N badge (white) inside the ring
                 new Rect(p.X - 4f, p.Y - 8f, p.X + 10f, p.Y + 8f), _bText!, DrawTextOptions.Clip);
             var label = m.BestEx > 0 ? $"{m.BestEx:F0}ex · {m.BestName}" : $"{m.AnchorName} {m.Holes}h";
-            rt.DrawText(label, _tf!, new Rect(p.X + 13f, p.Y - 8f, p.X + 340f, p.Y + 9f), _bStyle, DrawTextOptions.Clip);
+            rt.DrawText(label, _tf!, new Rect(p.X + 13f, p.Y - 8f, p.X + 340f, p.Y + 9f), brush, DrawTextOptions.Clip);
         }
     }
 
@@ -840,15 +893,15 @@ public sealed class OverlayRenderer : IDisposable
         cy += titleH;
         foreach (var m in list)
         {
-            _bStyle!.Color = ColorFromU(m.Color);
             var hdr = m.BestEx > 0 ? $"{m.BestEx:F0}ex · {m.AnchorName} {m.Holes}h" : $"{m.AnchorName} {m.Holes}h";
-            rt.DrawText(hdr, _tf!, new Rect(x + pad, cy, x + w - pad, cy + headH), _bStyle, DrawTextOptions.Clip);
+            rt.DrawText(hdr, _tf!, new Rect(x + pad, cy, x + w - pad, cy + headH), PackedColorBrush(m.Color), DrawTextOptions.Clip);
             cy += headH;
             var shown = 0;
             foreach (var r in m.Rewards)
             {
                 if (r.Ex <= 0 || shown >= 3) continue;
-                rt.DrawText($"  {r.Ex,4:F0}  {r.Name}", _tf!, new Rect(x + pad, cy, x + w - pad, cy + lineH), _bText!, DrawTextOptions.Clip);
+                rt.DrawText($"  {r.Ex,4:F0}  {r.Name}", _tf!, new Rect(x + pad, cy, x + w - pad, cy + lineH),
+                    r.Tier != PriceTier.None ? TierBrush(r.Tier, false) : _bText!, DrawTextOptions.Clip);
                 cy += lineH; shown++;
             }
         }
@@ -1321,6 +1374,7 @@ public sealed class OverlayRenderer : IDisposable
     public void Dispose()
     {
         _bPlayer?.Dispose(); _bOther?.Dispose(); _bText?.Dispose(); _bPanel?.Dispose(); _bLandmark?.Dispose();
+        _bTierLow?.Dispose(); _bTierMedium?.Dispose(); _bTierGood?.Dispose(); _bTierDivine?.Dispose(); _bTierJackpot?.Dispose();
         _bPath?.Dispose(); _bStyle?.Dispose();
         foreach (var geo in _geoCache.Values.Where(g => g is not null).Distinct()) geo!.Dispose();
         _geoCache.Clear();
