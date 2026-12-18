@@ -34,7 +34,7 @@ public sealed class PriceCheckHistory
 
         /// <summary>A search EE2's smart price check widened on its own (lower rolls or fewer mods): the items it
         /// found are worse than this one, so their price is a floor.</summary>
-        [System.Text.Json.Serialization.JsonIgnore] public bool Widened => Step is "relaxed" or "drop" or "core";
+        [System.Text.Json.Serialization.JsonIgnore] public bool Widened => Step is "relaxed" or "drop" or "core" or "tight_relaxed";
     }
 
     /// <summary>One item listed on the trade site, seen among the results of a check: its own ask and its mods as
