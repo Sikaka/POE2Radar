@@ -698,4 +698,21 @@ public static class Poe2
         public const int WorldTracker = 0x630; // + 0x630 → world hover tracker
         public const int HoveredEntity = 0x18; // + 0x18 → hovered entity/element
     }
+
+    /// <summary>Animated component — holds the spawned animated object entity (e.g. ExpeditionMarker's
+    /// elitemarker.ao / ChestCurrency.ao). ✓ validated live 2026-12-18 in Frigid Bluffs Logbook.</summary>
+    public static class Animated
+    {
+        public const int BaseAnimatedEntity = 0x288; // ✓ → Entity whose EntityDetails.Name is the .ao path
+    }
+
+    /// <summary>Classic Expedition (Detonator / Remnants / Markers / Logbooks) HUD and base geometry.
+    /// ✓ validated live 2026-12-18 in Frigid Bluffs Logbook (19 explosives).</summary>
+    public static class Expedition
+    {
+        public const int MapInfoUiChildIndex = 6;    // ✓ UiRoot[6] — area info & map mods list
+        public const int HudUiChildIndex     = 102;  // ✓ UiRoot[102] — HUD container holding Expedition detonator bar
+        public const float BaseRadiusGrid    = 30f;  // base explosive blast radius in grid cells
+        public const float BaseRangeGrid     = 87f;  // base explosive placement range in grid cells
+    }
 }

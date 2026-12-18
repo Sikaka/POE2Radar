@@ -36,6 +36,7 @@ public sealed class RadarApp : IDisposable
     private readonly Poe2Atlas _atlas;
     private readonly Poe2Runeforge _runeforge;    // world thread (reads the rune-crafting reward panel)
     private readonly Poe2CurrencyExchange _exchange; // world thread (reads the currency-exchange order book)
+    private readonly Poe2Expedition _expedition;     // world thread (reads classic Expedition / Logbook encounters)
     private readonly OverlayWindow _window;
     private readonly OverlayRenderer _renderer;
     private readonly ApiServer _api;
@@ -99,6 +100,19 @@ public sealed class RadarApp : IDisposable
     private volatile BattlefieldRender? _battlefieldRender;
     private long _nextBattlefieldRead;
     private uint _battlefieldArea;
+
+    // ── Classic Expedition explosive path planner: lock-free snapshot + async genetic search runner. ──
+    private readonly object _expLock = new();
+    private volatile Poe2Expedition.Snapshot _expSnap = Poe2Expedition.Snapshot.None;
+    private volatile ExpeditionPlanner.PlanResult? _expPlan;
+    private CancellationTokenSource? _expCts;
+    private volatile bool _expSearching;
+    private volatile ExpeditionOverlayData? _expOverlay;
+    private volatile uint _expAreaHash;
+    private nint _expArea;
+    private long _nextExpeditionRead;
+    private Poe2Live.TerrainData? _expTerrain;
+    private ExpeditionSettings? _expSettings;
 
     // ── Ritual tribute-shop priced-reward labels: same lock-free published-record idiom. Built on the world
     //    thread (read the 5 reward tiles' item entities + price each), drawn by the render thread on each tile.
@@ -304,6 +318,7 @@ public sealed class RadarApp : IDisposable
         _atlas = new Poe2Atlas(reader);
         _runeforge = new Poe2Runeforge(reader);   // world-thread reader stack
         _exchange = new Poe2CurrencyExchange(reader); // world-thread reader stack (same as _runeforge)
+        _expedition = new Poe2Expedition(reader);     // world-thread reader stack (classic Expedition / Logbooks)
         _window = OverlayWindow.Create();
         _renderer = new OverlayRenderer(_window);
         // Clicking a legend row toggles that landmark in the path selection. Purely local UI — the
@@ -610,7 +625,7 @@ public sealed class RadarApp : IDisposable
         Console.WriteLine($"Hidden entities: {_hidden.Count} pattern(s); display rules: {_displayRules.Count}; known mods: {_modCatalog.Count}");
         _api = new ApiServer(() => _state, _settings, GetNavSelection, ToggleNavTarget, ClearNavSelection,
                              _hidden, _displayRules, _landmarkStore, CurrentTilePaths, () => _modCatalog.All, PricesJson, AtlasJson, SetAtlasSelection,
-                             SetAtlasHighlight, VersionJson, _settings.ApiPort);
+                             SetAtlasHighlight, VersionJson, _settings.ApiPort, ExpeditionJson, HandleExpeditionAction);
         try { _api.Start(); Console.WriteLine($"API on http://localhost:{_settings.ApiPort} (dashboard at /)"); }
         catch (Exception ex) { Console.Error.WriteLine($"API server disabled: {ex.Message}"); }
         Console.WriteLine("Hotkeys: F6=add nearest path target  F7=clear path targets  "
@@ -757,6 +772,7 @@ public sealed class RadarApp : IDisposable
         if (!ReferenceEquals(_exchangeRender, ExchangeRender.Closed)) _exchangeRender = ExchangeRender.Closed;
         _battlefieldRender = null;
         _nextBattlefieldRead = 0;
+        ResetExpedition();
         if (!ReferenceEquals(_lootTags, LootTagRender.Empty)) _lootTags = LootTagRender.Empty;
     }
 
@@ -1172,7 +1188,11 @@ public sealed class RadarApp : IDisposable
         var entities = worldFresh ? snap.Entities : Array.Empty<Poe2Live.EntityDot>();
         var landmarks = worldFresh ? snap.Landmarks : Array.Empty<Poe2Live.Landmark>();
         var terrain = worldFresh ? snap.Terrain : null;
-        var selectedPaths = worldFresh ? snap.SelectedPaths : Array.Empty<SelectedPath>();
+        var expOverlay = worldFresh && _expAreaHash == _areaHash && _settings.Expedition.Enabled ? _expOverlay : null;
+        var suppressNavPaths = worldFresh && _settings.Expedition.Enabled && _settings.Expedition.HideNavPathsInExpedition
+            && (snap.AreaCode.StartsWith("ExpeditionLogBook_", StringComparison.OrdinalIgnoreCase)
+                || expOverlay is { PlannedSteps.Count: > 0 });
+        var selectedPaths = worldFresh && !suppressNavPaths ? snap.SelectedPaths : Array.Empty<SelectedPath>();
         var legend = worldFresh ? snap.Legend : (IReadOnlyList<LegendEntry>)Array.Empty<LegendEntry>();
         var hpTargets = worldFresh ? (IReadOnlyList<HpBarTarget>)_hpFrame : Array.Empty<HpBarTarget>();
         var itemLabels = worldFresh ? (IReadOnlyList<ItemLabel>)_itemFrame : Array.Empty<ItemLabel>();
@@ -1282,7 +1302,8 @@ public sealed class RadarApp : IDisposable
             ExchangePanelY: ex.Open ? ex.PanelY : 0f,
             ExchangeCollapsed: ex.Open && ex.Collapsed,
             BattlefieldPlan: worldFresh && _battlefieldRender is { } battlefield && battlefield.AreaHash == _areaHash
-                && _settings.BattlefieldAdvisorEnabled ? battlefield.Plan : null);
+                && _settings.BattlefieldAdvisorEnabled ? battlefield.Plan : null,
+            Expedition: expOverlay);
         // The overlay is only visible while PoE2 is foreground (Render draws nothing otherwise). Skip
         // the whole draw + UpdateLayeredWindow blit when unfocused — but render once on the focus-loss
         // transition so the last visible frame is cleared rather than left frozen on screen.
@@ -1330,6 +1351,14 @@ public sealed class RadarApp : IDisposable
         _charLevel = _live.PlayerLevel(localPlayer);   // changes ~never; 30 Hz is plenty
         _terrain ??= _live.Terrain(areaInstance);
         _entities = _live.Entities(areaInstance, localPlayer);
+        // Read encounter observations before display filtering, so hidden markers remain usable by the planner.
+        // Pricing published by the previous world tick is sufficient for its optional monolith targets.
+        try { UpdateExpedition(inGameState, areaInstance, areaCode, areaHash); }
+        catch (Exception ex)
+        {
+            ResetExpedition();
+            Console.Error.WriteLine($"Expedition read failed: {ex.Message}");
+        }
         _live.AppendDistantEntities(_entities, areaInstance, areaHash, _terrain, _settings.ShowDistantEntities);
         _live.AddSupplyChestPins(_entities, inGameState, areaInstance, player);
         // A confirmed or opened chest retires its terrain estimate even if the chest is filtered out.
@@ -1596,6 +1625,312 @@ public sealed class RadarApp : IDisposable
         _battlefieldRender = snapshot.Open
             ? new BattlefieldRender(areaHash, BattlefieldAdvisor.Solve(snapshot, snapshot.SiegeAvailable || _settings.BattlefieldReserveSiege))
             : null;
+    }
+
+    private void UpdateExpedition(nint inGameState, nint areaInstance, string areaCode, uint areaHash)
+    {
+        var cfg = _settings.Expedition;
+        if (!cfg.Enabled)
+        {
+            ResetExpedition();
+            return;
+        }
+
+        if (areaInstance != _expArea || areaHash != _expAreaHash)
+        {
+            ResetExpedition();
+            _expArea = areaInstance;
+            _expAreaHash = areaHash;
+        }
+        var now = Environment.TickCount64;
+        if (now < _nextExpeditionRead && ReferenceEquals(cfg, _expSettings)) return;
+        _nextExpeditionRead = now + 250;
+
+        var mr = _monoRender;
+        IReadOnlyList<Poe2Expedition.MonolithInput>? monoInputs = mr.AreaHash == areaHash && mr.Markers.Count > 0
+            ? mr.Markers.Select(m => new Poe2Expedition.MonolithInput(m.Grid, m.BestEx, m.BestName, m.Collected)).ToArray()
+            : null;
+
+        var snap = _expedition.Read(_live, inGameState, areaInstance, areaCode, _entities, monoInputs);
+        ExpeditionPlanner.PlanResult? plan;
+        lock (_expLock)
+        {
+            if (!ReferenceEquals(cfg, _expSettings) || !snap.HasEncounter || snap.Detonated)
+                ClearExpeditionSearchLocked();
+            _expSnap = snap;
+            _expTerrain = _terrain;
+            _expSettings = cfg;
+            plan = _expPlan;
+            // A newly observed danger, or changed blast geometry, invalidates older advice.
+            if (plan is { Steps.Count: > 0 })
+            {
+                var radius = cfg.RadiusOverrideGrid > 1f ? cfg.RadiusOverrideGrid : snap.AutoRadiusGrid;
+                var warnings = ExpeditionPlanner.FindWarningRemnants(snap.Remnants,
+                    new HashSet<string>(cfg.WarnKeys ?? new(), StringComparer.OrdinalIgnoreCase));
+                if (warnings.Any(w => plan.Steps.Any(s => NumVec2.Distance(s.Grid, w.Grid) <= radius + 1.5f)))
+                {
+                    ClearExpeditionSearchLocked();
+                    plan = null;
+                }
+            }
+            RebuildExpeditionOverlay(snap, plan);
+        }
+    }
+
+    // World-thread only: discard the old area's read cache and cancel its asynchronous suggestions.
+    private void ResetExpedition()
+    {
+        if (_expArea == 0 && _expSnap == Poe2Expedition.Snapshot.None) return;
+        lock (_expLock)
+        {
+            ClearExpeditionSearchLocked();
+            _expSnap = Poe2Expedition.Snapshot.None;
+            _expTerrain = null;
+            _expSettings = null;
+        }
+        _expedition.Reset();
+        _expArea = 0;
+        _expAreaHash = 0;
+        _nextExpeditionRead = 0;
+    }
+
+    private void RebuildExpeditionOverlay(Poe2Expedition.Snapshot snap, ExpeditionPlanner.PlanResult? plan)
+    {
+        var cfg = _settings.Expedition;
+        if (!cfg.Enabled || !snap.HasEncounter || snap.Detonated) { _expOverlay = null; return; }
+
+        var radiusGrid = cfg.RadiusOverrideGrid > 1f ? cfg.RadiusOverrideGrid : snap.AutoRadiusGrid;
+        var radiusWorld = radiusGrid * Poe2.WorldToGridRatio;
+        var warnSet = new HashSet<string>(cfg.WarnKeys ?? new(), StringComparer.OrdinalIgnoreCase);
+        var warnings = ExpeditionPlanner.FindWarningRemnants(snap.Remnants, warnSet)
+            .Select(w => new ExpeditionWarningMark(w.Grid, w.World, w.Reason))
+            .ToArray();
+
+        var steps = plan is { Steps.Count: > 0 }
+            ? plan.Steps.Select(s =>
+            {
+                bool matched = snap.PlacedExplosives.Any(pe =>
+                {
+                    float dx = pe.X / Poe2.WorldToGridRatio - s.Grid.X;
+                    float dy = pe.Y / Poe2.WorldToGridRatio - s.Grid.Y;
+                    return dx * dx + dy * dy <= 25f;
+                });
+                return new ExpeditionStepMark(s.Index, s.Grid, s.World, matched);
+            }).ToArray()
+            : Array.Empty<ExpeditionStepMark>();
+
+        if (steps.Length == 0 && snap.PlacedExplosives.Count == 0 && (!cfg.ShowWarningRemnants || warnings.Length == 0))
+        {
+            _expOverlay = null;
+            return;
+        }
+
+        _expOverlay = new ExpeditionOverlayData(
+            snap.DetonatorGrid,
+            snap.DetonatorWorld,
+            radiusGrid,
+            radiusWorld,
+            steps,
+            snap.PlacedExplosives,
+            warnings,
+            cfg.ShowPlannedCircles,
+            cfg.ShowPlacedCircles,
+            cfg.MergeOverlappingCircles,
+            cfg.ShowPathInWorld,
+            cfg.ShowPathOnMap,
+            cfg.ShowWarningRemnants,
+            cfg.PlannedCircleColor,
+            cfg.PlacedCircleColor,
+            cfg.WorldPathColor,
+            cfg.MapPathColor);
+    }
+
+    private object HandleExpeditionAction(string action)
+    {
+        switch (action.Trim().ToLowerInvariant())
+        {
+            case "start": return StartExpeditionSearch();
+            case "stop":  StopExpeditionSearch();  return new { ok = true, state = "stopped" };
+            case "clear": ClearExpeditionSearch(); return new { ok = true, state = "empty" };
+            default: return new { ok = false, error = "unknown action" };
+        }
+    }
+
+    // Caller holds _expLock. A new route begins at the detonator before explosive placement.
+    private string? ExpeditionStartBlock()
+    {
+        var cfg = _settings.Expedition;
+        if (_shutdown || !cfg.Enabled) return "Enable the Expedition planner first.";
+        if (!ReferenceEquals(cfg, _expSettings) || !_expSnap.HasEncounter || _expSnap.Detonated)
+            return "Waiting for an active Expedition encounter.";
+        if (_expTerrain == null) return "Waiting for terrain data.";
+        if (_expSnap.PlacedExplosives.Count > 0 || (_expSnap.CounterVerified && _expSnap.RemainingExplosives < _expSnap.TotalExplosives))
+            return "Start the search before placing explosives.";
+        if (!_expSnap.CounterVerified && cfg.ExplosivesOverride <= 0)
+            return "Waiting for the explosive counter, or enter an explosives override.";
+        if (_expSnap.CounterVerified && _expSnap.RemainingExplosives <= 0) return "No explosives remaining.";
+        if (_expCts != null) return _expSearching ? "A search is running." : "Waiting for the previous search to stop.";
+        return null;
+    }
+
+    private object StartExpeditionSearch()
+    {
+        Poe2Expedition.Snapshot snap;
+        ExpeditionSettings cfg;
+        Poe2Live.TerrainData? terrain;
+        ExpeditionPlanner.Config plannerCfg;
+        CancellationTokenSource cts;
+        lock (_expLock)
+        {
+            if (ExpeditionStartBlock() is { } error) return new { ok = false, error };
+            snap = _expSnap;
+            cfg = _settings.Expedition;
+            terrain = _expTerrain;
+            plannerCfg = cfg.ToPlannerConfig();
+            cts = new CancellationTokenSource();
+            _expCts = cts;
+            _expPlan = null;
+            _expOverlay = null;
+            _expSearching = true;
+        }
+        // Capture a single immutable read snapshot. Workers never access any live-memory reader or UI.
+        var token = cts.Token;
+        var explosives = cfg.ExplosivesOverride > 0 && snap.CounterVerified
+            ? Math.Min(cfg.ExplosivesOverride, snap.RemainingExplosives) : cfg.ExplosivesOverride;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var final = await ExpeditionPlanner.SolveAsync(
+                    snap, terrain, plannerCfg,
+                    explosivesOverride: explosives,
+                    radiusOverride: cfg.RadiusOverrideGrid,
+                    rangeOverride: cfg.RangeOverrideGrid,
+                    onBest: plan =>
+                    {
+                        lock (_expLock)
+                            if (!token.IsCancellationRequested && ReferenceEquals(_expCts, cts) &&
+                                ReferenceEquals(_settings.Expedition, cfg) &&
+                                (_expPlan == null || plan.TotalScore >= _expPlan.TotalScore)) _expPlan = plan;
+                    },
+                    ct: token).ConfigureAwait(false);
+                lock (_expLock)
+                    if (!token.IsCancellationRequested && ReferenceEquals(_expCts, cts) &&
+                        ReferenceEquals(_settings.Expedition, cfg)) _expPlan = final;
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { Console.Error.WriteLine($"Expedition search failed: {ex.Message}"); }
+            finally
+            {
+                lock (_expLock)
+                {
+                    if (ReferenceEquals(_expCts, cts)) { _expSearching = false; _expCts = null; }
+                    cts.Dispose();
+                }
+            }
+        });
+        return new { ok = true, state = "searching" };
+    }
+
+    private void StopExpeditionSearch()
+    {
+        lock (_expLock)
+        {
+            _expCts?.Cancel();
+            _expSearching = false;
+            if (_expPlan is { } p) _expPlan = p with { Running = false };
+        }
+    }
+
+    private void ClearExpeditionSearch()
+    {
+        lock (_expLock) ClearExpeditionSearchLocked();
+    }
+
+    private void ClearExpeditionSearchLocked()
+    {
+        _expCts?.Cancel();
+        _expSearching = false;
+        _expPlan = null;
+        _expOverlay = null;
+    }
+
+    private object ExpeditionJson()
+    {
+        var snap = _expSnap;
+        var plan = _expPlan;
+        var cfg = _settings.Expedition;
+        string? startBlockedReason;
+        lock (_expLock) startBlockedReason = ExpeditionStartBlock();
+        var warnSet = new HashSet<string>(cfg.WarnKeys ?? new(), StringComparer.OrdinalIgnoreCase);
+
+        var presentDangerKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var r in snap.Remnants)
+            foreach (var d in ExpeditionPlanner.DangerCatalog)
+                if (r.Mods.Any(m => d.ModSubstrings.Any(sub => m.Contains(sub, StringComparison.OrdinalIgnoreCase))))
+                    presentDangerKeys.Add(d.Key);
+
+        return new
+        {
+            hasEncounter = snap.HasEncounter,
+            startBlockedReason,
+            counterVerified = snap.CounterVerified,
+            detonated = snap.Detonated,
+            isLogbook = snap.IsLogbook,
+            searchState = _expSearching ? "searching" : (plan is { Steps.Count: > 0 } ? "stopped" : "empty"),
+            detonator = new { x = (int)MathF.Round(snap.DetonatorGrid.X), y = (int)MathF.Round(snap.DetonatorGrid.Y) },
+            totalExplosives = cfg.ExplosivesOverride > 0 ? cfg.ExplosivesOverride : snap.TotalExplosives,
+            autoExplosives = snap.TotalExplosives,
+            remainingExplosives = snap.RemainingExplosives,
+            placedExplosives = snap.PlacedExplosives.Count,
+            radiusBonusPct = snap.RadiusBonusPct,
+            rangeBonusPct = snap.RangeBonusPct,
+            radiusGrid = cfg.RadiusOverrideGrid > 1f ? cfg.RadiusOverrideGrid : snap.AutoRadiusGrid,
+            rangeGrid = cfg.RangeOverrideGrid > 1f ? cfg.RangeOverrideGrid : snap.AutoRangeGrid,
+            remnantCount = snap.Remnants.Count,
+            runicCount = snap.Targets.Count(t => t.Kind == Poe2Expedition.TargetKind.RunicMonster),
+            chestCount = snap.Targets.Count(t => t.Kind is >= Poe2Expedition.TargetKind.ChestCurrency and <= Poe2Expedition.TargetKind.ChestOther),
+            caveCount = snap.Targets.Count(t => t.Kind == Poe2Expedition.TargetKind.Cave),
+            bossCount = snap.Targets.Count(t => t.Kind == Poe2Expedition.TargetKind.Boss),
+            monolithCount = snap.Targets.Count(t => t.Kind == Poe2Expedition.TargetKind.Monolith),
+            monolithTotalEx = Math.Round(snap.Targets.Where(t => t.Kind == Poe2Expedition.TargetKind.Monolith).Sum(t => t.ValueEx), 1),
+            warningCount = ExpeditionPlanner.FindWarningRemnants(snap.Remnants, warnSet).Count,
+            presentDangerKeys = presentDangerKeys.ToArray(),
+            remnants = snap.Remnants.Select(r => new
+            {
+                id = r.Id,
+                x = (int)MathF.Round(r.Grid.X),
+                y = (int)MathF.Round(r.Grid.Y),
+                warning = ExpeditionPlanner.MatchWarningReason(r.Mods, warnSet),
+                mods = r.Mods.Select(m => m.Replace("ExpeditionRelicUpside", "+").Replace("ExpeditionRelicDownside", "-")).ToArray(),
+            }),
+            plan = plan == null ? null : new
+            {
+                totalScore = Math.Round(plan.TotalScore, 2),
+                totalMonolithEx = Math.Round(plan.TotalMonolithEx, 1),
+                warningsHit = plan.TotalWarningsHit,
+                iterations = plan.Iterations,
+                elapsedMs = Math.Round(plan.ElapsedMs, 0),
+                running = _expSearching,
+                steps = plan.Steps.Select(s => new
+                {
+                    index = s.Index,
+                    x = (int)MathF.Round(s.Grid.X),
+                    y = (int)MathF.Round(s.Grid.Y),
+                    scoreDiff = Math.Round(s.ScoreDiff, 2),
+                    runningScore = Math.Round(s.RunningScore, 2),
+                    newRemnants = s.NewRemnants,
+                    newLoot = s.NewLoot,
+                    warnings = s.WarningHits,
+                    monolithEx = Math.Round(s.MonolithEx, 1),
+                    note = s.Note,
+                }),
+            },
+            dangerCatalog = ExpeditionPlanner.DangerCatalog.Select(d => new { key = d.Key, label = d.Label }),
+            upsideCatalog = ExpeditionPlanner.UpsideCatalog.Select(u => new { key = u.Key, label = u.Label, defMult = u.DefaultMult, defInc = u.DefaultInc }),
+            settings = cfg,
+        };
     }
 
     /// <summary>
@@ -2937,6 +3272,7 @@ public sealed class RadarApp : IDisposable
     public void Dispose()
     {
         _shutdown = true;
+        ClearExpeditionSearch();
         _worldThread?.Join(1000);   // let the background world loop observe _shutdown and exit
         _modCatalog.Flush(); // persist any mods seen since the last debounced write
         _replanner.Dispose();

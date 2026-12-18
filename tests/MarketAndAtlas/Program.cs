@@ -111,4 +111,72 @@ try
     Check(displayRules.Resolve(Mob("AnyMod")) is null, "Malformed mod filter must fail closed");
 }
 finally { File.Delete(rulesFile); }
-Console.WriteLine("Exchange, Atlas, Monolith, vital, Battlefield, room, price and mod-filter regression checks passed.");
+// Classic Expedition marker classification, order-sensitive scoring, warning avoidance & high-value monolith pathing
+Check(Poe2Expedition.ClassifyMarker("Metadata/Terrain/Doodads/Leagues/Expedition/elitemarker_02.ao") == Poe2Expedition.TargetKind.RunicMonster, "Runic marker");
+Check(Poe2Expedition.ClassifyMarker("Metadata/Terrain/Doodads/Leagues/Expedition/ChestMarkers/ChestCurrency.ao") == Poe2Expedition.TargetKind.ChestCurrency, "Currency chest marker");
+Check(Poe2Expedition.ClassifyMarker("Metadata/Terrain/Doodads/Leagues/Expedition/monstermarker.ao") == Poe2Expedition.TargetKind.NormalMonster, "Normal monster marker");
+
+var expSnap = new Poe2Expedition.Snapshot(
+    HasEncounter: true, Detonated: false, IsLogbook: true,
+    DetonatorGrid: new(100, 100), DetonatorWorld: new() { X = 1087, Y = 1087, Z = 0 },
+    TotalExplosives: 3, RemainingExplosives: 3, RadiusBonusPct: 0, RangeBonusPct: 0,
+    AutoRadiusGrid: 30f, AutoRangeGrid: 87f,
+    Remnants:
+    [
+        new(1, new(140, 100), new() { X = 1522, Y = 1087, Z = 0 }, ["ExpeditionRelicUpsidePackSize", "ExpeditionRelicUpsideItemRarityMonster"]),
+        new(2, new(140, 160), new() { X = 1522, Y = 1739, Z = 0 }, ["ExpeditionRelicDownsideImmunePhysicalDamage", "ExpeditionRelicUpsideLogbookQuantity"]),
+    ],
+    Targets:
+    [
+        new(10, new(200, 100), new() { X = 2174, Y = 1087, Z = 0 }, Poe2Expedition.TargetKind.RunicMonster, "elitemarker.ao"),
+        new(11, new(205, 105), new() { X = 2228, Y = 1141, Z = 0 }, Poe2Expedition.TargetKind.RunicMonster, "elitemarker.ao"),
+        new(12, new(140, 162), new() { X = 1522, Y = 1761, Z = 0 }, Poe2Expedition.TargetKind.RunicMonster, "elitemarker.ao"),
+    ],
+    PlacedExplosives: []);
+
+var expCfg = new ExpeditionPlanner.Config
+{
+    WarnKeys = new HashSet<string>(["ImmunePhysical"], StringComparer.OrdinalIgnoreCase),
+    MaxSearchSeconds = 0.6f,
+    SearchThreads = 2,
+    PopulationSize = 40,
+};
+var orderRemnantFirst = ExpeditionPlanner.Evaluate(expSnap, null, expCfg, [new(140, 100), new(200, 100)]);
+var orderLootFirst    = ExpeditionPlanner.Evaluate(expSnap, null, expCfg, [new(200, 100), new(140, 100)]);
+Check(orderRemnantFirst.TotalScore > orderLootFirst.TotalScore, "Order-sensitive scoring: hitting upside remnant before runic loot scores higher");
+var hitWarn = ExpeditionPlanner.Evaluate(expSnap, null, expCfg, [new(140, 160), new(200, 100)]);
+Check(hitWarn.TotalWarningsHit == 1 && hitWarn.TotalScore == 0, "Warning remnant zeroes subsequent loot score");
+var solvedExp = ExpeditionPlanner.SolveAsync(expSnap, null, expCfg).GetAwaiter().GetResult();
+Check(solvedExp.Steps.Count == 3 && solvedExp.TotalWarningsHit == 0 && solvedExp.TotalScore >= orderRemnantFirst.TotalScore * 0.99,
+    "Genetic solver avoids physical immune remnant and maximizes upside-boosted runic loot");
+
+var monoSnap = expSnap with
+{
+    TotalExplosives = 5,
+    RemainingExplosives = 5,
+    Targets = [
+        ..expSnap.Targets,
+        new(0x7F000001u, new(320, 100), new() { X = 3478, Y = 1087, Z = 0 }, Poe2Expedition.TargetKind.Monolith, "Expedition2Encounter", 222.0, "Perfect Jeweller's Orb"),
+    ],
+};
+var solvedMono = ExpeditionPlanner.SolveAsync(monoSnap, null, expCfg).GetAwaiter().GetResult();
+Check(solvedMono.TotalWarningsHit == 0 && solvedMono.TotalMonolithEx >= 220.0,
+    "High-value far Monolith (222 ex) pulls multi-explosive chain to capture it");
+var blockedTerrain = new Poe2Live.TerrainData(new byte[300 * 300], 300, 300);
+var blockedExp = ExpeditionPlanner.SolveAsync(expSnap, blockedTerrain, expCfg).GetAwaiter().GetResult();
+Check(blockedExp.Steps.Count == 0, "Impossible terrain never produces a fabricated placement");
+var onlyRelic = expSnap with { Targets = [], Remnants = [expSnap.Remnants[0]] };
+Check(ExpeditionPlanner.SolveAsync(onlyRelic, null, expCfg).GetAwaiter().GetResult().TotalWarningsHit == 0,
+    "Remnants without loot are handled safely");
+Check(ExpeditionPlanner.MatchWarningReason([], new HashSet<string>()) == "Unresolved remnant",
+    "Unknown remnant mods are avoided until read");
+using (var cancelled = new CancellationTokenSource())
+{
+    cancelled.Cancel();
+    Check(ExpeditionPlanner.SolveAsync(expSnap, null, expCfg, ct: cancelled.Token).GetAwaiter().GetResult().Steps.Count == 0,
+        "Cancelled search does not fabricate a route");
+}
+Check(!new POE2Radar.Overlay.Config.ExpeditionSettings().Enabled &&
+    !new POE2Radar.Overlay.Config.ExpeditionSettings().HideNavPathsInExpedition, "Planner and navigation suppression are opt-in");
+
+Console.WriteLine("Exchange, Atlas, Monolith, vital, Battlefield, room, price, mod-filter and Expedition regression checks passed.");
