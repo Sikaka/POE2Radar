@@ -581,6 +581,19 @@ internal static class DashboardHtml
               <label class="sw"><input type="checkbox" data-exp="showWarningRemnants"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Hide A* nav lines in Grand Expeditions<small>keeps monolith reward values visible without path clutter</small></div>
               <label class="sw"><input type="checkbox" data-exp="hideNavPathsInExpedition"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Calculate path hotkey<small>triggers explosive search in-game while an Expedition is active</small></div>
+              <select class="numin" style="width:96px" data-exps="calculateHotkey">
+                <option value="None">None</option>
+                <option value="F1">F1</option><option value="F2">F2</option><option value="F3">F3</option><option value="F4">F4</option>
+                <option value="F5">F5</option><option value="F6">F6</option><option value="F7">F7</option><option value="F8">F8</option>
+                <option value="F9">F9</option><option value="F10">F10</option><option value="F11">F11</option><option value="F12">F12</option>
+                <option value="Insert">Insert</option><option value="Home">Home</option><option value="End">End</option>
+                <option value="PageUp">PageUp</option><option value="PageDown">PageDown</option><option value="Pause">Pause</option>
+                <option value="Numpad0">Numpad0</option><option value="Numpad1">Numpad1</option><option value="Numpad2">Numpad2</option>
+                <option value="Numpad3">Numpad3</option><option value="Numpad4">Numpad4</option><option value="Numpad5">Numpad5</option>
+                <option value="Numpad6">Numpad6</option><option value="Numpad7">Numpad7</option><option value="Numpad8">Numpad8</option>
+                <option value="Numpad9">Numpad9</option>
+              </select></div>
             <div class="row"><div class="rl">Explosives override<small>0 = auto-read from HUD</small></div>
               <input class="numin" type="number" step="1" min="0" max="40" data-expn="explosivesOverride"></div>
             <div class="row"><div class="rl">Radius override (grid)<small>0 = auto (30 + area %)</small></div>
@@ -1930,6 +1943,7 @@ function renderExpeditionControls(){
   $$('[data-exp]').forEach(el=>{ el.checked = !!expSettings[el.dataset.exp]; });
   $$('[data-expc]').forEach(el=>{ if(expSettings[el.dataset.expc]) el.value = expSettings[el.dataset.expc]; });
   $$('[data-expn]').forEach(el=>{ const v=expSettings[el.dataset.expn]; if(v!==undefined) el.value = v; });
+  $$('[data-exps]').forEach(el=>{ const v=expSettings[el.dataset.exps]; if(v!==undefined) el.value = v; });
 
   const present = new Set(expData.presentDangerKeys || []);
   const warns = new Set(expSettings.warnKeys || []);
@@ -2052,6 +2066,7 @@ function wireExpedition(){
   $$('[data-exp]').forEach(el=>el.addEventListener('change',()=>{ if(!expSettings)return; expSettings[el.dataset.exp]=el.checked; saveExpedition(); }));
   $$('[data-expc]').forEach(el=>el.addEventListener('change',()=>{ if(!expSettings)return; expSettings[el.dataset.expc]=el.value; saveExpedition(); }));
   $$('[data-expn]').forEach(el=>el.addEventListener('change',()=>{ if(!expSettings)return; expSettings[el.dataset.expn]=parseFloat(el.value)||0; saveExpedition(); }));
+  $$('[data-exps]').forEach(el=>el.addEventListener('change',()=>{ if(!expSettings)return; expSettings[el.dataset.exps]=el.value; saveExpedition(); }));
 }
 
 wireSettings(); wireHpBars(); wireTerrain(); wireGround(); wireHover(); wireStash(); wireMono(); wireExchange(); wireExpedition();

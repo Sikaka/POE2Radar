@@ -172,6 +172,7 @@ public sealed class RadarApp : IDisposable
     private readonly object _atlasLock = new();
     private readonly HashSet<nint> _atlasSel = new();   // selected node element addresses (from the dashboard)
     private DateTime _nextInspectAt = DateTime.MinValue; // F10 hotkey debounce (render thread)
+    private DateTime _nextExpKeyAt = DateTime.MinValue;  // Expedition calculate hotkey debounce (render thread)
     // F10 route workflow (manual, no memory-marker dependency): 1st F10 sets START tile, 2nd sets END tile
     // (and routes between them through the connection graph), 3rd resets. Stored by GRID coord so they
     // survive pan/zoom and the tiles going off-screen. Written by F10 (render thread), read by UpdateAtlas
@@ -2363,16 +2364,34 @@ public sealed class RadarApp : IDisposable
             OpenDashboard();
         }
 
+        // Customizable Expedition calculate hotkey (default F7): starts explosive path search while an
+        // undetonated Expedition encounter is present in the area. Consumes the key so F7 doesn't also
+        // clear nav paths during an Expedition (outside an Expedition, F7 still clears nav paths).
+        var expKeyConsumed = false;
+        var expVk = ExpeditionSettings.TryParseHotkeyVk(_settings.Expedition.CalculateHotkey);
+        if (expVk != 0 && _settings.Expedition.Enabled && _expSnap.HasEncounter && !_expSnap.Detonated
+            && (_gameHwnd == 0 || GetForegroundWindow() == _gameHwnd)
+            && Down(expVk))
+        {
+            expKeyConsumed = true;
+            if (DateTime.UtcNow >= _nextExpKeyAt)
+            {
+                _nextExpKeyAt = DateTime.UtcNow.AddMilliseconds(500);
+                Console.WriteLine($"\n[expedition] {_settings.Expedition.CalculateHotkey} — starting path calculation.");
+                _ = StartExpeditionSearch();
+            }
+        }
+
         // F6 adds the nearest not-yet-selected landmark to the path selection; F7 clears it.
         // Both debounced.
         if (DateTime.UtcNow >= _nextPathKeyAt)
         {
-            if (Down(AddNearestVk))
+            if (Down(AddNearestVk) && !(expKeyConsumed && expVk == AddNearestVk))
             {
                 AddNearestPathTarget();
                 _nextPathKeyAt = DateTime.UtcNow.AddMilliseconds(300);
             }
-            else if (Down(ClearPathsVk))
+            else if (Down(ClearPathsVk) && !(expKeyConsumed && expVk == ClearPathsVk))
             {
                 ClearPathTargets();
                 _nextPathKeyAt = DateTime.UtcNow.AddMilliseconds(300);

@@ -512,6 +512,31 @@ public sealed record ExpeditionSettings
     public bool ShowPathOnMap { get; set; } = true;
     public bool ShowWarningRemnants { get; set; } = true;
     public bool HideNavPathsInExpedition { get; set; }
+    /// <summary>Global hotkey to trigger Expedition explosive path calculation in-game ("None" disables it). Default: F7.</summary>
+    public string CalculateHotkey { get; set; } = "F7";
+
+    public static int TryParseHotkeyVk(string? key)
+    {
+        if (string.IsNullOrWhiteSpace(key)) return 0;
+        var k = key.Trim().ToUpperInvariant();
+        if (k is "NONE" or "OFF" or "DISABLED") return 0;
+        if (k.Length >= 2 && k[0] == 'F' && int.TryParse(k[1..], out var fn) && fn is >= 1 and <= 12)
+            return 0x6F + fn; // VK_F1 = 0x70 .. VK_F12 = 0x7B
+        if (k.StartsWith("NUMPAD", StringComparison.Ordinal) && int.TryParse(k[6..], out var np) && np is >= 0 and <= 9)
+            return 0x60 + np; // VK_NUMPAD0 = 0x60 .. VK_NUMPAD9 = 0x69
+        if (k.Length == 1 && ((k[0] >= '0' && k[0] <= '9') || (k[0] >= 'A' && k[0] <= 'Z')))
+            return k[0];
+        return k switch
+        {
+            "INSERT" => 0x2D,
+            "HOME" => 0x24,
+            "END" => 0x23,
+            "PAGEUP" => 0x21,
+            "PAGEDOWN" => 0x22,
+            "PAUSE" => 0x13,
+            _ => 0,
+        };
+    }
 
     public string PlannedCircleColor { get; set; } = "#B060FF";
     public string PlacedCircleColor { get; set; } = "#FF4444";

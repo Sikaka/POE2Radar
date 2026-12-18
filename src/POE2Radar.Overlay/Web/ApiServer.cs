@@ -1190,6 +1190,12 @@ public sealed class ApiServer : IDisposable
             e.ShowPathOnMap = Bool(root, "showPathOnMap", e.ShowPathOnMap);
             e.ShowWarningRemnants = Bool(root, "showWarningRemnants", e.ShowWarningRemnants);
             e.HideNavPathsInExpedition = Bool(root, "hideNavPathsInExpedition", e.HideNavPathsInExpedition);
+            if (root.TryGetProperty("calculateHotkey", out var hk) && hk.ValueKind == JsonValueKind.String)
+            {
+                var hs = (hk.GetString() ?? "").Trim();
+                if (hs.Equals("None", StringComparison.OrdinalIgnoreCase) || ExpeditionSettings.TryParseHotkeyVk(hs) != 0)
+                    e.CalculateHotkey = hs.Equals("None", StringComparison.OrdinalIgnoreCase) ? "None" : hs;
+            }
 
             e.PlannedCircleColor = Col(root, "plannedCircleColor", e.PlannedCircleColor);
             e.PlacedCircleColor  = Col(root, "placedCircleColor",  e.PlacedCircleColor);
