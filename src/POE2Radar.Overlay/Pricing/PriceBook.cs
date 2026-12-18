@@ -191,8 +191,10 @@ public sealed class PriceBook
     /// <summary>Convert an Exalted value to a short display string in the largest sensible unit.</summary>
     public string Format(double ex)
     {
-        if (ExPerDivine > 1 && ex >= ExPerDivine) return $"{ex / ExPerDivine:0.##} div";
-        return $"{ex:0.##} ex";
+        // Rounded for at-a-glance reading: div to 1 decimal, ex to the integer (one decimal only below 1 ex,
+        // so a cheap item reads "0.3 ex" rather than a misleading "0 ex").
+        if (ExPerDivine > 1 && ex >= ExPerDivine) return $"{ex / ExPerDivine:0.#} div";
+        return ex < 1 ? $"{ex:0.#} ex" : $"{Math.Round(ex, MidpointRounding.AwayFromZero):0} ex";
     }
 
     // ── fetch ────────────────────────────────────────────────────────────────

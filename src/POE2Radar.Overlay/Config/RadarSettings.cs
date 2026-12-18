@@ -222,6 +222,7 @@ public sealed class RadarSettings
 
     // ── Hover price: chip beside the game's item tooltip (inventory/stash/vendor); stacks show per-unit + total. ──
     public HoverPriceSettings HoverPrice { get; set; } = new();
+    public StashValueSettings StashValue { get; set; } = new();
 
     // ── Runeshape-monolith reward overlay: value-coloured map icon + N badge + nearby reward panel. ──
     public MonolithSettings Monoliths { get; set; } = new();
@@ -645,6 +646,23 @@ public sealed class HoverPriceSettings
     public bool Enabled { get; set; } = true;
     public bool ShowItemInspection { get; set; }
     public double HighlightMinEx { get; set; } = 10.0;   // emphasize the chip when the (stack) value ≥ this many Exalted
+}
+
+/// <summary>Stash/inventory valuation (port of the PoE1 "Get-Chaos-Value" plugin): while an item UI is open
+/// (stash tab, inventory, vendor…), price EVERY visible item at once — a value chip on each slot — and show a
+/// panel with the open stash tab's total, the inventory total, and the most valuable items, so what to sell
+/// reads at a glance. Uses the same price identity as the hover chip (uniques by art, the rest by name).</summary>
+public sealed class StashValueSettings
+{
+    public bool Enabled { get; set; } = true;
+    public bool ShowSlotLabels { get; set; } = true;   // value chip on each priced slot
+    public bool ShowPanel { get; set; } = true;        // the totals + top-items panel
+    public bool IncludeInventory { get; set; } = true; // also value the player inventory (right-hand panel)
+    public double MinLabelEx { get; set; } = 1.0;      // slot chips only for items (stack total) worth ≥ this
+    public double HighlightMinEx { get; set; } = 10.0; // gold emphasis at/above this many Exalted
+    public int TopCount { get; set; } = 10;            // rows in the most-valuable list
+    public bool PanelCollapsed { get; set; } = false;  // stash panel shrunk to its clickable title bar
+    public bool InventoryPanelCollapsed { get; set; } = false; // inventory panel shrunk to its title bar
 }
 
 /// <summary>

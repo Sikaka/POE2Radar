@@ -151,6 +151,12 @@ public sealed class RadarApp : IDisposable
     private const int HoverScanThrottleMs = 120;                 // ~8×/s (pruned visible-tree walk)
     private HoverPriceLabel? _hoverFrame;                        // render-thread scratch (this frame's bar, if any)
 
+    // ── Stash/inventory valuation (Get-Chaos-Value port): priced chip per visible item slot + a totals /
+    //    most-valuable panel. Built from the SAME world-rate visible-slot walk as the hover price (one walk
+    //    feeds both), published as one immutable bundle the render thread draws as-is (item UIs are static). ──
+    private sealed record StashValueRender(IReadOnlyList<SlotValueLabel> Labels, StashValuePanel? Panel, StashValuePanel? Inventory);
+    private volatile StashValueRender? _stashValue;               // null = no item UI open / nothing priced
+
     // ── Runeshape monoliths (priced offered rewards, read off the in-world device — works area-wide,
     //    before the panel is opened). World-space markers; published per area-hash for the zone-load guard. ──
     private readonly RuneMonolithCatalog _monoCatalog = RuneMonolithCatalog.Instance;
@@ -654,7 +660,7 @@ public sealed class RadarApp : IDisposable
         Console.WriteLine($"Hidden entities: {_hidden.Count} pattern(s); display rules: {_displayRules.Count}; known mods: {_modCatalog.Count}");
         _api = new ApiServer(() => _state, _settings, GetNavSelection, ToggleNavTarget, ClearNavSelection,
                              _hidden, _displayRules, _landmarkStore, CurrentTilePaths, () => _modCatalog.All, PricesJson, AtlasJson, SetAtlasSelection,
-                             SetAtlasHighlight, VersionJson, _settings.ApiPort, ExpeditionJson, HandleExpeditionAction);
+                             SetAtlasHighlight, VersionJson, _settings.ApiPort, ExpeditionJson, HandleExpeditionAction, StashJson);
         try { _api.Start(); Console.WriteLine($"API on http://localhost:{_settings.ApiPort} (dashboard at /)"); }
         catch (Exception ex) { Console.Error.WriteLine($"API server disabled: {ex.Message}"); }
         Console.WriteLine("Hotkeys: F6=add nearest path target  F7=clear path targets  "
@@ -675,6 +681,11 @@ public sealed class RadarApp : IDisposable
 
     /// <summary>API (/api/version): this build's version + the latest known on GitHub + a download URL.
     /// Lets the dashboard show an "update available" banner. Null-ish until the async check completes.</summary>
+    /// <summary>The latest stash-value bundle for <c>/stash</c> (null fields when no item panel is open).</summary>
+    private object StashJson() => _stashValue is { } sv
+        ? new { open = true, winW = _window.Width, winH = _window.Height, panel = sv.Panel, inventory = sv.Inventory, slots = (IReadOnlyList<SlotValueLabel>?)sv.Labels }
+        : new { open = false, winW = _window.Width, winH = _window.Height, panel = (StashValuePanel?)null, inventory = (StashValuePanel?)null, slots = (IReadOnlyList<SlotValueLabel>?)null };
+
     /// <summary>PriceBook status for the dashboard ground-item panel.</summary>
     private object PricesJson() => new
     {
@@ -974,20 +985,26 @@ public sealed class RadarApp : IDisposable
         _lootTags = specs.Count > 0 ? new LootTagRender(specs) : LootTagRender.Empty;
     }
 
-    /// <summary>Hover price: resolve the item under the cursor in any item UI (inventory/stash/vendor),
-    /// price it (uniques by art — works on unidentified ones — everything else by base name), and publish a
-    /// <see cref="HoverPriceSpec"/> the render thread anchors beside the game tooltip. Ignores the ground
-    /// value floors/toggles (hovering is explicit intent). Stacks carry per-unit + total. Throttled + gated
-    /// to PoE2 foreground; publishes null when nothing priceable is hovered. World thread.</summary>
+    /// <summary>Item-UI pricing, one pruned visible-tree walk per (throttled) scan feeding two features:
+    /// <list type="bullet">
+    /// <item><b>Hover price</b> — the innermost slot under the cursor, priced and published as a
+    /// <see cref="HoverPriceSpec"/> anchored to the slot (stacks carry per-unit + total).</item>
+    /// <item><b>Stash value</b> — EVERY visible slot priced at once: a chip per slot plus the open tab /
+    /// inventory totals and the most valuable items (<see cref="UpdateStashValue"/>).</item>
+    /// </list>
+    /// Uniques price by art (works unidentified), the rest by base name. Gated to PoE2 foreground. World thread.</summary>
     private void UpdateHoverPrice(nint inGameState)
     {
-        var cfg = _settings.HoverPrice;
+        var hcfg = _settings.HoverPrice;
+        var scfg = _settings.StashValue;
         var rareCfg = _settings.RareScoring;
         if (rareCfg.Enabled) _ = Pricing.RareItemScorer.PrepareAsync();
-        var priceEnabled = cfg.Enabled && _priceBook.IsLoaded;
-        if (!priceEnabled && !cfg.ShowItemInspection && !rareCfg.Enabled)
+        var priceEnabled = hcfg.Enabled && _priceBook.IsLoaded;
+        var stashEnabled = scfg.Enabled && _priceBook.IsLoaded;
+        if (!priceEnabled && !stashEnabled && !hcfg.ShowItemInspection && !rareCfg.Enabled)
         {
             if (_hoverPrice != null) _hoverPrice = null;
+            if (_stashValue != null) _stashValue = null;
             return;
         }
         var now = DateTime.UtcNow;
@@ -995,20 +1012,24 @@ public sealed class RadarApp : IDisposable
         _nextHoverScanUtc = now.AddMilliseconds(HoverScanThrottleMs);
 
         // Cursor in overlay-client pixels (same space as TryUiElementRect); only while PoE2 is foreground.
-        if (GetForegroundWindow() != _gameHwnd || !OverlayNative.GetCursorPos(out var pt)) { _hoverPrice = null; return; }
+        // POE2RADAR_STASH_UNFOCUSED=1 (dev only): keep scanning while PoE2 isn't focused, to inspect /stash.
+        if ((GetForegroundWindow() != _gameHwnd && !StashScanUnfocused) || !OverlayNative.GetCursorPos(out var pt)) { _hoverPrice = null; _stashValue = null; return; }
         var (cx, cy) = ScreenToClientPoint(pt);
-        var hov = _live.ReadHoveredItem(inGameState, _window.Width, _window.Height, cx, cy);
-        if (hov is not { } h) { _hoverPrice = null; return; }
+        var slots = _live.ReadVisibleItemSlots(inGameState, _window.Width, _window.Height);
 
-        // Uniques key off art (each has its own icon, and an unID unique's name is hidden); the rest off name.
-        var isUnique = h.Rarity == Poe2Live.Rarity.Unique;
-        var pr = !priceEnabled ? null : isUnique ? _priceBook.TryByArt(h.Art, h.Name)
-                          : (h.Name is { Length: > 0 } nm ? _priceBook.TryByName(nm) : null);
+        _stashValue = stashEnabled ? BuildStashValue(slots, scfg) : null;
+
+        if ((!priceEnabled && !hcfg.ShowItemInspection && !rareCfg.Enabled) || Poe2Live.PickHovered(slots, cx, cy) is not { } h)
+        {
+            _hoverPrice = null;
+            return;
+        }
+        var pr = !priceEnabled ? null : PriceSlot(h.Rarity, h.Art, h.Name);
         var details = new List<string>(3);
         var scoreRare = rareCfg.Enabled && (h.Rarity is Poe2Live.Rarity.Magic or Poe2Live.Rarity.Rare);
-        if ((cfg.ShowItemInspection || scoreRare) && h.Stack <= 1 && _live.InspectItem(h.Item, h.Identified) is { } inspection)
+        if ((hcfg.ShowItemInspection || scoreRare) && h.Stack <= 1 && _live.InspectItem(h.Item, h.Identified) is { } inspection)
         {
-            if (cfg.ShowItemInspection)
+            if (hcfg.ShowItemInspection)
             {
                 if (inspection.ItemLevel is { } level) details.Add($"ilvl {level}");
                 if (inspection.SocketCount is { } sockets) details.Add($"{sockets} socket{(sockets == 1 ? "" : "s")}");
@@ -1053,10 +1074,110 @@ public sealed class RadarApp : IDisposable
         // Same low-listing "?" confidence flag as the ground overlay (shared MinQuantity threshold).
         var thin = p.LowConfidence(_settings.GroundItems.MinQuantity);
         if (thin) text += " ?";
-        var highlight = p.Exalted * stack >= cfg.HighlightMinEx && !thin;
+        var highlight = p.Exalted * stack >= hcfg.HighlightMinEx && !thin;
 
         _hoverPrice = new HoverPriceRender(new HoverPriceSpec(
             h.BoxX, h.BoxY, h.BoxW, h.BoxH, text, sub, highlight, ValueTierColor(p.Exalted * stack, thin)));
+    }
+
+    /// <summary>Price identity → PriceBook entry: uniques key off art (each has its own icon, and an unID
+    /// unique's name is hidden); everything else off the base-type name.</summary>
+    private Pricing.PriceResult? PriceSlot(Poe2Live.Rarity rarity, string? art, string? name)
+        => rarity == Poe2Live.Rarity.Unique
+            ? _priceBook.TryByArt(art, name)
+            : (name is { Length: > 0 } nm ? _priceBook.TryByName(nm) : null);
+
+    /// <summary>Is a visible slot part of the always-on HUD (the flask/charm belt at the bottom of the
+    /// screen) rather than an item panel? Those are excluded from the stash/inventory valuation.</summary>
+    private bool IsHudSlot(in Poe2Live.VisibleItemSlot s) => s.Y > _window.Height * StashHudTopFrac;
+    private const float StashHudTopFrac = 0.88f;
+    private static readonly bool StashScanUnfocused = Environment.GetEnvironmentVariable("POE2RADAR_STASH_UNFOCUSED") == "1";   // flask belt sits at ~0.90–0.98 of window height
+
+    /// <summary>Stash value (port of PoE1 "Get-Chaos-Value"): price every visible item-panel slot, split
+    /// into the LEFT-hand panel (the open stash tab — or vendor/other item window) and the RIGHT-hand player
+    /// inventory grid by slot centre, and build the per-slot chips plus two SEPARATE summaries: the stash
+    /// panel (tab total + most valuable stash items, pinned right of the stash window) and a compact
+    /// inventory box (pinned beside the inventory gold display). Null when no item panel is open.</summary>
+    private StashValueRender? BuildStashValue(List<Poe2Live.VisibleItemSlot> slots, StashValueSettings cfg)
+    {
+        var labels = new List<SlotValueLabel>();
+        var rows = new List<(double Ex, StashTopRow Row)>();      // stash items
+        var invRows = new List<(double Ex, StashTopRow Row)>();   // inventory items
+        double stashEx = 0, invEx = 0;
+        int stashN = 0, stashPriced = 0, invN = 0, invPriced = 0;
+        float sy0 = float.MaxValue;
+        nint stashEl = 0, invGrid = 0;
+        var half = _window.Width * 0.5f;
+
+        foreach (var s in slots)
+        {
+            if (IsHudSlot(s)) continue;
+            var inStash = s.X + s.W * 0.5f < half;
+            // Right-hand panel: only the inventory GRID counts — equipped gear sockets (helmet, rings…) are
+            // one-slot parents and aren't "for sale". Validated live: grid parent held 37 items, gear 1 each.
+            if (!inStash && (!cfg.IncludeInventory || !s.InGrid)) continue;
+            if (inStash) { stashN++; sy0 = MathF.Min(sy0, s.Y); if (stashEl == 0) stashEl = s.El; }
+            else { invN++; if (invGrid == 0) invGrid = s.Parent; }
+
+            if (PriceSlot(s.Rarity, s.Art, s.Name) is not { } p || p.Exalted <= 0) continue;
+            var stack = s.Stack > 1 ? s.Stack : 1;
+            var ex = p.Exalted * stack;
+            if (inStash) { stashEx += ex; stashPriced++; } else { invEx += ex; invPriced++; }
+
+            var tier = ex >= cfg.HighlightMinEx ? 2 : ex >= cfg.HighlightMinEx * 0.25 ? 1 : 0;
+            var value = _priceBook.Format(ex);
+            if (p.LowConfidence(_settings.GroundItems.MinQuantity)) value += "?";
+            if (cfg.ShowSlotLabels && ex >= cfg.MinLabelEx)
+                labels.Add(new SlotValueLabel(s.X, s.Y, s.W, s.H, value, tier));
+            var name = s.Rarity == Poe2Live.Rarity.Unique && p.Name is { Length: > 0 } pn ? pn : (s.Name ?? p.Name ?? s.Art ?? "?");
+            (inStash ? rows : invRows).Add((ex, new StashTopRow(name, value, stack, inStash, tier)));
+        }
+        if (stashN == 0 && invN == 0) return null;
+
+        var topN = Math.Clamp(cfg.TopCount, 1, 30);
+        List<StashTopRow> Top(List<(double Ex, StashTopRow Row)> r) => r.OrderByDescending(x => x.Ex).Take(topN).Select(x => x.Row).ToList();
+
+        StashValuePanel? panel = null;
+        if (cfg.ShowPanel && stashN > 0)
+        {
+            // Anchor to the STASH WINDOW's right edge (outermost left-half ancestor of a stash slot), not the
+            // item bounding box — a sparse tab (3 tablets in column 1) would otherwise put the panel on the grid.
+            var ax = _live.TryOuterPanelRect(stashEl, _window.Width, _window.Height, 0f, half, out var px, out _, out var pw, out _)
+                ? px + pw + 6f : 0f;
+            panel = new StashValuePanel("Tab value", _priceBook.Format(stashEx), stashPriced, stashN, Top(rows),
+                ax, sy0, BottomRight: false, cfg.PanelCollapsed, "stash-collapse");
+        }
+
+        StashValuePanel? inv = null;
+        if (cfg.ShowPanel && invN > 0)
+        {
+            var (ix, iy) = InventoryBoxAnchor(invGrid);
+            inv = new StashValuePanel("Inventory", _priceBook.Format(invEx), invPriced, invN, Top(invRows),
+                ix, iy, BottomRight: true, cfg.InventoryPanelCollapsed, "inv-collapse");
+        }
+        return new StashValueRender(labels, panel, inv);
+    }
+
+    // Inventory box anchor cache: the gold-display lookup walks the inventory window subtree, so re-resolve
+    // only when the grid element changes or every couple of seconds (the inventory doesn't move).
+    private nint _invAnchorGrid;
+    private DateTime _invAnchorAt;
+    private (float X, float Y) _invAnchor;
+
+    /// <summary>Where the inventory value panel goes: its BOTTOM-RIGHT corner just left of the inventory gold
+    /// row (coin + amount, found by <see cref="Poe2Live.TryFindInventoryGoldRect"/>), bottom-aligned with it, so
+    /// the panel grows up and to the left; else left of the grid's bottom-left corner.</summary>
+    private (float X, float Y) InventoryBoxAnchor(nint grid)
+    {
+        var now = DateTime.UtcNow;
+        if (grid == _invAnchorGrid && now - _invAnchorAt < TimeSpan.FromSeconds(2)) return _invAnchor;
+        _invAnchorGrid = grid; _invAnchorAt = now;
+        if (_live.TryFindInventoryGoldRect(grid, _window.Width, _window.Height, out var x, out var y, out _, out var h))
+            _invAnchor = (x - 8f, y + h);
+        else if (_live.TryUiElementRect(grid, _window.Width, _window.Height, out var gx, out var gy, out _, out var gh))
+            _invAnchor = (gx - 8f, gy + gh);
+        else _invAnchor = (0f, 0f);
+        return _invAnchor;
     }
 
     /// <summary>Strip a leading "&lt;count&gt;x " from a stack tag ("5x Chaos Orb" → "Chaos Orb") so the name
@@ -1351,6 +1472,10 @@ public sealed class RadarApp : IDisposable
             // a stale element just fails the rect read and drops out).
             LootTags: _lootTagFrame.Count > 0 ? _lootTagFrame : null,
             HoverPrice: _hoverFrame,
+            // Stash/inventory valuation (screen-space; world-rate slot rects — item panels don't move).
+            SlotValues: inGame && _stashValue is { } sv ? sv.Labels : null,
+            StashPanel: inGame && _stashValue is { } sp2 ? sp2.Panel : null,
+            InventoryPanel: inGame && _stashValue is { } sp3 ? sp3.Inventory : null,
             // Runeshape monoliths: value-coloured map markers + nearby reward panel (world-space).
             Monoliths: monoliths,
             ShowMonolithPanel: _settings.Monoliths.ShowPanel,
@@ -1640,6 +1765,18 @@ public sealed class RadarApp : IDisposable
         {
             _settings.Monoliths.PanelCollapsed = !_settings.Monoliths.PanelCollapsed;
             _settings.Save();   // persist so the panel stays as the user left it across restarts
+        }
+        else if (action == "stash-collapse")
+        {
+            _settings.StashValue.PanelCollapsed = !_settings.StashValue.PanelCollapsed;
+            _settings.Save();
+            _nextHoverScanUtc = DateTime.MinValue;   // rebuild the panel bundle now so the toggle shows at once
+        }
+        else if (action == "inv-collapse")
+        {
+            _settings.StashValue.InventoryPanelCollapsed = !_settings.StashValue.InventoryPanelCollapsed;
+            _settings.Save();
+            _nextHoverScanUtc = DateTime.MinValue;
         }
         else if (action == "exchange-collapse")
         {

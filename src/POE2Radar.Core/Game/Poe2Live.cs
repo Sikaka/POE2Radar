@@ -1549,53 +1549,202 @@ public sealed partial class Poe2Live
     public readonly record struct HoveredItem(nint Item, Rarity Rarity, string? Art, bool Identified,
         string? Name, int Stack, float BoxX, float BoxY, float BoxW, float BoxH);
 
-    /// <summary>Read the item currently under the cursor in an item UI (inventory/stash/vendor/reward): the
-    /// innermost VISIBLE UiElement whose screen rect holds the cursor and that carries an item entity at
-    /// <see cref="Poe2.Ritual.TileSlotItem"/>. Reads its
-    /// identity (<see cref="ReadIdentityFromItem"/>) + stack count and returns the slot's screen rect for the
-    /// overlay to anchor a price chip to. Returns null when nothing item-like is hovered. One pruned visible-
-    /// tree walk (invisible subtrees skipped; per element just item-slot reads, rects only for item slots) —
-    /// meant to run THROTTLED on the world thread. <paramref name="curX"/>/<paramref name="curY"/> are
-    /// overlay-client pixels (TryUiElementRect space).</summary>
-    public HoveredItem? ReadHoveredItem(nint inGameState, float winW, float winH, float curX, float curY, int maxNodes = 40000)
+    /// <summary>One visible item slot in an item UI (stash tab, inventory, vendor…): the slot UiElement, its
+    /// parent element (slots sharing a parent form one grid — used to group a stash tab vs the inventory),
+    /// the item entity, its price identity + stack, and the slot's screen rect (overlay-client pixels).</summary>
+    /// <see cref="InGrid"/> = the parent element is a multi-cell container (≥ 3× the slot's area: the inventory
+    /// grid, a normal stash tab) rather than a one-slot socket (equipped gear, currency-tab cells, flask belt).
+    public readonly record struct VisibleItemSlot(nint El, nint Parent, nint Item, Rarity Rarity, string? Art,
+        bool Identified, string? Name, int Stack, float X, float Y, float W, float H, bool InGrid = false);
+
+    // Item identity is immutable for an item entity's life, so cache it per item address across scans —
+    // VALIDATED by the entity's RenderItem component address, which is re-resolved every scan anyway (it is
+    // the "is this really an item" test). The game frees and re-allocates item entities when tabs switch or
+    // items move, so a bare address key goes stale: a recycled address (another item, or even a UI object
+    // reached via some element's item-slot field) would inherit the old item's name/price and get a chip in
+    // the wrong place. Entries not seen in the latest scan are dropped. Stack count is never cached (it changes).
+    private readonly Dictionary<nint, (nint RenderItem, (Rarity, string?, bool, string?) Id)> _slotIdentity = new();
+
+    /// <summary>EVERY visible item slot in the UI (one pruned visible-tree walk — same as
+    /// <see cref="ReadHoveredItem"/>, which is now just a cursor pick over this list). A slot is a visible
+    /// element whose <see cref="Poe2.Ritual.TileSlotItem"/> points at an item entity with a RenderItem
+    /// component and has a valid rect. When one item is reachable from several elements (a slot nested in a
+    /// wrapper), the SMALLEST rect wins. Meant to run THROTTLED on the world thread (identity cached per item;
+    /// stack read fresh).</summary>
+    public List<VisibleItemSlot> ReadVisibleItemSlots(nint inGameState, float winW, float winH, int maxNodes = 40000, bool clipToViewport = true)
     {
+        var result = new List<VisibleItemSlot>();
         var uiRoot = Ptr(inGameState + Poe2.InGameState.UiRoot);
-        if (uiRoot == 0) return null;
+        if (uiRoot == 0) return result;
         const uint visBit = 1u << Poe2.UiElement.FlagVisibleBit;
 
-        nint bestEl = 0, bestItem = 0; var bestArea = float.MaxValue;
-
-        var queue = new Queue<nint>(); queue.Enqueue(uiRoot);
+        var best = new Dictionary<nint, (nint El, nint Parent, nint RenderItem, float X, float Y, float W, float H)>();
+        var queue = new Queue<(nint El, nint Parent)>(); queue.Enqueue((uiRoot, 0));
         var visited = new HashSet<nint>();
         while (queue.Count > 0 && visited.Count < maxNodes)
         {
-            var el = queue.Dequeue();
+            var (el, parent) = queue.Dequeue();
             if (el == 0 || !visited.Add(el)) continue;
             var visible = _reader.TryReadStruct<uint>(el + Poe2.UiElement.Flags, out var flags) && (flags & visBit) != 0;
-            if (!visible && el != uiRoot) continue;   // prune invisible subtree
+            if (!visible && el != uiRoot) continue;   // prune invisible subtree (other stash tabs, closed panels)
             if (ChildSpan(el, out var f, out var nn))
-                for (long k = 0; k < nn; k++) queue.Enqueue(Ptr(f + (nint)(k * 8)));
+                for (long k = 0; k < nn; k++) queue.Enqueue((Ptr(f + (nint)(k * 8)), el));
             if (el == uiRoot) continue;
 
-            // Item slot? (+0x4F8 → item entity, validated by a RenderItem component.) Keep the SMALLEST
-            // cursor-containing slot (the innermost — grids nest the slot inside panel elements).
             var it = TileItem(el);
-            if (it != 0
-                && TryUiElementRect(el, winW, winH, out var rx, out var ry, out var rw, out var rh)
-                && curX >= rx && curX <= rx + rw && curY >= ry && curY <= ry + rh)
-            {
-                var area = rw * rh;
-                if (area < bestArea) { bestArea = area; bestEl = el; bestItem = it; }
-            }
+            if (it == 0) continue;
+            var renderItem = ResolveComponent(it, "RenderItem");   // ALWAYS — never trust a cached address alone
+            if (renderItem == 0) continue;
+            if (!TryUiElementRect(el, winW, winH, out var rx, out var ry, out var rw, out var rh)) continue;
+            if (!best.TryGetValue(it, out var cur) || rw * rh < cur.W * cur.H)
+                best[it] = (el, parent, renderItem, rx, ry, rw, rh);
         }
 
-        if (bestItem == 0) return null;
-        var (rarity, art, identified, name) = ReadIdentityFromItem(bestItem);
-        var stackComp = ResolveComponent(bestItem, "Stack");
-        var stack = 0; if (stackComp != 0) _reader.TryReadStruct<int>(stackComp + Poe2.StackComponent.Count, out stack);
+        var parentArea = new Dictionary<nint, float>();
+        var ancRect = new Dictionary<nint, (bool Ok, float X, float Y, float W, float H)>();
+        foreach (var (item, b) in best)
+        {
+            // Scrolled-out rows keep their visible bit (a scrolling stash tab had rows at y = -950), so drop a
+            // slot whose centre is off-window or outside any enclosing element big enough to be a viewport.
+            if (clipToViewport && !SlotOnScreen(b.El, b.X + b.W * 0.5f, b.Y + b.H * 0.5f, b.W * b.H, uiRoot, winW, winH, ancRect)) continue;
+            if (!parentArea.TryGetValue(b.Parent, out var pa))
+                parentArea[b.Parent] = pa = TryUiElementRect(b.Parent, winW, winH, out _, out _, out var pw, out var ph) ? pw * ph : 0f;
+            var inGrid = pa >= 3f * b.W * b.H;
+            (Rarity, string?, bool, string?) id;
+            if (_slotIdentity.TryGetValue(item, out var cached) && cached.RenderItem == b.RenderItem) id = cached.Id;
+            else _slotIdentity[item] = (b.RenderItem, id = ReadIdentityFromItem(item));
+            var stackComp = ResolveComponent(item, "Stack");
+            var stack = 0; if (stackComp != 0) _reader.TryReadStruct<int>(stackComp + Poe2.StackComponent.Count, out stack);
+            var (rarity, art, identified, name) = id;
+            result.Add(new VisibleItemSlot(b.El, b.Parent, item, rarity, art, identified, name, stack, b.X, b.Y, b.W, b.H, inGrid));
+        }
+        if (_slotIdentity.Count > best.Count)
+            foreach (var k in _slotIdentity.Keys.ToList()) if (!best.ContainsKey(k)) _slotIdentity.Remove(k);
+        return result;
+    }
 
-        TryUiElementRect(bestEl, winW, winH, out var bx, out var by, out var bw, out var bh);
-        return new HoveredItem(bestItem, rarity, art, identified, name, stack, bx, by, bw, bh);
+    /// <summary>The outermost ancestor of <paramref name="el"/> (Parent +0xB8 chain) whose rect resolves and
+    /// lies within the horizontal band [<paramref name="minX"/>, <paramref name="maxX"/>] — e.g. the whole stash
+    /// window for a stash slot (band = left half). Its right edge is a stable anchor that doesn't depend on
+    /// where items happen to sit in the tab. False when no ancestor resolves.</summary>
+    public bool TryOuterPanelRect(nint el, float winW, float winH, float minX, float maxX,
+        out float x, out float y, out float w, out float h)
+    {
+        x = y = w = h = 0f; var found = false;
+        var a = Ptr(el + Poe2.UiElement.Parent);
+        for (var depth = 0; a != 0 && depth < 32; depth++)
+        {
+            if (TryUiElementRect(a, winW, winH, out var ax, out var ay, out var aw, out var ah)
+                && ax >= minX - 1f && ax + aw <= maxX + 1f && ay >= -1f && ay + ah <= winH + 1f && aw * ah > w * h)
+            { x = ax; y = ay; w = aw; h = ah; found = true; }
+            a = Ptr(a + Poe2.UiElement.Parent);
+        }
+        return found;
+    }
+
+    /// <summary>Find the inventory GOLD display for anchoring: under the inventory window (the outermost
+    /// right-half ancestor of the inventory grid element <paramref name="gridEl"/>), the visible text element
+    /// that is a bare number ("1,348,024") sitting BELOW the grid, in its left half — nearest the grid's
+    /// bottom-left wins. Returns the gold ROW's rect (amount + coin icon). Bounded subtree walk; call
+    /// throttled/cached.</summary>
+    public bool TryFindInventoryGoldRect(nint gridEl, float winW, float winH,
+        out float x, out float y, out float w, out float h)
+    {
+        x = y = w = h = 0f;
+        if (!TryUiElementRect(gridEl, winW, winH, out var gx, out var gy, out var gw, out var gh)) return false;
+        // The inventory window = outermost right-half ancestor of the grid (same rule as TryOuterPanelRect).
+        nint root = 0; float bestArea = 0f;
+        var a = Ptr(gridEl + Poe2.UiElement.Parent);
+        for (var depth = 0; a != 0 && depth < 32; depth++)
+        {
+            if (TryUiElementRect(a, winW, winH, out var ax, out _, out var aw, out var ah)
+                && ax >= winW * 0.5f - 1f && ax + aw <= winW + 1f && aw * ah > bestArea) { bestArea = aw * ah; root = a; }
+            a = Ptr(a + Poe2.UiElement.Parent);
+        }
+        if (root == 0) return false;
+
+        const uint visBit = 1u << Poe2.UiElement.FlagVisibleBit;
+        var gridBottom = gy + gh; var bestScore = float.MaxValue; var found = false;
+        var queue = new Queue<nint>(); queue.Enqueue(root);
+        var visited = new HashSet<nint>();
+        while (queue.Count > 0 && visited.Count < 6000)
+        {
+            var el = queue.Dequeue();
+            if (el == 0 || !visited.Add(el)) continue;
+            if (!_reader.TryReadStruct<uint>(el + Poe2.UiElement.Flags, out var fl) || (fl & visBit) == 0) continue;
+            if (ChildSpan(el, out var f, out var n))
+                for (long k = 0; k < n; k++) queue.Enqueue(Ptr(f + (nint)(k * 8)));
+            var t = ReadStdWString(el + Poe2.UiElement.Text).Trim();
+            if (t.Length is < 1 or > 16 || !IsGroupedNumber(t)) continue;
+            if (!TryUiElementRect(el, winW, winH, out var tx, out var ty, out var tw, out var th)) continue;
+            if (ty < gridBottom - 2f || tx > gx + gw * 0.5f) continue;     // below the grid, left half only
+            var score = (ty - gridBottom) + MathF.Abs(tx - gx);
+            if (score >= bestScore) continue;
+            bestScore = score; x = tx; y = ty; w = tw; h = th; found = true;
+            // Widen to the gold ROW (coin icon + amount): the text's parent, when it's a small container
+            // (✓ live: parent (1693,1156 142x36) holds the 54x54 coin + the 77x29 amount).
+            var row = Ptr(el + Poe2.UiElement.Parent);
+            if (TryUiElementRect(row, winW, winH, out var px, out var py, out var pw, out var ph) && pw <= 400f && ph <= 100f)
+            {
+                float x0 = MathF.Min(x, px), y0 = MathF.Min(y, py), x1 = MathF.Max(x + w, px + pw), y1 = MathF.Max(y + h, py + ph);
+                x = x0; y = y0; w = x1 - x0; h = y1 - y0;
+            }
+        }
+        return found;
+    }
+
+    /// <summary>"1,348,024" / "980" — digits with optional thousands separators, nothing else.</summary>
+    private static bool IsGroupedNumber(string t)
+    {
+        var digits = 0;
+        foreach (var c in t)
+        {
+            if (c is >= '0' and <= '9') { digits++; continue; }
+            if (c is ',' or '.' or '\u00A0' or ' ') continue;
+            return false;
+        }
+        return digits > 0;
+    }
+
+    /// <summary>Is a slot's centre (<paramref name="cx"/>,<paramref name="cy"/>) actually on screen: inside the
+    /// window AND inside every ancestor (Parent +0xB8 chain, up to the UI root) whose rect resolves and is at
+    /// clearly larger than the slot (≥ 1.5× its area) — a scroll viewport is smaller than its scrolled content,
+    /// so rows scrolled out of it fail. Same-size ancestors (the slot's own cell) must NOT vote: a cell carries
+    /// a PositionModifier that compensates its child's offset (currency tab: cell mod −3276, slot rel +3276), so
+    /// the cell's own rect computes off-screen while the slot is on screen. Tiny anchors never clip either. Rects are cached
+    /// per scan in <paramref name="cache"/>.</summary>
+    private bool SlotOnScreen(nint el, float cx, float cy, float slotArea, nint uiRoot, float winW, float winH,
+        Dictionary<nint, (bool Ok, float X, float Y, float W, float H)> cache)
+    {
+        if (cx < 0 || cy < 0 || cx > winW || cy > winH) return false;
+        var a = Ptr(el + Poe2.UiElement.Parent);
+        for (var depth = 0; a != 0 && a != uiRoot && depth < 32; depth++)
+        {
+            if (!cache.TryGetValue(a, out var r))
+            {
+                var ok = TryUiElementRect(a, winW, winH, out var x, out var y, out var w, out var h);
+                cache[a] = r = (ok, x, y, w, h);
+            }
+            if (r.Ok && r.W * r.H >= slotArea * 1.5f
+                && (cx < r.X - 1f || cx > r.X + r.W + 1f || cy < r.Y - 1f || cy > r.Y + r.H + 1f))
+                return false;
+            a = Ptr(a + Poe2.UiElement.Parent);
+        }
+        return true;
+    }
+
+    /// <summary>The innermost slot of <paramref name="slots"/> that contains the cursor, as a
+    /// <see cref="HoveredItem"/> (null when the cursor is over no item).</summary>
+    public HoveredItem? ReadHoveredItem(nint inGameState, float winW, float winH, float curX, float curY, int maxNodes = 40000)
+        => PickHovered(ReadVisibleItemSlots(inGameState, winW, winH, maxNodes), curX, curY);
+
+    public static HoveredItem? PickHovered(List<VisibleItemSlot> slots, float curX, float curY)
+    {
+        VisibleItemSlot? hit = null; var bestArea = float.MaxValue;
+        foreach (var s in slots)
+            if (curX >= s.X && curX <= s.X + s.W && curY >= s.Y && curY <= s.Y + s.H && s.W * s.H < bestArea)
+            { bestArea = s.W * s.H; hit = s; }
+        return hit is { } h ? new HoveredItem(h.Item, h.Rarity, h.Art, h.Identified, h.Name, h.Stack, h.X, h.Y, h.W, h.H) : null;
     }
 
     /// <summary>The world Entity currently under the cursor (monsters/NPCs/doodads/ground items included), or

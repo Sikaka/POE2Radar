@@ -68,6 +68,7 @@ public sealed class OverlayRenderer : IDisposable
     private ID2D1SolidColorBrush? _bPath;  // recolored per route via SetColor
     private ID2D1SolidColorBrush? _bStyle; // scratch brush for config-driven icons / HP bars (recolored per draw)
     private IDWriteTextFormat? _tf;
+    private IDWriteTextFormat? _tfSlot;  // compact bold face for per-slot stash value chips
     private bool _ready;
 
     public OverlayRenderer(OverlayWindow window) { _window = window; }
@@ -84,6 +85,9 @@ public sealed class OverlayRenderer : IDisposable
         _bPath     = rt.CreateSolidColorBrush(PathPalette[0]);
         _bStyle    = rt.CreateSolidColorBrush(ColText);
         _tf = _window.DWriteFactory.CreateTextFormat("Consolas", null, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 12f, "en-us");
+        _tfSlot = _window.DWriteFactory.CreateTextFormat("Consolas", null, FontWeight.Bold, FontStyle.Normal, FontStretch.Normal, 11f, "en-us");
+        _tfSlot.TextAlignment = TextAlignment.Center;
+        _tfSlot.WordWrapping = WordWrapping.NoWrap;
         _atlasIcons = new AtlasIconCache();   // decode embedded atlas content PNGs once (#5)
         _ready = true;
     }
@@ -135,6 +139,9 @@ public sealed class OverlayRenderer : IDisposable
                 DrawRitualRewards(rt, ctx);            // value chips on the ritual tribute-shop tiles (screen-space)
                 DrawLootTags(rt, ctx);                 // value chips on the game's own loot tags (screen-space)
                 DrawItemHighlights(rt, ctx);
+                DrawSlotValues(rt, ctx);               // value chip on every priced stash/inventory slot (screen-space)
+                DrawValuePanel(rt, ctx, ctx.StashPanel);     // open-tab total + most valuable (right of the stash)
+                DrawValuePanel(rt, ctx, ctx.InventoryPanel); // inventory total + most valuable (left of the gold row)
                 DrawHoverPrice(rt, ctx);               // price chip beside the hovered item's tooltip (screen-space)
                 DrawMonolithPanel(rt, ctx);            // nearby-monolith reward list (screen-space)
                 DrawCurrencyExchange(rt, ctx);         // currency-exchange order-book depth panel (top-right, screen-space)
@@ -726,6 +733,82 @@ public sealed class OverlayRenderer : IDisposable
             var box = new Vortice.RawRectF(slot.X + 2, slot.Y + 2, slot.X + 2 + badgeW, slot.Y + 18);
             rt.FillRectangle(box, _bPanel!);
             rt.DrawText(slot.Badge, _tf!, new Rect(box.Left + 2, box.Top, box.Right, box.Bottom), _bStyle, DrawTextOptions.Clip);
+        }
+    }
+
+    // Stash value tiers: 0 = plain, 1 = notable (≥ ¼ of the highlight threshold), 2 = highlight (gold).
+    private static readonly Color4 ColSlotChip  = new(0.05f, 0.05f, 0.07f, 0.78f);
+    private static readonly Color4 ColSlotTier1 = new(0.55f, 0.85f, 1.00f, 1.0f);   // light blue
+    private static Color4 SlotTierColor(int tier) => tier >= 2 ? ColItemHi : tier == 1 ? ColSlotTier1 : ColItemText;
+
+    /// <summary>Stash value chips: the item's (stack) value along the bottom edge of each priced slot, tier-
+    /// coloured, gold border on highlight-tier slots. Chip is at least the slot's width and centred on it (a
+    /// narrow quad-tab slot lets the text overhang slightly rather than clip).</summary>
+    private void DrawSlotValues(ID2D1RenderTarget rt, RenderContext ctx)
+    {
+        if (ctx.SlotValues is not { Count: > 0 } labels) return;
+        const float chipH = 14f, charW = 6.8f;
+        foreach (var l in labels)
+        {
+            var col = SlotTierColor(l.Tier);
+            if (l.Tier >= 2)
+            {
+                _bStyle!.Color = col;
+                rt.DrawRectangle(new Vortice.RawRectF(l.X + 1f, l.Y + 1f, l.X + l.W - 1f, l.Y + l.H - 1f), _bStyle, 2f);
+            }
+            var w = MathF.Max(l.W - 2f, l.Value.Length * charW + 4f);
+            var x = l.X + l.W * 0.5f - w * 0.5f;
+            var y = l.Y + l.H - chipH - 1f;
+            _bStyle!.Color = ColSlotChip;
+            rt.FillRectangle(new Vortice.RawRectF(x, y, x + w, y + chipH), _bStyle);
+            _bStyle.Color = col;
+            // Vortice Rect is (x, y, WIDTH, HEIGHT). The left-aligned callers elsewhere pass right/bottom edges,
+            // which is harmless for them; this format is CENTRED, so a too-wide box would push the text right.
+            rt.DrawText(l.Value, _tfSlot!, new Rect(x, y, w, chipH), _bStyle, DrawTextOptions.Clip);
+        }
+    }
+
+    /// <summary>A value panel (stash tab or inventory): "Label  total", items priced, then the most valuable
+    /// items. Stash: top-left at the anchor (right of the stash window). Inventory: bottom-right at the anchor
+    /// (left of the gold row), growing upward. Clicking the title bar toggles collapsed (<c>p.Action</c>).</summary>
+    private void DrawValuePanel(ID2D1RenderTarget rt, RenderContext ctx, StashValuePanel? panel)
+    {
+        if (panel is not { } p) return;
+        const float w = 270f, pad = 7f, lineH = 15f, titleH = 18f;
+        var h = p.Collapsed ? pad * 2f + titleH
+                            : pad * 2f + titleH + lineH + 4f + lineH * Math.Max(1, p.Top.Count);
+        float x, y;
+        if (p.AnchorX <= 0f && p.AnchorY <= 0f) { x = ctx.WindowWidth - w - 10f; y = 90f; }
+        else if (p.BottomRight) { x = p.AnchorX - w; y = p.AnchorY - h; }
+        else { x = p.AnchorX; y = p.AnchorY; }
+        x = Math.Clamp(x, 4f, ctx.WindowWidth - w - 4f);
+        y = Math.Clamp(y, 4f, MathF.Max(4f, ctx.WindowHeight - h - 4f));
+
+        var title = $"{(p.Collapsed ? "> " : "v ")}{p.Label}  {p.Total}";
+        rt.FillRectangle(new Vortice.RawRectF(x, y, x + w, y + h), _bPanel!);
+        _bStyle!.Color = ColItemHi;
+        rt.DrawText(title, _tf!, new Rect(x + pad, y + pad, x + w - pad, y + pad + titleH), _bStyle, DrawTextOptions.Clip);
+        _legendRowRects.Add((new Vortice.RawRectF(x, y, x + w, y + pad + titleH), p.Action));
+        if (p.Collapsed) return;
+
+        float cy = y + pad + titleH;
+        rt.DrawText($"  {p.Priced}/{p.Items} items priced", _tf!, new Rect(x + pad, cy, x + w - pad, cy + lineH), _bText!, DrawTextOptions.Clip);
+        cy += lineH;
+        rt.FillRectangle(new Vortice.RawRectF(x + pad, cy + 1f, x + w - pad, cy + 2f), _bText!);
+        cy += 4f;
+        if (p.Top.Count == 0)
+        {
+            rt.DrawText("  (nothing priced)", _tf!, new Rect(x + pad, cy, x + w - pad, cy + lineH), _bText!, DrawTextOptions.Clip);
+            return;
+        }
+        const float valW = 70f;
+        foreach (var r in p.Top)
+        {
+            _bStyle.Color = SlotTierColor(r.Tier);
+            rt.DrawText(r.Value, _tf!, new Rect(x + pad, cy, x + pad + valW, cy + lineH), _bStyle, DrawTextOptions.Clip);
+            var name = r.Stack > 1 ? $"{r.Stack}× {r.Name}" : r.Name;
+            rt.DrawText(name, _tf!, new Rect(x + pad + valW, cy, x + w - pad, cy + lineH), _bText!, DrawTextOptions.Clip);
+            cy += lineH;
         }
     }
 
@@ -1543,7 +1626,7 @@ public sealed class OverlayRenderer : IDisposable
         _bPath?.Dispose(); _bStyle?.Dispose();
         foreach (var geo in _geoCache.Values.Where(g => g is not null).Distinct()) geo!.Dispose();
         _geoCache.Clear();
-        _tf?.Dispose();
+        _tf?.Dispose(); _tfSlot?.Dispose();
         _terrain?.Dispose();
         _atlasIcons?.Dispose();
     }

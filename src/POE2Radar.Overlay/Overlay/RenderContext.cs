@@ -85,6 +85,20 @@ public readonly record struct LootTagLabel(float X, float Y, float W, float H, s
 /// is the value (stacks include the "(N × unit)" breakdown). Border/emphasis when <see cref="Highlight"/>.</summary>
 public readonly record struct HoverPriceLabel(float X, float Y, float W, float H, string Text, string Sub, bool Highlight, uint Color = 0);
 
+/// <summary>A value chip on one visible item slot (stash tab / inventory). Screen rect of the slot (world-rate
+/// read; item UIs are static), the formatted value, and a 0..2 tier (0 normal, 1 notable, 2 highlight).</summary>
+public readonly record struct SlotValueLabel(float X, float Y, float W, float H, string Value, int Tier);
+
+/// <summary>One row of the stash-value panel's most-valuable list.</summary>
+public readonly record struct StashTopRow(string Name, string Value, int Stack, bool InStash, int Tier);
+
+/// <summary>A value panel (stash tab or inventory): title + total, items priced, most valuable items.
+/// <see cref="BottomRight"/> false → (<see cref="AnchorX"/>, <see cref="AnchorY"/>) is the TOP-LEFT (stash:
+/// right of the stash window); true → it's the BOTTOM-RIGHT and the panel grows up/left (inventory: left of
+/// the gold display). 0,0 = default corner. <see cref="Action"/> is the title-bar click action.</summary>
+public sealed record StashValuePanel(string Label, string Total, int Priced, int Items,
+    IReadOnlyList<StashTopRow> Top, float AnchorX, float AnchorY, bool BottomRight, bool Collapsed, string Action);
+
 /// <summary>One row of the Currency Exchange order-book ladder, aggregated at world rate in RadarApp.
 /// <see cref="Ratio"/> is Get/Give for the row; <see cref="Stock"/> is its listed count; <see cref="CumStock"/>
 /// is the running cumulative listed count down the ladder; <see cref="Recommended"/> marks the best (first)
@@ -246,6 +260,10 @@ public sealed record RenderContext(
     IReadOnlyList<LootTagLabel>? LootTags = null,
     // Hover price chip for the item under the cursor (inventory/stash/vendor). Null → nothing hovered.
     HoverPriceLabel? HoverPrice = null,
+    // Stash/inventory valuation: a value chip per priced visible slot + the totals/top-items panel.
+    IReadOnlyList<SlotValueLabel>? SlotValues = null,
+    StashValuePanel? StashPanel = null,
+    StashValuePanel? InventoryPanel = null,
     // Runeshape monoliths to mark on the map (value-coloured icon + N badge + value/reward label) and
     // list in the nearby-monolith panel. World-space (grid). Null/empty → none.
     IReadOnlyList<MonolithMarker>? Monoliths = null,

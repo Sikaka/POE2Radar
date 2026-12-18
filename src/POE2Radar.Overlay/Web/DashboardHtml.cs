@@ -830,6 +830,26 @@ internal static class DashboardHtml
             <div class="row"><div class="rl hint-row">Hovering is explicit intent, so this ignores the ground category toggles &amp; value floors &mdash; any priced item shows. Stacks show the per-unit price and the stack total.</div></div>
           </div>
 
+          <!-- Stash / inventory valuation (Get-Chaos-Value port). -->
+          <div class="card">
+            <h3>Stash Value</h3>
+            <div class="row"><div class="rl">Enabled<small>price every visible item in the open stash tab / inventory at once</small></div>
+              <label class="sw"><input type="checkbox" data-sv="enabled"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Value on each item<small>a value chip on every priced slot</small></div>
+              <label class="sw"><input type="checkbox" data-sv="showSlotLabels"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Totals panel<small>tab total, inventory total and the most valuable items, pinned beside the stash</small></div>
+              <label class="sw"><input type="checkbox" data-sv="showPanel"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Include inventory<small>also value the player inventory</small></div>
+              <label class="sw"><input type="checkbox" data-sv="includeInventory"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Chip floor<small>only chip items worth at least this (stack) value (Ex)</small></div>
+              <input class="numin" type="number" step="0.5" min="0" data-sv="minLabelEx"></div>
+            <div class="row"><div class="rl">Highlight threshold<small>gold border + text at or above this value (Ex)</small></div>
+              <input class="numin" type="number" step="1" min="0" data-sv="highlightMinEx"></div>
+            <div class="row"><div class="rl">Top items<small>rows in the most-valuable list</small></div>
+              <input class="numin" type="number" step="1" min="0" data-sv="topCount"></div>
+            <div class="row"><div class="rl hint-row">Only the open stash tab is visible to the game UI, so the total is per tab &mdash; flip tabs to value each. Click the panel title to collapse it.</div></div>
+          </div>
+
           <!-- Monolith (expedition) reward overlay — a value/pricing feature, grouped here. -->
           <div class="card">
             <h3>Monolith Rewards <span class="tag">&middot; expedition</span></h3>
@@ -914,12 +934,13 @@ async function loadSettings(){
     terrain = s.terrain || null;
     gi = s.groundItems || {};
     hover = s.hoverPrice || {};
+    sv = s.stashValue || {};
     mono = s.monoliths || {};
     ce = s.currencyExchange || {};
     ih = s.itemHighlight || null;
     rare = s.rareScoring || null;
     renderAutoRadar(s.autoRadar);
-    renderHpBars(); renderTerrain(); renderGround(); renderHover(); renderMono(); renderExchange(); renderItemHighlights(); renderRareScoring();
+    renderHpBars(); renderTerrain(); renderGround(); renderHover(); renderStash(); renderMono(); renderExchange(); renderItemHighlights(); renderRareScoring();
   }catch(e){}
 }
 
@@ -1027,6 +1048,24 @@ function wireHover(){
     const k=el.dataset.hv;
     if(el.type==='checkbox') el.onchange=()=>{ hover=hover||{}; hover[k]=el.checked; saveHover(); };
     else el.onchange=()=>{ const v=parseFloat(el.value); if(!isNaN(v)){ hover=hover||{}; hover[k]=v; saveHover(); } };
+  });
+}
+/* ── stash value (nested object: POST the whole {stashValue}) ── */
+let sv = null;
+function renderStash(){
+  if(!sv) return;
+  $$('[data-sv]').forEach(el=>{
+    const k=el.dataset.sv;
+    if(el.type==='checkbox') el.checked=!!sv[k];
+    else if(sv[k]!==undefined && sv[k]!==null) el.value=sv[k];
+  });
+}
+function saveStash(){ if(sv) saveSetting('stashValue', sv); }
+function wireStash(){
+  $$('[data-sv]').forEach(el=>{
+    const k=el.dataset.sv;
+    if(el.type==='checkbox') el.onchange=()=>{ sv=sv||{}; sv[k]=el.checked; saveStash(); };
+    else el.onchange=()=>{ const v=parseFloat(el.value); if(!isNaN(v)){ sv=sv||{}; sv[k]=v; saveStash(); } };
   });
 }
 /* ── live pricing status: shows the resolved league + load state, and uses the detected league as the
@@ -2015,7 +2054,7 @@ function wireExpedition(){
   $$('[data-expn]').forEach(el=>el.addEventListener('change',()=>{ if(!expSettings)return; expSettings[el.dataset.expn]=parseFloat(el.value)||0; saveExpedition(); }));
 }
 
-wireSettings(); wireHpBars(); wireTerrain(); wireGround(); wireHover(); wireMono(); wireExchange(); wireExpedition();
+wireSettings(); wireHpBars(); wireTerrain(); wireGround(); wireHover(); wireStash(); wireMono(); wireExchange(); wireExpedition();
 loadIcons().then(()=>{ loadSettings(); loadFilters(); }); // Rules is the default tab
 tick(); setInterval(tick, 1000);
 checkVersion();

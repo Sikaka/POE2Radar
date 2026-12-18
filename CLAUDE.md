@@ -101,6 +101,9 @@ each item's slot/rarity/identified/art/stack/components, `--inv N` for one inven
 for explicit/implicit mod ids + rolled values; self-validates the drift-prone vec hops) + `--itemdump
 <hexItemAddr>` (deep single-item probe: Mods rarity/identified + per-affix id/value + Mods.dat row scan,
 LocalStats statIndex→value, Sockets contents), `--watch` (area-change logger),
+`--item-slots` (every visible item slot the stash-value overlay sees — grouped by parent, `grid`/`cell`,
+viewport-clip drops, ancestor chain of a stash slot), `--item-refs` (every visible element with `+0x4F8` set,
+unfiltered), `--ui-rects [--minx N]` (visible text elements + screen rects, for anchoring),
 `--dump`, `--presence` (walk-stable before/after diff to
 find a buffed scalar), `--devtree` (browser-based live memory/UI/entity explorer at
 `localhost:7778` — `DevTree/DevTreeServer.cs` + `DevTreeHtml.cs`; the PoE2 stand-in for ExileApi's
@@ -150,6 +153,15 @@ is rescaled by liveZoom/calibZoom each frame. See `resources/atlas-research-note
   `+0x00`, Slot `+0x08`. Item = Entity; Mods rarity `+0x94`/identified `+0x90`, affix vecs Implicit `+0xA0`/
   Explicit `+0xB8`/Enchant `+0xD0` (ModArrayStruct stride `0x40`, `+0x28` → Mods.dat row → first qword →
   UTF-16 internal mod id); Stack count `+0x18`; RenderItem art `+0x28`.
+- Item UIs (✓ live 2026-12-18, Research `--item-slots`): a slot is a visible UiElement whose `+0x4F8` → item
+  entity with a RenderItem. Inactive stash tab pages are properly hidden (tab host children, flags `…06F2`), so
+  the visible-subtree prune handles tabs; scrolled-out rows keep their visible bit, so `Poe2Live.SlotOnScreen`
+  drops slots outside an ancestor ≥ 1.5× their area. ⚠ A slot's own CELL carries a PositionModifier that
+  cancels the slot's RelativePos (currency: −3276/+3276), so the cell's rect alone computes off-screen — never
+  clip a slot by a same-size ancestor. Item entity addresses are recycled on tab switch/item moves: never trust
+  a cached item address without re-validating (the identity cache is checked against the RenderItem component
+  address — a stale cache put chips on empty cells). Inventory grid = right-half slots whose parent is ≥ 3× the
+  slot (gear sockets are one-slot parents); inventory gold = the bare-number text element below the grid.
 - **Still TBD:** camera world→screen matrix (for world-space nameplates). (Area Name is solved — see
   AreaInfo `+0x08` above.)
 

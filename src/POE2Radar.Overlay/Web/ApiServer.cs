@@ -70,6 +70,8 @@ public sealed class ApiServer : IDisposable
 
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
+    private readonly Func<object>? _stash;
+
     public ApiServer(
         Func<RadarState> state,
         RadarSettings settings,
@@ -88,8 +90,10 @@ public sealed class ApiServer : IDisposable
         Func<object>? versionProvider = null,
         int port = 7777,
         Func<object>? expeditionProvider = null,
-        Func<string, object>? expeditionAction = null)
+        Func<string, object>? expeditionAction = null,
+        Func<object>? stashProvider = null)
     {
+        _stash = stashProvider;
         _state = state;
         _atlas = atlasProvider;
         _atlasSelect = atlasSelect;
@@ -195,6 +199,10 @@ public sealed class ApiServer : IDisposable
                 Write(ctx, 200, JsonSerializer.Serialize(icons, Json));
                 break;
             }
+
+            case "/stash":   // stash/inventory valuation: totals, top items, per-slot chips (read-only)
+                Write(ctx, 200, JsonSerializer.Serialize(_stash?.Invoke() ?? new { }, Json));
+                break;
 
             case "/landmarks":
             {
@@ -566,6 +574,7 @@ public sealed class ApiServer : IDisposable
         hoverPrice = _settings.HoverPrice, // hover-tooltip price chip (enabled / highlight threshold)
         itemHighlight = _settings.ItemHighlight,
         rareScoring = _settings.RareScoring,
+        stashValue = _settings.StashValue, // stash/inventory valuation (per-slot chips + totals/top panel)
         monoliths = _settings.Monoliths, // runeshape-monolith (expedition) reward overlay + value gate
         currencyExchange = _settings.CurrencyExchange, // currency-exchange order-book depth panel (enabled / max rows)
         // Atlas declutter / content-icon / route-chevron options + colour groups (#3/#4/#5/#7).
@@ -688,6 +697,9 @@ public sealed class ApiServer : IDisposable
                         }
                     }
                     catch (JsonException) { }
+                    break;
+                case "stashValue" when p.Value.ValueKind == JsonValueKind.Object:
+                    if (TryParseStashValue(p.Value, out var sval)) { _settings.StashValue = sval; applied.Add(p.Name); }
                     break;
                 case "monoliths" when p.Value.ValueKind == JsonValueKind.Object:
                     if (TryParseMonoliths(p.Value, out var mono)) { _settings.Monoliths = mono; applied.Add(p.Name); }
@@ -884,6 +896,24 @@ public sealed class ApiServer : IDisposable
             if (parsed == null) return false;
             parsed.HighlightMinEx = Math.Max(0, parsed.HighlightMinEx);
             h = parsed;
+            return true;
+        }
+        catch (JsonException) { return false; }
+    }
+
+    /// <summary>Deserialize + sanitize a full <see cref="StashValueSettings"/> from posted JSON.
+    /// Mirrors <see cref="TryParseHoverPrice"/>. Returns false (settings untouched) on a parse failure.</summary>
+    private static bool TryParseStashValue(JsonElement el, out StashValueSettings v)
+    {
+        v = new StashValueSettings();
+        try
+        {
+            var parsed = JsonSerializer.Deserialize<StashValueSettings>(el.GetRawText(), Json);
+            if (parsed == null) return false;
+            parsed.MinLabelEx = Math.Max(0, parsed.MinLabelEx);
+            parsed.HighlightMinEx = Math.Max(0, parsed.HighlightMinEx);
+            parsed.TopCount = Math.Clamp(parsed.TopCount, 1, 30);
+            v = parsed;
             return true;
         }
         catch (JsonException) { return false; }

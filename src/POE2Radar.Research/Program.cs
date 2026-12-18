@@ -225,6 +225,18 @@ if (HasFlag(args, "--mods"))
 if (HasFlag(args, "--item"))
     return RunItem(process, reader, TryGetIntArg(args, "--max") ?? 6);
 
+if (TryGetHexArg(args, "--ui-children") is { } uiParent)
+    return RunUiChildren(process, reader, uiParent, TryGetIntArg(args, "--depth") ?? 1);
+
+if (HasFlag(args, "--ui-rects"))
+    return RunUiRects(process, reader, TryGetIntArg(args, "--minx") ?? 0);
+
+if (HasFlag(args, "--item-refs"))
+    return RunItemRefs(process, reader);
+
+if (HasFlag(args, "--item-slots"))
+    return RunItemSlots(process, reader);
+
 if (HasFlag(args, "--inventory"))
     return RunInventory(process, reader, TryGetIntArg(args, "--inv") ?? -1, HasFlag(args, "--itemmods"));
 
@@ -8718,6 +8730,200 @@ static int RunAobScan(ProcessHandle process, MemoryReader reader)
         foreach (var slot in slots)
             Console.WriteLine($"  slot @ 0x{slot:X16}  -> 0x{(reader.TryReadStruct<nint>(slot, out var v) ? v : 0):X16}");
     }
+    return 0;
+}
+
+// --item-slots: every VISIBLE item slot in the UI (stash tab + inventory + vendor…) via
+// Poe2Live.ReadVisibleItemSlots, grouped by parent element and grandparent, so the overlay's stash-tab
+// valuation can tell the stash grid from the player inventory. Run with the stash open.
+static int RunItemSlots(ProcessHandle process, MemoryReader reader)
+{
+    nint slot = 0;
+    foreach (var pat in AobPatterns.GameStateRefs)
+        foreach (var s in AobScanner.ScanForResolvedAddresses(process, reader, pat).Distinct())
+            if (new Poe2Live(reader, s).TryResolve(out _, out _, out _)) { slot = s; break; }
+    if (slot == 0) { Console.Error.WriteLine("no GameState (in game?)"); return 1; }
+    var live = new Poe2Live(reader, slot);
+    if (!live.TryResolve(out var igs, out _, out _)) { Console.Error.WriteLine("no InGameState"); return 1; }
+    float winW = 2560, winH = 1600; var hwnd = Win.FindMainWindowForPid((uint)process.ProcessId);
+    if (hwnd != 0 && Win.GetClientRect(hwnd, out var rc) && rc.right > 0) { winW = rc.right; winH = rc.bottom; }
+
+    var sw = System.Diagnostics.Stopwatch.StartNew();
+    var unclipped = live.ReadVisibleItemSlots(igs, winW, winH, clipToViewport: false);
+    var slots = live.ReadVisibleItemSlots(igs, winW, winH);
+    var ms = sw.Elapsed.TotalMilliseconds; sw.Restart();
+    var kept = slots.Select(s => s.Item).ToHashSet();
+    var dropped = unclipped.Where(u => !kept.Contains(u.Item)).ToList();
+    Console.WriteLine($"viewport clip dropped {dropped.Count} of {unclipped.Count}:");
+    foreach (var d in dropped.Take(60))
+        Console.WriteLine($"   DROP {(d.InGrid ? "grid" : "cell")} name=\"{d.Name}\" rect=({d.X:0},{d.Y:0} {d.W:0}x{d.H:0})");
+    live.ReadVisibleItemSlots(igs, winW, winH);
+    Console.WriteLine($"window {winW}x{winH} — {slots.Count} visible item slot(s)  (walk {ms:0.0} ms cold, {sw.Elapsed.TotalMilliseconds:0.0} ms cached)\n");
+    // Ancestor chain (Parent +0xB8) of the first left-half slot: rect + flags per hop, for panel anchoring.
+    foreach (var ls in unclipped.Where(s => s.X + s.W * 0.5f < winW * 0.5f && s.Y < winH * 0.88f).OrderBy(s => s.Y).ThenBy(s => s.X).Take(3))
+    {
+        reader.TryReadStruct<System.Numerics.Vector2>(ls.El + Poe2.UiElement.RelativePos, out var srp);
+        reader.TryReadStruct<uint>(ls.El + Poe2.UiElement.Flags, out var sfl);
+        Console.WriteLine($"ancestors of left slot \"{ls.Name}\" el=0x{ls.El:X} flags=0x{sfl:X8} rel=({srp.X:0.#},{srp.Y:0.#}) rect=({ls.X:0},{ls.Y:0} {ls.W:0}x{ls.H:0}) kept={kept.Contains(ls.Item)}:");
+        var a = SafePtr(reader, ls.El + Poe2.UiElement.Parent);
+        for (var d = 0; a != 0 && d < 32; d++)
+        {
+            reader.TryReadStruct<uint>(a + Poe2.UiElement.Flags, out var af);
+            var ok = live.TryUiElementRect(a, winW, winH, out var ax, out var ay, out var aw, out var ah);
+            reader.TryReadStruct<System.Numerics.Vector2>(a + Poe2.UiElement.RelativePos, out var rp);
+            reader.TryReadStruct<System.Numerics.Vector2>(a + Poe2.UiElement.PositionModifier, out var pm);
+            reader.TryReadStruct<System.Numerics.Vector2>(a + Poe2.UiElement.SizeW, out var sz);
+            Console.WriteLine($"   [{d}] 0x{a:X} flags=0x{af:X8} rel=({rp.X:0.#},{rp.Y:0.#}) mod=({pm.X:0.#},{pm.Y:0.#}) size=({sz.X:0},{sz.Y:0}) " + (ok ? $"rect=({ax:0},{ay:0} {aw:0}x{ah:0})" : "rect=-"));
+            a = SafePtr(reader, a + Poe2.UiElement.Parent);
+        }
+        Console.WriteLine();
+    }
+    foreach (var g in slots.GroupBy(s => s.Parent))
+    {
+        var gp = SafePtr(reader, g.Key + Poe2.UiElement.Parent);
+        var ggp = gp == 0 ? 0 : SafePtr(reader, gp + Poe2.UiElement.Parent);
+        reader.TryReadStruct<uint>(g.Key + Poe2.UiElement.Flags, out var pf);
+        reader.TryReadStruct<uint>(gp + Poe2.UiElement.Flags, out var gpf);
+        float x0 = g.Min(s => s.X), y0 = g.Min(s => s.Y), x1 = g.Max(s => s.X + s.W), y1 = g.Max(s => s.Y + s.H);
+        Console.WriteLine($"parent 0x{g.Key:X} flags=0x{pf:X8}  gp 0x{gp:X} flags=0x{gpf:X8}  ggp 0x{ggp:X}  n={g.Count()}  bbox=({x0:0},{y0:0})-({x1:0},{y1:0})");
+        foreach (var s in g.Take(40))
+            Console.WriteLine($"   {s.Rarity,-9} {(s.Identified ? "ID  " : "unID")} {(s.InGrid ? "grid" : "cell")} x{s.Stack,-4} art={s.Art,-28} name=\"{s.Name}\" rect=({s.X:0},{s.Y:0} {s.W:0}x{s.H:0}) el=0x{s.El:X}");
+    }
+    return 0;
+}
+
+// --item-refs: EVERY visible UI element whose +0x4F8 holds a non-zero pointer (no RenderItem filter, no
+// dedupe), left half of the screen only, with the item's base name + stack + Mods/RenderItem presence. Used to
+// find stash placeholder ("ghost") cells that reference an item entity, and items referenced by >1 element.
+static int RunItemRefs(ProcessHandle process, MemoryReader reader)
+{
+    nint slot = 0;
+    foreach (var pat in AobPatterns.GameStateRefs)
+        foreach (var s in AobScanner.ScanForResolvedAddresses(process, reader, pat).Distinct())
+            if (new Poe2Live(reader, s).TryResolve(out _, out _, out _)) { slot = s; break; }
+    if (slot == 0) { Console.Error.WriteLine("no GameState (in game?)"); return 1; }
+    var live = new Poe2Live(reader, slot);
+    if (!live.TryResolve(out var igs, out _, out _)) { Console.Error.WriteLine("no InGameState"); return 1; }
+    float winW = 2560, winH = 1600; var hwnd = Win.FindMainWindowForPid((uint)process.ProcessId);
+    if (hwnd != 0 && Win.GetClientRect(hwnd, out var rc) && rc.right > 0) { winW = rc.right; winH = rc.bottom; }
+    var uiRoot = SafePtr(reader, igs + Poe2.InGameState.UiRoot);
+    const uint visBit = 1u << Poe2.UiElement.FlagVisibleBit;
+    var rows = new List<(float X, float Y, float W, float H, nint El, nint Item, uint Flags, string Desc)>();
+    var q = new Queue<nint>(); q.Enqueue(uiRoot); var seen = new HashSet<nint>();
+    while (q.Count > 0 && seen.Count < 60000)
+    {
+        var el = q.Dequeue();
+        if (el == 0 || !seen.Add(el)) continue;
+        reader.TryReadStruct<uint>(el + Poe2.UiElement.Flags, out var fl);
+        if ((fl & visBit) == 0 && el != uiRoot) continue;
+        var first = SafePtr(reader, el + Poe2.UiElement.Children);
+        if (first != 0 && reader.TryReadStruct<nint>(el + Poe2.UiElement.ChildrenEnd, out var last))
+        {
+            var n = ((long)last - (long)first) / 8;
+            if (n is > 0 and <= 4000) for (long k = 0; k < n; k++) q.Enqueue(SafePtr(reader, first + (nint)(k * 8)));
+        }
+        var it = SafePtr(reader, el + Poe2.Ritual.TileSlotItem);
+        if (it == 0 || el == uiRoot) continue;
+        if (!live.TryUiElementRect(el, winW, winH, out var x, out var y, out var w, out var h)) continue;
+        if (x + w * 0.5f > winW * 0.5f || y > winH * 0.88f) continue;
+        var ri = ResolveComponentAddr(reader, it, "RenderItem");
+        var bc = ResolveComponentAddr(reader, it, "Base");
+        string name = "";
+        if (bc != 0) { var row = SafePtr(reader, bc + Poe2.BaseComponent.NameRow); var np = row == 0 ? 0 : SafePtr(reader, row + Poe2.BaseComponent.RowDisplayName); if (np != 0) name = reader.ReadStringUtf16(np, 64); }
+        var st = ResolveComponentAddr(reader, it, "Stack"); var stack = -1; if (st != 0) reader.TryReadStruct<int>(st + Poe2.StackComponent.Count, out stack);
+        rows.Add((x, y, w, h, el, it, fl, $"ri={(ri != 0 ? 1 : 0)} stack={stack} \"{name}\""));
+    }
+    var refCount = rows.GroupBy(r => r.Item).ToDictionary(g => g.Key, g => g.Count());
+    Console.WriteLine($"window {winW}x{winH}: {rows.Count} left-half elements with +0x4F8 set, {refCount.Count} distinct items\n");
+    foreach (var r in rows.OrderBy(r => r.Y).ThenBy(r => r.X))
+        Console.WriteLine($"({r.X,5:0},{r.Y,5:0} {r.W:0}x{r.H:0}) el=0x{r.El:X} flags=0x{r.Flags:X8} item=0x{r.Item:X} refs={refCount[r.Item]} {r.Desc}");
+    return 0;
+}
+
+// --ui-rects [--minx N]: every VISIBLE element with non-empty Text (+0x358 std::wstring) and its screen rect,
+// sorted by position. Used to locate HUD/panel widgets (e.g. the inventory gold display) for overlay anchoring.
+static int RunUiRects(ProcessHandle process, MemoryReader reader, int minX)
+{
+    nint slot = 0;
+    foreach (var pat in AobPatterns.GameStateRefs)
+        foreach (var s in AobScanner.ScanForResolvedAddresses(process, reader, pat).Distinct())
+            if (new Poe2Live(reader, s).TryResolve(out _, out _, out _)) { slot = s; break; }
+    if (slot == 0) { Console.Error.WriteLine("no GameState (in game?)"); return 1; }
+    var live = new Poe2Live(reader, slot);
+    if (!live.TryResolve(out var igs, out _, out _)) { Console.Error.WriteLine("no InGameState"); return 1; }
+    float winW = 2560, winH = 1600; var hwnd = Win.FindMainWindowForPid((uint)process.ProcessId);
+    if (hwnd != 0 && Win.GetClientRect(hwnd, out var rc) && rc.right > 0) { winW = rc.right; winH = rc.bottom; }
+    var uiRoot = SafePtr(reader, igs + Poe2.InGameState.UiRoot);
+    const uint visBit = 1u << Poe2.UiElement.FlagVisibleBit;
+    var rows = new List<(float X, float Y, float W, float H, nint El, string T)>();
+    var q = new Queue<nint>(); q.Enqueue(uiRoot); var seen = new HashSet<nint>();
+    while (q.Count > 0 && seen.Count < 60000)
+    {
+        var el = q.Dequeue();
+        if (el == 0 || !seen.Add(el)) continue;
+        reader.TryReadStruct<uint>(el + Poe2.UiElement.Flags, out var fl);
+        if ((fl & visBit) == 0 && el != uiRoot) continue;
+        var first = SafePtr(reader, el + Poe2.UiElement.Children);
+        if (first != 0 && reader.TryReadStruct<nint>(el + Poe2.UiElement.ChildrenEnd, out var last))
+        {
+            var n = ((long)last - (long)first) / 8;
+            if (n is > 0 and <= 4000) for (long k = 0; k < n; k++) q.Enqueue(SafePtr(reader, first + (nint)(k * 8)));
+        }
+        if (el == uiRoot) continue;
+        // std::wstring: 16-byte buffer/pointer, size @+0x10, capacity @+0x18 (inline when capacity < 8).
+        var ws = el + Poe2.UiElement.Text;
+        if (!reader.TryReadStruct<long>(ws + 0x10, out var len) || !reader.TryReadStruct<long>(ws + 0x18, out var cap)) continue;
+        if (len is <= 0 or > 200 || cap < len) continue;
+        var buf = cap < 8 ? ws : SafePtr(reader, ws);
+        if (buf == 0) continue;
+        var t = reader.ReadStringUtf16(buf, (int)len);
+        if (string.IsNullOrWhiteSpace(t)) continue;
+        if (!live.TryUiElementRect(el, winW, winH, out var x, out var y, out var w, out var h)) continue;
+        if (x < minX) continue;
+        rows.Add((x, y, w, h, el, t.Replace("\n", "\\n")));
+    }
+    Console.WriteLine($"window {winW}x{winH}: {rows.Count} visible text element(s) at x >= {minX}\n");
+    foreach (var r in rows.OrderBy(r => r.Y).ThenBy(r => r.X))
+        Console.WriteLine($"({r.X,5:0},{r.Y,5:0} {r.W:0}x{r.H:0}) el=0x{r.El:X} \"{(r.T.Length > 70 ? r.T[..70] + "…" : r.T)}\"");
+    return 0;
+}
+
+// --ui-children <hexEl> [--depth N]: the children of one UiElement (flags, visible bit, RelativePos,
+// PositionModifier, size, child count, computed rect), recursively to N levels. For diffing which tab page is
+// active under the stash's tab host.
+static int RunUiChildren(ProcessHandle process, MemoryReader reader, nint parent, int depth)
+{
+    nint slot = 0;
+    foreach (var pat in AobPatterns.GameStateRefs)
+        foreach (var s in AobScanner.ScanForResolvedAddresses(process, reader, pat).Distinct())
+            if (new Poe2Live(reader, s).TryResolve(out _, out _, out _)) { slot = s; break; }
+    if (slot == 0) { Console.Error.WriteLine("no GameState (in game?)"); return 1; }
+    var live = new Poe2Live(reader, slot);
+    float winW = 2560, winH = 1600; var hwnd = Win.FindMainWindowForPid((uint)process.ProcessId);
+    if (hwnd != 0 && Win.GetClientRect(hwnd, out var rc) && rc.right > 0) { winW = rc.right; winH = rc.bottom; }
+    void Dump(nint el, int lvl)
+    {
+        var first = SafePtr(reader, el + Poe2.UiElement.Children);
+        if (first == 0 || !reader.TryReadStruct<nint>(el + Poe2.UiElement.ChildrenEnd, out var last)) return;
+        var n = ((long)last - (long)first) / 8;
+        if (n is <= 0 or > 4000) return;
+        for (long k = 0; k < n; k++)
+        {
+            var c = SafePtr(reader, first + (nint)(k * 8));
+            if (c == 0) continue;
+            reader.TryReadStruct<uint>(c + Poe2.UiElement.Flags, out var fl);
+            reader.TryReadStruct<System.Numerics.Vector2>(c + Poe2.UiElement.RelativePos, out var rp);
+            reader.TryReadStruct<System.Numerics.Vector2>(c + Poe2.UiElement.PositionModifier, out var pm);
+            reader.TryReadStruct<System.Numerics.Vector2>(c + Poe2.UiElement.SizeW, out var sz);
+            var cf = SafePtr(reader, c + Poe2.UiElement.Children); long cn = 0;
+            if (cf != 0 && reader.TryReadStruct<nint>(c + Poe2.UiElement.ChildrenEnd, out var cl)) cn = ((long)cl - (long)cf) / 8;
+            var ok = live.TryUiElementRect(c, winW, winH, out var x, out var y, out var w, out var h);
+            var vis = (fl & (1u << Poe2.UiElement.FlagVisibleBit)) != 0;
+            Console.WriteLine($"{new string(' ', lvl * 3)}[{k}] 0x{c:X} flags=0x{fl:X8} {(vis ? "VIS" : "hid")} rel=({rp.X:0.#},{rp.Y:0.#}) mod=({pm.X:0.#},{pm.Y:0.#}) size=({sz.X:0},{sz.Y:0}) kids={cn} " + (ok ? $"rect=({x:0},{y:0} {w:0}x{h:0})" : "rect=-"));
+            if (lvl + 1 < depth) Dump(c, lvl + 1);
+        }
+    }
+    Dump(parent, 0);
     return 0;
 }
 
