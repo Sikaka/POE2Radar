@@ -28,6 +28,8 @@ public sealed class Poe2Atlas
     {
         if (code == PlayerHideoutCode) return PlayerHideoutKind;
         if (code.StartsWith("Conquerors_Castle_", StringComparison.Ordinal)) return "Castle";
+        // Jade Isles uses a Citadel-shaped internal ID but is an anomaly boss map (PR #21).
+        if (code == "MapUberBoss_JadeCitadel") return "Boss";
         if (code.Contains("Citadel", StringComparison.Ordinal)) return "Citadel";
         if (code.Contains("UberBoss", StringComparison.Ordinal)) return "Boss";
         if (code.Contains("HildaCampsite", StringComparison.Ordinal) || code.Contains("Wildwood", StringComparison.Ordinal)) return "Unique";
@@ -318,11 +320,12 @@ public sealed class Poe2Atlas
         if (_graphOffset != 0 && TryReadGraph(_graphOffset, nodes)) return;
         if (TryReadGraph(Poe2.AtlasGraph.ConnectionsVec, nodes) ||
             TryReadGraph(Poe2.AtlasGraph.StandaloneConnectionsVec, nodes) ||
-            TryReadGraph(Poe2.AtlasGraph.EarlierConnectionsVec, nodes)) return;
+            TryReadGraph(Poe2.AtlasGraph.EarlierConnectionsVec, nodes) ||
+            TryReadGraph(Poe2.AtlasGraph.ConnectionsVec, nodes, requireStrongMatch: false)) return;
         ClearGraph();
     }
 
-    private bool TryReadGraph(int offset, List<AtlasNodeLive> nodes)
+    private bool TryReadGraph(int offset, List<AtlasNodeLive> nodes, bool requireStrongMatch = true)
     {
         var begin = Ptr(_nodeCanvas + offset);
         if (begin == 0 || !_reader.TryReadStruct<nint>(_nodeCanvas + offset + 8, out var end)) return false;
@@ -345,9 +348,9 @@ public sealed class Poe2Atlas
             if (sx == dx && sy == dy) continue;
             edges.Add(((sx, sy), (dx, dy)));
         }
-        // The headers overlap. Keep the existing Steam behavior, but require strong evidence
-        // before accepting a fallback layout that could be a vector's unused capacity.
-        if (edges.Count == 0 || (offset != Poe2.AtlasGraph.ConnectionsVec &&
+        // The headers overlap, so prefer a layout with strong endpoint agreement. A sparse
+        // primary-layout graph is still usable when the canvas is only partially populated.
+        if (edges.Count == 0 || (requireStrongMatch &&
             (edges.Count < Math.Min(3, count) || edges.Count * 4L < count * 3L))) return false;
         ClearGraph();
         foreach (var (source, target) in edges)

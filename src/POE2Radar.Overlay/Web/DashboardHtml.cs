@@ -1076,10 +1076,14 @@ async function loadFilters(){
 /* The persistent monster-mod catalog feeds the <datalist> the Mods matcher autocompletes against, so
    you can pick a known aura/buff id instead of recalling it. Refreshed each time the Rules tab loads. */
 async function loadModVocab(){
-  let mods=[]; try{ const r=await getJSON('/api/mods'); mods=(r&&r.mods)||[]; }catch(_){ mods=[]; }
+  let entries=[];
+  try{
+    const r=await getJSON('/api/mods');
+    entries=r.entries||((r.mods||[]).map(id=>({id,label:id})));
+  }catch(_){}
   let dl=document.getElementById('modVocab');
   if(!dl){ dl=document.createElement('datalist'); dl.id='modVocab'; document.body.appendChild(dl); }
-  dl.innerHTML=mods.map(m=>`<option value="${esc(m)}">`).join('');
+  dl.replaceChildren(...entries.map(m=>new Option(m.label,m.id)));
 }
 
 /* ── Display Rules: the unified ordered ruleset. The page holds the array, edits it, and re-POSTs

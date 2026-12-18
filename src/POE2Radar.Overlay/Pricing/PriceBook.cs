@@ -47,7 +47,7 @@ public sealed class PriceBook
     // share this endpoint's shape rather than the exchange one.
     private static readonly string[] UniqueTypes =
         { "UniqueWeapons", "UniqueArmours", "UniqueAccessories", "UniqueFlasks", "UniqueJewels",
-          "UniqueTablets", "PrecursorTablets" };
+          "UniqueCharms", "UniqueSanctumRelics", "UniqueTablets", "PrecursorTablets" };
 
     // poe.ninja "exchange" currency-like types. Superset of the old poe2scout set — includes
     // SoulCores (poe2scout's "ultimatum"), UncutGems (Uncut Skill/Spirit/Support Gem by level) and
@@ -62,7 +62,7 @@ public sealed class PriceBook
 
     private const string NinjaExchange = "https://poe.ninja/poe2/api/economy/exchange/current/overview";
     private const string NinjaStashItem = "https://poe.ninja/poe2/api/economy/stash/current/item/overview";
-    private const int CacheVersion = 2;
+    private const int CacheVersion = 3;
 
     private static readonly HttpClient Http = CreateHttp();
     private static readonly JsonSerializerOptions Json = new()
