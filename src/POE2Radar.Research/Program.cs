@@ -34,6 +34,9 @@ if (HasFlag(args, "--aob"))
 if (HasFlag(args, "--verify-fields"))
     return POE2Radar.Research.RecoveryVerify.Run(process, reader);
 
+if (HasFlag(args, "--verify-new-offsets"))
+    return LiveFeatureCheck.Run(process, reader, HasFlag(args, "--sample-distant"));
+
 if (HasFlag(args, "--smoke"))
     return RecoveryVerify.Smoke(process, reader, HasFlag(args, "--core-only"));
 
@@ -284,6 +287,12 @@ if (HasFlag(args, "--atlas-live"))
         var hits = liveNodes.Where(n => n.MapCode == m.Code).Select(n => n.Grid.ToString()).ToArray();
         Console.WriteLine($"{m.Code,-36} {m.Name,-26} loaded={hits.Length} {string.Join(" ", hits)}");
     }
+    var outposts = liveNodes.Where(n => n.MapCode == Poe2Atlas.RecruitmentOutpostCode).ToArray();
+    Console.WriteLine($"Recruitment Outposts: {outposts.Length} loaded, {outposts.Count(n => n.Kind == Poe2Atlas.UsableOutpostKind)} usable");
+    foreach (var n in outposts)
+        Console.WriteLine($"  {n.Grid} state={n.State} accessible={n.Accessible} completed={n.Completed} kind={n.Kind}");
+    var hideouts = liveNodes.Where(n => n.MapCode == Poe2Atlas.PlayerHideoutCode).ToArray();
+    Console.WriteLine($"Player Atlas hideouts: {hideouts.Length} loaded {string.Join(" ", hideouts.Select(n => n.Grid))}");
     sw.Stop();
     Console.WriteLine($"Poe2Atlas.Read() in {sw.ElapsedMilliseconds} ms: located={data.Located} catalog@0x{data.CatalogAddr:X} count={data.CatalogCount} region={data.Region.Count}  note='{data.Note}'");
     foreach (var m in data.Catalog.Take(8)) Console.WriteLine($"  [{m.Id,3}] {m.Code,-28} name='{m.Name}'  parsed=0x{m.ParsedObj:X}");
@@ -466,6 +475,7 @@ Console.WriteLine("  --serverdata               dump ServerData (AreaInstance+0x
 Console.WriteLine("  --league [--needle <str>]  find the league-name string (HC/SC) in ServerData for price auto-detect");
 Console.WriteLine("  --recover [--deep | --root-only]  search for the game state and recover the in-zone chain");
 Console.WriteLine("  --smoke [--core-only]      check radar data; core-only gates on player, entities and map projection");
+Console.WriteLine("  --verify-new-offsets [--sample-distant]  validate room, sleeping-map, item and league readers; optionally sample distant markers for up to 8 seconds");
 Console.WriteLine("  --wait-area [--secs N]     wait for the local-player chain in this game process");
 Console.WriteLine("  --monitor-areas [--secs N] log core checks on area changes while playing");
 Console.WriteLine("  --map-probe                report the map candidates, geometry, and projection");
@@ -1004,6 +1014,9 @@ static int RunItemDump(MemoryReader reader, nint item)
 
     var comps = ComponentNamesAndAddrs(reader, item);
     Console.WriteLine($"  components ({comps.Count}): {string.Join(", ", comps.Select(c => c.name).OrderBy(s => s, StringComparer.Ordinal))}");
+    var inspected = new Poe2Live(reader, 0).InspectItem(item, identified: true);
+    if (inspected is not null)
+        Console.WriteLine($"  Live Gear Inspection: ilvl={inspected.ItemLevel?.ToString() ?? "unread"}, sockets={inspected.SocketCount?.ToString() ?? "unread"}, implicit={inspected.Affixes.Count(a => a.Kind == Poe2Live.AffixKind.Implicit)}, explicit={inspected.Affixes.Count(a => a.Kind == Poe2Live.AffixKind.Explicit)}, enchant={inspected.Affixes.Count(a => a.Kind == Poe2Live.AffixKind.Enchant)}");
 
     // ── Base component probe: locate the rendered BASE-TYPE NAME ("Greater Orb of Augmentation"). Walk the
     //    component's first qwords; for each canonical pointer, try (a) a direct UTF-16 string, and (b) one
@@ -4782,7 +4795,7 @@ static int RunItemHover(ProcessHandle process, MemoryReader reader, int secs)
     var uiRoot = SafePtr(reader, igs + Poe2.InGameState.UiRoot);
     if (uiRoot == 0) { Console.Error.WriteLine("no UiRoot."); return 1; }
 
-    const int SlotItemOff = 0x4F8; // item-slot UiElement → item entity (flask bar / ritual tiles)
+    const int SlotItemOff = Poe2.Ritual.TileSlotItem; // validated item-slot UiElement → item entity
     const uint VisMask = 1u << Poe2.UiElement.FlagVisibleBit;
 
     // Resolve a qword to a Metadata/Items entity — directly, or via one dereference.
@@ -4883,7 +4896,7 @@ static int RunItemHover(ProcessHandle process, MemoryReader reader, int secs)
                     var q = (nint)BitConverter.ToInt64(sbody, o);
                     if (AsItem(q) is { } di) lineB = $"sub+0x{o:X} → item 0x{di.item:X}  {Identity(di.item)}";
                     else if (q != 0 && SafePtr(reader, q + SlotItemOff) is var sd && sd != 0 && ResolveComponentAddr(reader, sd, "RenderItem") != 0)
-                        lineB = $"sub+0x{o:X} → elem 0x{q:X}(+0x4F8)→ 0x{sd:X}  {Identity(sd)}";
+                        lineB = $"sub+0x{o:X} → elem 0x{q:X}(+0x{SlotItemOff:X})→ 0x{sd:X}  {Identity(sd)}";
                 }
         }
 

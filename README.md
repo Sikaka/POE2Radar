@@ -16,20 +16,29 @@ quality-of-life feature.
   projected player-centered onto the game's map.
 - **Entity radar** — alive enemies (red), NPCs, chests, area transitions, other players, and
   **POIs** (anything the game flags with a minimap icon) shown with a ring. Optional world-space
-  **HP bars** over monsters.
+  **HP bars** over monsters. Enable **Distant entities** in Settings to experiment with the
+  sleeping entity map for far monsters, chests and Abyss markers.
 - **Tile landmarks** — static features pulled from terrain tile data (boss arenas, area
   transitions, …), shown the moment you enter an area, with community-curated friendly names.
+  Optional **Room landmarks** uses AreaGraph room geometry for additional campaign targets.
 - **Atlas overlay** — highlights maps and content, including Deadly Map Boss, Citadels and
-  Conquerors castles. Routes start from accessible maps. Castle matches use live area codes
-  and remain experimental until confirmed on a Conquerors Atlas.
+  Conquerors castles, usable Recruitment Outposts and the player hideout. Routes start from
+  accessible maps. Castle and outpost matches use live area codes and state.
 - **Currency Exchange** — shows stock and a whole-lot fill estimate in the game's
   **I Want / I Have** order. Empty reverse markets are supported.
 - **Loot values** — prices dropped items from poe.ninja and draws the value on the drop / its loot
-  tag, including revealing what **unidentified uniques** are. Filter by category and value floor.
-- **League reward values** — Ritual tribute-shop prices remain available. Expedition monolith
-  predictions and Runeforge prices are off by default on 1.0 pending validation. The **Monolith
-  Rewards** switch enables experimental prices. Encounter markers and navigation work independently.
-- **Monster threat detection** — flags dangerous rare/magic monster mods and auras.
+  tag, including revealing what **unidentified uniques** are. Unique variants use their base type
+  when available; thin supply is flagged with `?`. Filter by category and value floor. Optional
+  **Gear inspection** shows item level, socket count and explicit-mod count for hovered gear.
+- **League reward values** — prices Ritual rewards, War Spoils and War Provisions by stack total,
+  including Forgemarks and Bloodmarks through poe.ninja. Expedition monolith and Runeforge pricing
+  uses the recovered 1.0 rune layout. The **Monolith Rewards** switch controls the feature;
+  saved settings are respected. Unresolved anchors produce no recipe predictions.
+- **Battlefield advisor** — enable in Settings for experimental Conquerors placement suggestions
+  based on troop traits and enemy resistances. The overlay displays suggested front/back lanes and
+  siege reservation. Troop placement is performed manually in game.
+- **Monster threat detection** — flags dangerous rare/magic monster mods and auras. Combine
+  multiple mod terms with `+` (all required) and commas (any alternative).
 - **Navigation** — pick any landmark, POI, or entity as a destination and the overlay draws a
   smoothed A* route to it: on the in-game map when it's open, or as waypoints on the world ground
   when it's closed. Multi-select (each route its own color). Auto-nav patterns (e.g. the expedition
@@ -37,9 +46,9 @@ quality-of-life feature.
 - **Customizable icons & display rules** — per-rule icon shape/color/size/opacity, editable live in
   the dashboard; drop your own `*.svg` into the `icons/` folder next to the exe to add or override
   any icon.
-- **Auto-flask** (opt-in input) — presses the life/mana flask key below a Life, Energy Shield, or
-  mana threshold (selectable). Hard-gated: only when PoE2 is the foreground window, with cooldowns
-  and an **F8 kill-switch**.
+- **Auto-flask** defaults to on for normal launches. It presses the life or mana flask key below the
+  configured threshold while PoE2 is in the foreground and respects each flask's cooldown. **F8**
+  toggles it and saves your choice. Launch with `--no-input` for a read-only session.
 - **Web dashboard** (`http://localhost:7777`, or **F12** in-game) — a local control panel: a
   searchable list of every entity/landmark you can click to navigate to, plus settings tabs (radar
   display + icon styling, monster HP bars, atlas tracking, loot-value pricing/league, monster-mod
@@ -86,7 +95,7 @@ Three projects:
 - `src/POE2Radar.Core` — memory plumbing (`OpenProcess` + `ReadProcessMemory`), the PoE2 offset
   table (`Game/Poe2Offsets.cs`), and the live read layer (`Game/Poe2Live.cs`).
 - `src/POE2Radar.Overlay` — the radar `.exe`: attaches, AOB-resolves the game roots, runs the tick
-  loop, renders the Direct2D overlay, serves the API, and (opt-in) drives auto-flask input.
+  loop, renders the Direct2D overlay, serves the API, and handles auto-flask input.
 - `src/POE2Radar.Research` — dev-time offset discovery/validation tools (AOB scan, HP value-scan,
   entity/tile/UI probes, an area-change watcher). Never linked into the overlay binary.
 

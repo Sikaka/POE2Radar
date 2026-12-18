@@ -9,9 +9,10 @@ namespace POE2Radar.Overlay.Pricing;
 /// economy unit). <see cref="Quantity"/> is the listing count / trade volume — a confidence signal:
 /// low-volume rows are often mislisted (a 2-listing leveling unique priced at 5000 div).
 /// </summary>
-public readonly record struct PriceResult(string Name, double Exalted, int Quantity, string Category)
+public readonly record struct PriceResult(string Name, double Exalted, int Quantity, string Category, int Supply = -1)
 {
-    public bool LowConfidence(int minQty) => Quantity < minQty;
+    public bool LowConfidence(int minQty) => minQty > 0 &&
+        (Supply >= 0 ? Supply < minQty : Quantity > 0 && Quantity < minQty);
 }
 
 /// <summary>
@@ -56,12 +57,12 @@ public sealed class PriceBook
     // (Mystic/Prismatic/Swift/Runic/… Alloy), Verisium, Starlit Ores, and Crests — the runeforge reward
     // pool. Without it those rewards have no price and draw no overlay label.
     private static readonly string[] ExchangeTypes =
-        { "Currency", "Runes", "Fragments", "Essences", "Expedition", "Verisium", "Breach", "Ritual",
+        { "Currency", "Forgemarks", "Runes", "Fragments", "Essences", "Expedition", "Verisium", "Breach", "Ritual",
           "Delirium", "UncutGems", "Abyss", "SoulCores", "LineageSupportGems", "Idols" };
 
     private const string NinjaExchange = "https://poe.ninja/poe2/api/economy/exchange/current/overview";
     private const string NinjaStashItem = "https://poe.ninja/poe2/api/economy/stash/current/item/overview";
-    private const int CacheVersion = 1;
+    private const int CacheVersion = 2;
 
     private static readonly HttpClient Http = CreateHttp();
     private static readonly JsonSerializerOptions Json = new()
@@ -94,7 +95,7 @@ public sealed class PriceBook
     public DateTime LastFetchUtc => _lastFetchUtc;
     public int RefreshIntervalMinutes { get; set; } = 30;
 
-    private sealed record PricedItem(string Name, double Exalted, int Quantity, string Category);
+    private sealed record PricedItem(string Name, double Exalted, int Quantity, string Category, int Supply = -1);
 
     public PriceBook(string cachePath, string? leagueOverride = null)
     {
@@ -161,19 +162,29 @@ public sealed class PriceBook
     }
 
     /// <summary>Look up a unique by its 2D-art basename (e.g. "Earthbound") — the in-game item read key.</summary>
-    public PriceResult? TryByArt(string? artBasename)
+    public PriceResult? TryByArt(string? artBasename, string? baseType = null)
     {
         if (string.IsNullOrWhiteSpace(artBasename)) return null;
-        return _byArt.TryGetValue(artBasename.Trim(), out var p)
-            ? new PriceResult(p.Name, p.Exalted, p.Quantity, p.Category) : null;
+        return Lookup(_byArt, artBasename.Trim(), baseType);
     }
 
     /// <summary>Look up any priced item (unique or currency) by display name.</summary>
-    public PriceResult? TryByName(string? name)
+    public PriceResult? TryByName(string? name, string? baseType = null)
     {
         if (string.IsNullOrWhiteSpace(name)) return null;
-        return _byName.TryGetValue(Normalize(name), out var p)
-            ? new PriceResult(p.Name, p.Exalted, p.Quantity, p.Category) : null;
+        return Lookup(_byName, Normalize(name), baseType);
+    }
+
+    // Entries for known base variants live in the same immutable index as their ordinary keys.
+    // A separator outside item names avoids collisions and keeps cache serialization straightforward.
+    private static string VariantKey(string key, string baseType) => key + '\u001f' + baseType.Trim();
+
+    private static PriceResult? Lookup(Dictionary<string, PricedItem> index, string key, string? baseType)
+    {
+        if (!string.IsNullOrWhiteSpace(baseType) && index.TryGetValue(VariantKey(key, baseType), out var exact))
+            return new PriceResult(exact.Name, exact.Exalted, exact.Quantity, exact.Category, exact.Supply);
+        return index.TryGetValue(key, out var item)
+            ? new PriceResult(item.Name, item.Exalted, item.Quantity, item.Category, item.Supply) : null;
     }
 
     /// <summary>Convert an Exalted value to a short display string in the largest sensible unit.</summary>
@@ -277,7 +288,9 @@ public sealed class PriceBook
                 if (string.IsNullOrWhiteSpace(m.Name) || ln.PrimaryValue <= 0) continue;
                 var ex = ln.PrimaryValue * rate;
                 var qty = (int)Math.Clamp(ln.VolumePrimaryValue ?? 0, 0, int.MaxValue);
-                var item = new PricedItem(m.Name.Trim(), ex, qty, type);
+                var units = ln.VolumePrimaryValue is > 0
+                    ? (int)Math.Clamp(Math.Round(ln.VolumePrimaryValue.Value / ln.PrimaryValue), 1, int.MaxValue) : -1;
+                var item = new PricedItem(m.Name.Trim(), ex, qty, type, units);
                 Upsert(byName, Normalize(m.Name), item);
                 var art = ArtBasenameFromIcon(m.Image);
                 if (art != null) Upsert(byArt, art, item, preferVolume: true);
@@ -300,17 +313,23 @@ public sealed class PriceBook
             {
                 if (string.IsNullOrWhiteSpace(ln.Name) || ln.PrimaryValue <= 0) continue;
                 var ex = ln.PrimaryValue * rate;
-                var item = new PricedItem(ln.Name.Trim(), ex, ln.ListingCount ?? 0, type);
-                Upsert(byName, Normalize(ln.Name), item);
+                var item = new PricedItem(ln.Name.Trim(), ex, ln.ListingCount ?? 0, type, ln.ListingCount ?? -1);
+                var key = Normalize(ln.Name);
+                Upsert(byName, key, item, preferVolume: true);
+                if (!string.IsNullOrWhiteSpace(ln.BaseType)) Upsert(byName, VariantKey(key, ln.BaseType), item, preferVolume: true);
                 var art = ArtBasenameFromIcon(ln.Icon);
-                if (art != null) Upsert(byArt, art, item, preferVolume: true);
+                if (art != null)
+                {
+                    Upsert(byArt, art, item, preferVolume: true);
+                    if (!string.IsNullOrWhiteSpace(ln.BaseType)) Upsert(byArt, VariantKey(art, ln.BaseType), item, preferVolume: true);
+                }
             }
             return data.Core;
         }
         catch { return null; }
     }
 
-    /// <summary>Insert/replace on a key collision. By NAME (unique keys) keep the higher value. By ART,
+    /// <summary>Insert/replace on a key collision. For uniques the common listing wins. By ART,
     /// currency TIERS share one icon (Exalted/Greater/Perfect Exalted → same "CurrencyAddModToRare" art),
     /// so keeping the most VALUABLE made every plain Exalted inherit Perfect Exalted's price — instead keep
     /// the MOST-TRADED listing (<paramref name="preferVolume"/>), which is the common drop.</summary>
@@ -358,7 +377,7 @@ public sealed class PriceBook
         {
             if (!File.Exists(_cachePath)) { Status = "no cache; will fetch"; return; }
             var dto = JsonSerializer.Deserialize<CacheDto>(File.ReadAllText(_cachePath), Json);
-            if (dto?.Version != CacheVersion)
+            if (dto is null || dto.Version is < 1 or > CacheVersion)
             {
                 Status = "outdated price cache; will fetch";
                 return;
@@ -368,7 +387,7 @@ public sealed class PriceBook
             _byArt = new Dictionary<string, PricedItem>(dto.ByArt, StringComparer.OrdinalIgnoreCase);
             _byName = new Dictionary<string, PricedItem>(dto.ByName, StringComparer.OrdinalIgnoreCase);
             _league = dto.League;
-            _lastFetchUtc = dto.FetchedUtc;
+            _lastFetchUtc = dto.Version == CacheVersion ? dto.FetchedUtc : DateTime.MinValue;
             if (dto.ExPerDivine > 0) ExPerDivine = dto.ExPerDivine;
             if (dto.ExPerChaos > 0) ExPerChaos = dto.ExPerChaos;
             Status = $"cache: {ItemCount} entries for '{_league}'";
@@ -436,6 +455,7 @@ public sealed class PriceBook
         // branch on ValueKind (uniques carry name/icon inline so their id is unused).
         public JsonElement Id { get; set; }
         public string? Name { get; set; }            // uniques: display name
+        public string? BaseType { get; set; }        // uniques: base item variant
         public string? Icon { get; set; }            // uniques: absolute art url
         public double PrimaryValue { get; set; }     // Value in the overview's primary currency.
         public double? VolumePrimaryValue { get; set; } // exchange: trade volume (confidence)

@@ -330,7 +330,7 @@ public sealed class DisplayRules
         private readonly bool _anyCat;
         private readonly bool[] _catMask = new bool[7];    // EntityCategory has 7 members (Player..Other)
         private readonly (string sub, Regex? glob)[]? _match; // null = any
-        private readonly (string sub, Regex? glob)[]? _mods;  // null = any (matched vs the entity's mod-id list)
+        private readonly (string sub, Regex? glob)[][]? _mods; // null = any; OR clauses of AND terms
         private readonly bool _anyRarity;                  // true = no rarity filter
         private readonly Poe2Live.Rarity _rarity;          // matched rarity enum (sentinel if unparseable → never matches)
         private readonly int _reaction, _life, _chest, _poi, _enc; // 0 any / 1 / 2
@@ -344,14 +344,13 @@ public sealed class DisplayRules
                 foreach (var c in r.Categories)
                 {
                     if (string.Equals(c, "Tile", StringComparison.OrdinalIgnoreCase)) _isTile = true;
-                    else if (Enum.TryParse<Poe2Live.EntityCategory>(c, ignoreCase: true, out var ec)) _catMask[(int)ec] = true;
+                    else if (Enum.TryParse<Poe2Live.EntityCategory>(c, ignoreCase: true, out var ec) &&
+                        (uint)ec < (uint)_catMask.Length) _catMask[(int)ec] = true;
                 }
             _match = r.Match is { Count: > 0 }
                 ? r.Match.Where(m => !string.IsNullOrEmpty(m)).Select(CompileTerm).ToArray() : null;
             if (_match is { Length: 0 }) _match = null;
-            _mods = r.Mods is { Count: > 0 }
-                ? r.Mods.Where(m => !string.IsNullOrEmpty(m)).Select(CompileTerm).ToArray() : null;
-            if (_mods is { Length: 0 }) _mods = null;
+            _mods = CompileModClauses(r.Mods);
             _anyRarity = string.IsNullOrEmpty(r.Rarity);
             _rarity = _anyRarity ? default
                 : Enum.TryParse<Poe2Live.Rarity>(r.Rarity, ignoreCase: true, out var rr) ? rr : (Poe2Live.Rarity)int.MaxValue;
@@ -404,14 +403,39 @@ public sealed class DisplayRules
         private bool AnyMatchMods(IReadOnlyList<string>? mods)
         {
             if (mods is not { Count: > 0 }) return false;
-            foreach (var (sub, glob) in _mods!)
-                for (var i = 0; i < mods.Count; i++)
+            foreach (var clause in _mods!)
+            {
+                var all = true;
+                foreach (var (sub, glob) in clause)
                 {
-                    var m = mods[i];
-                    if (glob != null) { if (glob.IsMatch(m)) return true; }
-                    else if (m.Contains(sub, StringComparison.OrdinalIgnoreCase)) return true;
+                    var matched = false;
+                    for (var i = 0; i < mods.Count; i++)
+                    {
+                        var m = mods[i];
+                        if (!(glob != null ? glob.IsMatch(m) : m.Contains(sub, StringComparison.OrdinalIgnoreCase))) continue;
+                        matched = true;
+                        break;
+                    }
+                    if (!matched) { all = false; break; }
                 }
+                if (all) return true;
+            }
             return false;
+        }
+
+        private static (string sub, Regex? glob)[][]? CompileModClauses(List<string>? raw)
+        {
+            if (raw is not { Count: > 0 } || raw.All(string.IsNullOrEmpty)) return null;
+            var clauses = new List<(string, Regex?)[]>();
+            foreach (var text in raw)
+            {
+                if (string.IsNullOrWhiteSpace(text)) continue;
+                var terms = text.Split('+', StringSplitOptions.TrimEntries);
+                if (terms.Any(string.IsNullOrEmpty)) continue;
+                clauses.Add(terms.Select(CompileTerm).ToArray());
+            }
+            // A nonempty but malformed filter is unsatisfiable, never a wildcard that hides all monsters.
+            return clauses.ToArray();
         }
 
         /// <summary>A term with <c>*</c>/<c>?</c> compiles to an anchored glob regex (mirrors

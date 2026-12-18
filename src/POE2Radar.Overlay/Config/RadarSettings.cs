@@ -26,6 +26,10 @@ public sealed class RadarSettings
 
     // ── Radar display toggles. ──
     public bool ShowMonsters { get; set; } = true;
+    public bool ShowDistantEntities { get; set; }
+    public bool ShowRoomLandmarks { get; set; }
+    public bool BattlefieldAdvisorEnabled { get; set; }
+    public bool BattlefieldReserveSiege { get; set; }
     public bool ShowTerrain { get; set; } = true;
     // The player position blip at map-center. Default on (prior behavior); some prefer it off.
     public bool ShowPlayerBlip { get; set; } = true;
@@ -93,6 +97,8 @@ public sealed class RadarSettings
     // preset seeds ONCE even on a config from before the preset existed (where RulesInitialized was already
     // true). The seed is ADDITIVE — it only adds the built-in target names/colours, never clears user rules.
     public bool AtlasCastlesSeeded { get; set; }
+    public bool AtlasOutpostsSeeded { get; set; }
+    public bool AtlasPlayerHideoutsSeeded { get; set; }
     public bool AtlasTargetsSeeded { get; set; }
     // DEBUG: draw EVERY atlas node (overriding the highlight-only rule) — for offset/coverage diagnostics.
     // Off by default: normally only nodes matching AtlasHighlightTags (or manually selected) are drawn.
@@ -160,10 +166,8 @@ public sealed class RadarSettings
     public bool SupplyChestPathMigrated { get; set; }
     public bool SupplyEstimateRuleSeeded { get; set; }
 
-    // ── Auto-flask master enable (the F8 in-game kill-switch persists here so a disabled state survives
-    //    a restart). Defaults off. This is
-    //    deliberately NOT writable via the HTTP API — automation is only ever armed from the local F8 key. ──
-    public bool AutoFlaskEnabled { get; set; }
+    // F8 saves the user's choice across launches. Normal launches use this default when no choice is saved.
+    public bool AutoFlaskEnabled { get; set; } = true;
 
     // ── Auto-flask thresholds + per-flask cooldowns (milliseconds). ──
     // What the (single) life-flask key triggers on: "Health" watches HP% only (default — unchanged
@@ -196,12 +200,12 @@ public sealed class RadarSettings
 
     // ── Ground-item value overlay (unique drops): name + price over the loot icon, border if above value. ──
     public GroundItemSettings GroundItems { get; set; } = new();
+    public bool GroundForgemarksSeeded { get; set; }
 
     // ── Hover price: chip beside the game's item tooltip (inventory/stash/vendor); stacks show per-unit + total. ──
     public HoverPriceSettings HoverPrice { get; set; } = new();
 
     // ── Runeshape-monolith reward overlay: value-coloured map icon + N badge + nearby reward panel. ──
-    public bool ExpeditionPricingResetV1 { get; set; }
     public MonolithSettings Monoliths { get; set; } = new();
 
     // ── Currency Exchange (Kalguur market) order-book depth overlay: top-right panel with the best
@@ -437,7 +441,7 @@ public sealed class TerrainSettings
 /// </summary>
 public sealed class MonolithSettings
 {
-    public bool Enabled { get; set; }
+    public bool Enabled { get; set; } = true;
     // Value tiers (best offered reward, Exalted): green ≥ HighlightMinEx, yellow from 0.6×, neutral below.
     public double HighlightMinEx { get; set; } = 30.0;
     public double MinRewardEx { get; set; } = 1.0;       // hide reward rows below this (panel + dashboard)
@@ -487,7 +491,7 @@ public sealed class GroundItemSettings
     // the high-value stackables. Empty list ⇒ nothing shows.
     public List<string> Categories { get; set; } = new()
     {
-        "Uniques", "Currency", "Runes", "SoulCores", "Essences", "Fragments",
+        "Uniques", "Currency", "Forgemarks", "Runes", "SoulCores", "Essences", "Fragments",
         "UncutGems", "Delirium", "Tablets", "Idols", "Abyss", "Ritual",
     };
 }
@@ -500,6 +504,7 @@ public sealed class GroundItemSettings
 public sealed class HoverPriceSettings
 {
     public bool Enabled { get; set; } = true;
+    public bool ShowItemInspection { get; set; }
     public double HighlightMinEx { get; set; } = 10.0;   // emphasize the chip when the (stack) value ≥ this many Exalted
 }
 
