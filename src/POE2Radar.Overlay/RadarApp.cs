@@ -1873,14 +1873,18 @@ public sealed class RadarApp : IDisposable
     private bool Thin(Pricing.PriceResult p) => p.Thin(_settings.GroundItems.MinSupply);
 
     /// <summary>Classify an Exalted price into the currency-indexed 5-tier hierarchy using live Chaos and
-    /// Divine rates. Thin-supply items are capped at Medium so mislisted asks never get high-value highlights.</summary>
+    /// Divine rates. Jackpot scales dynamically as Clamp(Round(ExPerDivine / ExPerChaos), 5, 50) Divines
+    /// (fallback 20 Divines). Thin-supply items are capped at Medium so mislisted asks never get high-value highlights.</summary>
     private PriceTier ClassifyPriceTier(double ex, string? formattedText, bool thin)
     {
         var exPerChaos = _priceBook.ExPerChaos > 1.0 ? _priceBook.ExPerChaos : 12.0;
         var exPerDivine = _priceBook.ExPerDivine;
         if (thin) return ex >= exPerChaos ? PriceTier.Medium : PriceTier.Low;
 
-        if (exPerDivine > 1.0 && ex >= 5.0 * exPerDivine) return PriceTier.Jackpot;
+        var jackpotDivs = (exPerDivine > 1.0 && _priceBook.ExPerChaos > 1.0)
+            ? Math.Clamp(Math.Round(exPerDivine / exPerChaos), 5.0, 50.0)
+            : 20.0;
+        if (exPerDivine > 1.0 && ex >= jackpotDivs * exPerDivine) return PriceTier.Jackpot;
         if ((exPerDivine > 1.0 && ex >= exPerDivine)
             || (!string.IsNullOrEmpty(formattedText) && formattedText.Contains("div", StringComparison.OrdinalIgnoreCase)))
             return PriceTier.Divine;

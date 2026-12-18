@@ -115,8 +115,8 @@ public enum PriceTier : byte
     Low     = 1, // < 1 Chaos
     Medium  = 2, // >= 1 Chaos and < 4 Chaos
     Good    = 3, // >= 4 Chaos and < 1 Divine
-    Divine  = 4, // >= 1 Divine and < 5 Divine
-    Jackpot = 5, // >= 5 Divine
+    Divine  = 4, // >= 1 Divine and < dynamic Jackpot threshold
+    Jackpot = 5, // >= Clamp(Round(Div/Chaos), 5, 50) Divines (fallback 20 Divines)
 }
 
 /// <summary>What the PoE2 renderer needs each frame. Built fresh by <see cref="RadarApp"/>.</summary>
