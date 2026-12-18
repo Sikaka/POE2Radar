@@ -718,7 +718,7 @@ public static class Poe2
     public static class Expedition
     {
         public const int MapInfoUiChildIndex = 6;    // ✓ UiRoot[6] — area info & map mods list
-        public const int HudUiChildIndex     = 102;  // ✓ UiRoot[102] — HUD container holding Expedition detonator bar
+        public const int HudUiChildIndex     = 103;  // ✓ UiRoot[102..103] — HUD container (shifts ±1 with active league UI; scanned dynamically)
         public const float BaseRadiusGrid    = 30f;  // base explosive blast radius in grid cells
         public const float BaseRangeGrid     = 87f;  // base explosive placement range in grid cells
     }
