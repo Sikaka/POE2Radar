@@ -1,6 +1,7 @@
 using System.Net.Http;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using POE2Radar.Core.Game;
 
 namespace POE2Radar.Overlay.Pricing;
 
@@ -172,12 +173,12 @@ public sealed class PriceBook
     public PriceResult? TryByName(string? name, string? baseType = null)
     {
         if (string.IsNullOrWhiteSpace(name)) return null;
-        return Lookup(_byName, Normalize(name), baseType);
+        return Lookup(_byName, Normalize(LocalizedItemNames.ToEnglish(name)), baseType);
     }
 
     // Entries for known base variants live in the same immutable index as their ordinary keys.
     // A separator outside item names avoids collisions and keeps cache serialization straightforward.
-    private static string VariantKey(string key, string baseType) => key + '\u001f' + baseType.Trim();
+    private static string VariantKey(string key, string baseType) => key + '\u001f' + LocalizedItemNames.ToEnglish(baseType);
 
     private static PriceResult? Lookup(Dictionary<string, PricedItem> index, string key, string? baseType)
     {

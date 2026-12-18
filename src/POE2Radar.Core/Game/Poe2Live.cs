@@ -93,7 +93,7 @@ public sealed partial class Poe2Live
     /// <summary>A static tile-based landmark: a notable terrain feature and its grid centroid.
     /// <paramref name="CuratedName"/> is an optional curated friendly label (null when none matches);
     /// <paramref name="Name"/> is the derived-from-path fallback.</summary>
-    public readonly record struct Landmark(string Name, string Path, System.Numerics.Vector2 Center, int TileCount, string? CuratedName = null)
+    public readonly record struct Landmark(string Name, string Path, System.Numerics.Vector2 Center, int TileCount, string? CuratedName = null, bool Community = false)
     {
         /// <summary>Stable per-CLUSTER identity for nav selection. A tile path can now yield several
         /// landmarks (one per spatial cluster — e.g. each stair-up section of a multi-level dungeon),
@@ -739,6 +739,7 @@ public sealed partial class Poe2Live
     private List<Landmark>? _landmarks;
     private nint _landmarksKey = -1;
     private bool _landmarksHaveTerrain;
+    private bool _landmarksHaveCommunity;
 
     /// <summary>Optional Overlay-supplied matcher: given a tile path, returns a friendly label (possibly
     /// empty) when the user wants that tile surfaced as a landmark, or null to ignore it. Lets users add
@@ -820,20 +821,21 @@ public sealed partial class Poe2Live
     /// for "interesting" features, with the grid centroid of each group. This is the pre-explored
     /// "X is over here" layer — terrain-feature granularity, not a per-monster spawn table.
     /// </summary>
-    public IReadOnlyList<Landmark> Landmarks(nint areaInstance, TerrainData? grid = null, bool includeRooms = false)
+    public IReadOnlyList<Landmark> Landmarks(nint areaInstance, TerrainData? grid = null, bool includeRooms = false, bool includeCommunity = false)
     {
         var terrain = areaInstance + ResolveTerrainOffset(areaInstance);
-        if (areaInstance != _landmarksKey || _landmarks is null || (grid is not null && !_landmarksHaveTerrain))
+        if (areaInstance != _landmarksKey || _landmarks is null || (grid is not null && !_landmarksHaveTerrain) || includeCommunity != _landmarksHaveCommunity)
         {
             if (!TryTileTable(terrain, out var tilesX, out var first, out var count)) return Array.Empty<Landmark>();
-            _landmarks = ScanLandmarks(AreaCode(areaInstance), tilesX, first, count, grid);
+            _landmarks = ScanLandmarks(AreaCode(areaInstance), tilesX, first, count, grid, includeCommunity);
             _landmarksHaveTerrain = grid is not null;
+            _landmarksHaveCommunity = includeCommunity;
             _landmarksKey = areaInstance;
         }
         return includeRooms && grid is not null ? WithRoomLandmarks(areaInstance, grid, _landmarks) : _landmarks;
     }
 
-    private List<Landmark> ScanLandmarks(string areaCode, long tilesX, nint first, long count, TerrainData? grid)
+    private List<Landmark> ScanLandmarks(string areaCode, long tilesX, nint first, long count, TerrainData? grid, bool includeCommunity)
     {
         var result = new List<Landmark>();
 
@@ -843,8 +845,8 @@ public sealed partial class Poe2Live
         // stair-down sections connecting layers — and averaging them lands a marker in the dead space
         // between, pointing at nothing. Clustering yields one landmark per actual spot. Cache path by
         // TgtFilePtr so we read each distinct tile type's StdWString once (dozens), not per tile.
-        var pathCache = new Dictionary<nint, string?>();
-        var cellsByPath = new Dictionary<string, List<(int tx, int ty)>>();
+        var pathCache = new Dictionary<nint, (string? Path, RadarTargetCatalog.TileRule? Rule)>();
+        var cellsByPath = new Dictionary<(string Path, RadarTargetCatalog.TileRule? Rule), List<(int tx, int ty)>>();
         var estimateSupplies = grid != null && areaCode is ['G', >= '1' and <= '6', '_', ..] &&
             !areaCode.Contains("_town", StringComparison.OrdinalIgnoreCase) &&
             CustomLandmarkMatch?.Invoke(SupplyTerrain.Path) != null;
@@ -856,7 +858,7 @@ public sealed partial class Poe2Live
             var tile = first + (nint)(i * Poe2.TileStructureSize);
             var tgtFile = Ptr(tile + Poe2.TileStructure.TgtFilePtr);
             if (tgtFile == 0) continue;
-            if (!pathCache.TryGetValue(tgtFile, out var path))
+            if (!pathCache.TryGetValue(tgtFile, out var entry))
             {
                 var p = ReadStdWString(tgtFile + Poe2.TgtFileStruct.TgtPath);
                 if (estimateSupplies && SupplyTerrain.IsBlank(p)) blankTypes.Add(tgtFile);
@@ -866,31 +868,58 @@ public sealed partial class Poe2Live
                 // as noise; users now opt into any tile via Tile rules + the dashboard picker.
                 var keep = Curated(areaCode, p) != null
                            || CustomLandmarkMatch?.Invoke(p) != null;
-                path = keep ? p : null;
-                pathCache[tgtFile] = path;
+                RadarTargetCatalog.TileRule? rule = null;
+                // The existing curated/user labels take precedence, including explicit suppression.
+                if (!keep && includeCommunity && !string.IsNullOrEmpty(p) &&
+                    RoomOverrideLookup?.Invoke(areaCode, p).Found != true)
+                {
+                    var detail = Ptr(tgtFile + Poe2.TgtFileStruct.TgtDetailPtr);
+                    var detailName = detail != 0 ? ReadStdWString(detail + Poe2.TgtDetailStruct.Name) : null;
+                    rule = RadarTargetCatalog.Shared.TryMatchTileRule(areaCode, p, detailName);
+                }
+                entry = (keep || rule != null ? p : null, rule);
+                pathCache[tgtFile] = entry;
             }
             if (blankTypes.Contains(tgtFile))
                 blankTiles.Add(((int)(i % tilesX), (int)(i / tilesX)));
-            if (path is null) continue;
-            (cellsByPath.TryGetValue(path, out var cells) ? cells : cellsByPath[path] = new())
+            if (entry.Path is null) continue;
+            var key = (entry.Path, entry.Rule);
+            (cellsByPath.TryGetValue(key, out var cells) ? cells : cellsByPath[key] = new())
                 .Add(((int)(i % tilesX), (int)(i / tilesX)));
         }
 
         var cell = Poe2.Terrain.TileGridCells;
-        foreach (var (path, cells) in cellsByPath)
+        var community = new List<(Landmark Mark, RadarTargetCatalog.TileRule Rule)>();
+        foreach (var ((path, rule), cells) in cellsByPath)
         {
             var name = LandmarkName(path);
             // Curated label wins; else a non-empty user label; else null (derived name shows). Same
             // for every cluster of this path (they're the same feature type in different spots).
-            var curated = Curated(areaCode, path) ?? NonEmpty(CustomLandmarkMatch?.Invoke(path));
+            var curated = rule?.Label ?? Curated(areaCode, path) ?? NonEmpty(CustomLandmarkMatch?.Invoke(path));
             foreach (var cluster in ClusterTiles(cells, Math.Clamp(LandmarkClusterGap, 0, 64)))
             {
                 double sx = 0, sy = 0;
                 foreach (var (tx, ty) in cluster) { sx += tx; sy += ty; }
                 var center = new System.Numerics.Vector2(
                     (float)(sx / cluster.Count * cell), (float)(sy / cluster.Count * cell));
-                result.Add(new Landmark(name, path, center, cluster.Count, curated));
+                var mark = new Landmark(name, path, center, cluster.Count, curated, rule != null);
+                if (rule is null) result.Add(mark);
+                else community.Add((mark, rule));
             }
+        }
+        // The alternate patterns describe the same target. Prefer observed primary candidates,
+        // then one well-bounded alternative, and drop unexpectedly common decorative matches.
+        foreach (var entry in community.GroupBy(c => c.Rule.EntryIndex))
+        {
+            var primary = entry.Where(c => !c.Rule.IsAlternative).ToArray();
+            var candidates = primary.Length > 0 && primary[0].Rule.ExpectedCount >= primary.Length
+                ? primary : entry.Where(c => c.Rule.IsAlternative).GroupBy(c => c.Rule)
+                    .Select(g => g.ToArray()).FirstOrDefault(g => g[0].Rule.ExpectedCount >= g.Length);
+            if (candidates == null) continue;
+            foreach (var candidate in candidates)
+                if (!result.Any(m => string.Equals(m.CuratedName, candidate.Mark.CuratedName, StringComparison.OrdinalIgnoreCase) &&
+                    System.Numerics.Vector2.DistanceSquared(m.Center, candidate.Mark.Center) <= cell * cell * 4))
+                    result.Add(candidate.Mark);
         }
         if (grid != null && blankTiles.Count >= 9)
             result.AddRange(SupplyTerrain.Estimates(grid, blankTiles));

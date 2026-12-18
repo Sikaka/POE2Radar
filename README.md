@@ -18,9 +18,12 @@ quality-of-life feature.
   **POIs** (anything the game flags with a minimap icon) shown with a ring. Optional world-space
   **HP bars** over monsters. Enable **Distant entities** in Settings to experiment with the
   sleeping entity map for far monsters, chests and Abyss markers.
+  **Remember Abyss markers** retains observed locations and completion for the current area.
 - **Tile landmarks** — static features pulled from terrain tile data (boss arenas, area
   transitions, …), shown the moment you enter an area, with community-curated friendly names.
   Optional **Room landmarks** uses AreaGraph room geometry for additional campaign targets.
+  **Community landmarks** adds area-scoped tile aliases and live entity targets, with optional
+  auto-selection on area entry. **Partial navigation routes** guide to the nearest reachable cell.
 - **Atlas overlay** — highlights maps and content, including Deadly Map Boss, Citadels and
   Conquerors castles, usable Recruitment Outposts and the player hideout. Routes start from
   accessible maps. Castle and outpost matches use live area codes and state.
@@ -30,15 +33,22 @@ quality-of-life feature.
   tag, including revealing what **unidentified uniques** are. Unique variants use their base type
   when available; thin supply is flagged with `?`. Filter by category and value floor. Optional
   **Gear inspection** shows item level, socket count and explicit-mod count for hovered gear.
+  The Item Value tab also offers optional vendor/stash highlights, local rare gear build-fit
+  hints, and currency-relative colors. Traditional Chinese item names match English market entries.
 - **League reward values** — prices Ritual rewards, War Spoils and War Provisions by stack total,
   including Forgemarks and Bloodmarks through poe.ninja. Expedition monolith and Runeforge pricing
   uses the recovered 1.0 rune layout. The **Monolith Rewards** switch controls the feature;
   saved settings are respected. Unresolved anchors produce no recipe predictions.
+- **Expedition planner** — enable the Expedition dashboard tab before placing explosives. Search for
+  a route across runic markers, chests, remnants, Logbook caves/bosses and priced monoliths, using
+  the detected explosive count and placement geometry. Select the remnant hazards your build must
+  avoid. The overlay draws the resulting numbered suggestions and blast circles for manual placement.
 - **Battlefield advisor** — enable in Settings for experimental Conquerors placement suggestions
   based on troop traits and enemy resistances. The overlay displays suggested front/back lanes and
   siege reservation. Troop placement is performed manually in game.
 - **Monster threat detection** — flags dangerous rare/magic monster mods and auras. Combine
-  multiple mod terms with `+` (all required) and commas (any alternative).
+  multiple mod terms with `+` (all required) and commas (any alternative). The Rules tab also has
+  a visual AND/OR builder with searchable English names.
 - **Navigation** — pick any landmark, POI, or entity as a destination and the overlay draws a
   smoothed A* route to it: on the in-game map when it's open, or as waypoints on the world ground
   when it's closed. Multi-select (each route its own color). Auto-nav patterns (e.g. the expedition
@@ -113,6 +123,11 @@ probes to re-discover them. There is no live oracle for PoE2, so validation is v
 Memory-layout research and the AOB approach draw heavily on the open-source **GameHelper2** project
 (its `GameOffsets` were the starting reference for PoE2's struct shapes). GameHelper2 is not
 redistributed here; only independently re-validated offset values are recorded in this repo.
+
+Community contributions include davidgao93's [Expedition planner](https://github.com/Sikaka/POE2Radar/pull/27),
+Sunkyoku's [radar target catalog](https://github.com/Sikaka/POE2Radar/pull/15),
+[mod rule builder](https://github.com/Sikaka/POE2Radar/pull/16) and [item highlights](https://github.com/Sikaka/POE2Radar/pull/17),
+and xmrea / shanhq96's [Abyss, pricing and rare gear improvements](https://github.com/Sikaka/POE2Radar/pull/25).
 
 ## License
 

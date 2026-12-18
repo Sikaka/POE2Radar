@@ -33,6 +33,7 @@ public sealed class RouteTracker
     /// <summary>Current smoothed waypoints (full path; <see cref="_cursor"/> marks how far we've walked).</summary>
     private List<(int x, int y)> _waypoints = new();
     private int _cursor;
+    private bool _hasAttemptedPlan;
     private DateTime _lastReplanUtc = DateTime.MinValue;
     private NumVec2 _lastGoal = new(float.MinValue, float.MinValue);
     private NumVec2 _lastReplanStart = new(float.MinValue, float.MinValue); // player pos when the last plan was requested
@@ -84,7 +85,8 @@ public sealed class RouteTracker
         var sinceReplan = (DateTime.UtcNow - _lastReplanUtc).TotalSeconds;
         if (sinceReplan < MinReplanSpacingSec) return false;   // hard anti-thrash floor only
 
-        if (_waypoints.Count == 0) return true;                 // never planned / empty
+        if (_waypoints.Count == 0)
+            return !_hasAttemptedPlan || GoalMoved(currentGoalGrid) || MovedFar(playerGrid) || sinceReplan > StaleSec;
         if (GoalMoved(currentGoalGrid)) return true;            // entity target drifted
         if (OffPath(playerGrid)) return true;                   // wandered off the line
         if (NegativeProgress(playerGrid)) return true;          // walking the wrong way
@@ -98,6 +100,7 @@ public sealed class RouteTracker
     {
         _waypoints = new List<(int x, int y)>(waypoints);
         _cursor = 0;
+        _hasAttemptedPlan = true;
         _lastReplanUtc = DateTime.UtcNow;
         _lastGoal = goal;
         ReplanInFlight = false;

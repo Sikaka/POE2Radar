@@ -6,7 +6,8 @@ namespace POE2Radar.Research;
 /// <summary>Read-only checks of the newly integrated encounter, room and gear readers on a loaded area.</summary>
 internal static class LiveFeatureCheck
 {
-    public static int Run(ProcessHandle process, MemoryReader reader, bool sampleDistant)
+    public static int Run(ProcessHandle process, MemoryReader reader, bool sampleDistant,
+        bool sampleExpedition = false, bool sampleItems = false, bool sampleCommunity = false)
     {
         var slot = AobScanner.FindGameStateSlots(process, reader)
             .FirstOrDefault(s => new Poe2Live(reader, s).TryResolve(out _, out _, out _));
@@ -26,6 +27,20 @@ internal static class LiveFeatureCheck
             Console.WriteLine($"  Landmarks: {tiles.Count} original, {rooms.Count - tiles.Count} additional room markers");
             foreach (var room in rooms.Where(r => r.Path.EndsWith(".arm", StringComparison.OrdinalIgnoreCase)).Take(12))
                 Console.WriteLine($"    {room.CuratedName} @ {room.Center}: {room.Path}");
+            if (sampleCommunity)
+            {
+                var community = live.Landmarks(area, terrain, includeRooms: true, includeCommunity: true);
+                foreach (var marker in community.Where(m => m.Community).Take(16))
+                    Console.WriteLine($"    Community: {marker.CuratedName} @ {marker.Center}: {marker.Path}");
+            }
+        }
+        if (sampleExpedition)
+        {
+            var expedition = new Poe2Expedition(reader);
+            var snapshot = expedition.Read(live, state, area, live.AreaCode(area), awake);
+            Console.WriteLine($"  Expedition: encountered={snapshot.HasEncounter}, detonated={snapshot.Detonated}, counter={snapshot.CounterVerified}, explosives={snapshot.RemainingExplosives}/{snapshot.TotalExplosives}");
+            Console.WriteLine($"    Remnants={snapshot.Remnants.Count}, readable mods={snapshot.Remnants.Count(r => r.Mods.Count > 0)}, markers={snapshot.Targets.Count}, placed={snapshot.PlacedExplosives.Count}, radius={snapshot.AutoRadiusGrid:F1}, range={snapshot.AutoRangeGrid:F1}");
+            foreach (var target in snapshot.Targets.Take(12)) Console.WriteLine($"    {target.Kind} @ {target.Grid}: {target.SubMeta}");
         }
 
         // Check the actual hover reader, and compare its item identity against both candidate UiElement slots.
@@ -35,6 +50,13 @@ internal static class LiveFeatureCheck
         {
             var width = rect.right - rect.left;
             var height = rect.bottom - rect.top;
+            if (sampleItems)
+            {
+                var panels = live.ReadOpenItemPanels(state, width, height);
+                Console.WriteLine($"  Vendor/stash: {panels.Count} verified slots, {panels.Count(s => s.Item.Mods.Count > 0)} with readable affixes");
+                foreach (var item in panels.Take(12))
+                    Console.WriteLine($"    {item.Panel}: {item.Item.BaseName} ({item.Item.Rarity}), sockets={item.Item.Sockets}, mods={item.Item.Mods.Count}, current={live.ItemSlotStillVisible(item.Element, item.Item.ItemAddr)}");
+            }
             if (Win.GetCursorPos(out var cursor) && Win.ScreenToClient(hwnd, ref cursor))
             {
                 var hover = live.ReadHoveredItem(state, width, height, cursor.X, cursor.Y);

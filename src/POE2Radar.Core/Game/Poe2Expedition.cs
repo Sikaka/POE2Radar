@@ -74,6 +74,7 @@ public sealed class Poe2Expedition
     private Vector3 _detonatorWorld;
     private bool _detonated;
     private nint _hudCounterEl;
+    private nint _hudPanelEl;
     private long _nextHudDiscovery;
 
     private readonly Dictionary<uint, Remnant> _remnants = new();
@@ -93,6 +94,7 @@ public sealed class Poe2Expedition
         _detonatorWorld = default;
         _detonated = false;
         _hudCounterEl = 0;
+        _hudPanelEl = 0;
         _nextHudDiscovery = 0;
         _remnants.Clear();
         _targets.Clear();
@@ -298,13 +300,15 @@ public sealed class Poe2Expedition
     private int ReadRemainingExplosives(nint inGameState)
     {
         // Fast path: cached HUD counter element if still valid and visible.
-        if (_hudCounterEl != 0 && Ptr(_hudCounterEl + Poe2.UiElement.Self) == _hudCounterEl && HierarchicallyVisible(_hudCounterEl))
+        if (_hudCounterEl != 0 && Ptr(_hudCounterEl + Poe2.UiElement.Self) == _hudCounterEl &&
+            TryCounterFromDetonatorPanel(_hudPanelEl) == _hudCounterEl)
         {
             var s = ReadStdWString(_hudCounterEl + Poe2.UiElement.Text).Trim();
             if (int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var cachedCount) && cachedCount is >= 0 and <= 99)
                 return cachedCount;
         }
         _hudCounterEl = 0;
+        _hudPanelEl = 0;
         var now = Environment.TickCount64;
         if (now < _nextHudDiscovery) return -1;
         _nextHudDiscovery = now + 1200;
@@ -323,6 +327,7 @@ public sealed class Poe2Expedition
             if (int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) && n is >= 0 and <= 99)
             {
                 _hudCounterEl = counter;
+                _hudPanelEl = known;
                 return n;
             }
         }
@@ -347,6 +352,7 @@ public sealed class Poe2Expedition
                     if (int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) && n is >= 0 and <= 99)
                     {
                         _hudCounterEl = c;
+                        _hudPanelEl = panel;
                         return n;
                     }
                 }

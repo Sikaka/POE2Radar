@@ -531,7 +531,11 @@ public sealed class ApiServer : IDisposable
         landmarkClusterGap = _settings.LandmarkClusterGap,
         showMonsters = _settings.ShowMonsters,
         showDistantEntities = _settings.ShowDistantEntities,
+        rememberAbyssMarkers = _settings.RememberAbyssMarkers,
         showRoomLandmarks = _settings.ShowRoomLandmarks,
+        showCommunityLandmarks = _settings.ShowCommunityLandmarks,
+        autoRouteCommunityLandmarks = _settings.AutoRouteCommunityLandmarks,
+        allowPartialRoutes = _settings.AllowPartialRoutes,
         battlefieldAdvisorEnabled = _settings.BattlefieldAdvisorEnabled,
         battlefieldReserveSiege = _settings.BattlefieldReserveSiege,
         showTerrain = _settings.ShowTerrain,
@@ -558,6 +562,8 @@ public sealed class ApiServer : IDisposable
         terrain = _settings.Terrain, // walkable-terrain bitmap colors/transparency
         groundItems = _settings.GroundItems, // ground-item value overlay (enabled / highlight threshold / league)
         hoverPrice = _settings.HoverPrice, // hover-tooltip price chip (enabled / highlight threshold)
+        itemHighlight = _settings.ItemHighlight,
+        rareScoring = _settings.RareScoring,
         monoliths = _settings.Monoliths, // runeshape-monolith (expedition) reward overlay + value gate
         currencyExchange = _settings.CurrencyExchange, // currency-exchange order-book depth panel (enabled / max rows)
         // Atlas declutter / content-icon / route-chevron options + colour groups (#3/#4/#5/#7).
@@ -593,7 +599,11 @@ public sealed class ApiServer : IDisposable
                 case "offY" when TryFloat(p.Value, out var f): _settings.OffY = f; applied.Add(p.Name); break;
                 case "showMonsters" when TryBool(p.Value, out var b): _settings.ShowMonsters = b; applied.Add(p.Name); break;
                 case "showDistantEntities" when TryBool(p.Value, out var b): _settings.ShowDistantEntities = b; applied.Add(p.Name); break;
+                case "rememberAbyssMarkers" when TryBool(p.Value, out var b): _settings.RememberAbyssMarkers = b; applied.Add(p.Name); break;
                 case "showRoomLandmarks" when TryBool(p.Value, out var b): _settings.ShowRoomLandmarks = b; applied.Add(p.Name); break;
+                case "showCommunityLandmarks" when TryBool(p.Value, out var b): _settings.ShowCommunityLandmarks = b; applied.Add(p.Name); break;
+                case "autoRouteCommunityLandmarks" when TryBool(p.Value, out var b): _settings.AutoRouteCommunityLandmarks = b; applied.Add(p.Name); break;
+                case "allowPartialRoutes" when TryBool(p.Value, out var b): _settings.AllowPartialRoutes = b; applied.Add(p.Name); break;
                 case "battlefieldAdvisorEnabled" when TryBool(p.Value, out var b): _settings.BattlefieldAdvisorEnabled = b; applied.Add(p.Name); break;
                 case "battlefieldReserveSiege" when TryBool(p.Value, out var b): _settings.BattlefieldReserveSiege = b; applied.Add(p.Name); break;
                 case "showTerrain" when TryBool(p.Value, out var b): _settings.ShowTerrain = b; applied.Add(p.Name); break;
@@ -634,6 +644,33 @@ public sealed class ApiServer : IDisposable
                     break;
                 case "hoverPrice" when p.Value.ValueKind == JsonValueKind.Object:
                     if (TryParseHoverPrice(p.Value, out var hp)) { _settings.HoverPrice = hp; applied.Add(p.Name); }
+                    break;
+                case "itemHighlight" when p.Value.ValueKind == JsonValueKind.Object:
+                    try
+                    {
+                        var highlights = p.Value.Deserialize<ItemHighlightSettings>(new JsonSerializerOptions(Json) { PropertyNameCaseInsensitive = true });
+                        if (highlights != null)
+                        {
+                            highlights.Sanitize();
+                            _settings.ItemHighlight = highlights;
+                            applied.Add(p.Name);
+                        }
+                    }
+                    catch (JsonException) { }
+                    break;
+                case "rareScoring" when p.Value.ValueKind == JsonValueKind.Object:
+                    try
+                    {
+                        var rare = p.Value.Deserialize<RareScoringSettings>(new JsonSerializerOptions(Json) { PropertyNameCaseInsensitive = true });
+                        if (rare != null)
+                        {
+                            rare.MinScore = double.IsFinite(rare.MinScore) ? Math.Clamp(rare.MinScore, 1, 30) : 7;
+                            rare.UnidMinItemLevel = Math.Clamp(rare.UnidMinItemLevel, 1, 100);
+                            _settings.RareScoring = rare;
+                            applied.Add(p.Name);
+                        }
+                    }
+                    catch (JsonException) { }
                     break;
                 case "monoliths" when p.Value.ValueKind == JsonValueKind.Object:
                     if (TryParseMonoliths(p.Value, out var mono)) { _settings.Monoliths = mono; applied.Add(p.Name); }

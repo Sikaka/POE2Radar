@@ -79,6 +79,20 @@ Check(rooms.Any(r => r.Label.Contains("Beira") && RoomLandmarkCatalog.Matches(r,
     "AreaGraph area-specific room targets loaded");
 Check(!rooms.Any(r => RoomLandmarkCatalog.Matches(r, "Metadata/Terrain/Rooms/Overlays/boss_hagwitch.arm")),
     "Decorative overlay rooms excluded");
+Check(RadarTargetCatalog.Shared.TryMatchTile("G1_2", "Metadata/Terrain/Woods/AreaTransitions/Clearfell_OldForest_Transition_01.tdt") == "The Grelwood",
+    "Community tile catalog loads the area-specific exit");
+Check(RadarTargetCatalog.Shared.TryMatchTile("G1_1", "Metadata/Terrain/Unrelated.tdt", "EncampmentFront") == "Clearfell Encampment" &&
+    RadarTargetCatalog.Shared.TryMatchTile("G1_1", "Metadata/Terrain/EncampmentFront_prop.tdt") == null,
+    "Short tile alias matches the validated detail name, not unrelated terrain paths");
+var routeGrid = new byte[12 * 12];
+Array.Fill(routeGrid, (byte)1);
+for (var y = 0; y < 12; y++) routeGrid[y * 12 + 5] = 0;
+var routeTerrain = new Poe2Live.TerrainData(routeGrid, 12, 12);
+var planner = new POE2Radar.Core.Pathfinding.PathPlanner();
+Check(planner.Plan(routeTerrain, (1, 6), (10, 6)).Count == 0, "Full routes retain their existing unreachable behavior");
+var partialRoute = planner.Plan(routeTerrain, (1, 6), (10, 6), allowPartialFallback: true);
+Check(partialRoute.Count >= 2 && partialRoute[^1].x == 4 && partialRoute[^1].y == 6,
+    "Optional partial route stops at the closest walkable point without crossing a wall");
 Check(!new PriceResult("Rune", 5, 0, "Runes", -1).LowConfidence(2), "Unknown supply retains existing confidence behavior");
 Check(new PriceResult("Unique", 1000, 1, "UniqueWeapons", 1).LowConfidence(2), "Thin supply marked uncertain");
 
@@ -93,6 +107,8 @@ try
     Check(prices.TryByName("Tyranny's Grip")?.Exalted == 4, "Unique fallback retains common variant");
     Check(prices.TryByName("Tyranny's Grip", "Runemastered Ironhead Spear")?.Exalted == 200, "Unique variant by name");
     Check(prices.TryByArt("TyrannyGrip", "Runemastered Ironhead Spear")?.Exalted == 200, "Unique variant by art");
+    Check(prices.TryByName("\u66b4\u653f\u4e4b\u63e1", "\u7b26\u7149\u9435\u6728\u9577\u77db")?.Exalted == 200,
+        "Traditional Chinese item and base names join the correct English price variant");
     Check(prices.TryByArt("TyrannyGrip", "Other Base")?.Exalted == 4, "Unknown variant uses common price");
 }
 finally { File.Delete(cache); }
@@ -178,5 +194,52 @@ using (var cancelled = new CancellationTokenSource())
 }
 Check(!new POE2Radar.Overlay.Config.ExpeditionSettings().Enabled &&
     !new POE2Radar.Overlay.Config.ExpeditionSettings().HideNavPathsInExpedition, "Planner and navigation suppression are opt-in");
+Check(UiItemPanelClassifier.Classify(["Purchase Items"], 40, 50, 400, 500, 30, 1920, 1080) == UiItemPanelKind.Npc,
+    "Vendor panel geometry and title");
+Check(UiItemPanelClassifier.Classify(["Guild Stash"], 40, 50, 400, 500, 30, 1920, 1080) == UiItemPanelKind.Stash,
+    "Stash panel geometry and title");
+Check(UiItemPanelClassifier.Classify(["Stash"], 1200, 50, 400, 500, 30, 1920, 1080) == UiItemPanelKind.Unknown,
+    "Player inventory is excluded even if the stash is visible");
+Check(UiItemPanelClassifier.Classify(["Purchase Items", "Tribute:"], 40, 50, 400, 500, 30, 1920, 1080) == UiItemPanelKind.Unknown,
+    "Ritual reward window is excluded");
+var itemHighlights = POE2Radar.Overlay.Config.ItemHighlightSettings.CreateDefault();
+Check(!itemHighlights.Enabled, "Vendor/stash scanner is opt-in");
+itemHighlights.Enabled = true;
+var boots = new Poe2Live.ItemDetails(1, Poe2Live.Rarity.Magic, true, "Metadata/Items/Armours/Boots/Boots1", "Boots", 0,
+    [new("MovementVelocity1", [15], ["15% increased Movement Speed"])]);
+Check(POE2Radar.Overlay.Items.ItemHighlightEvaluator.Evaluate(boots, UiItemPanelKind.Npc, itemHighlights)?.Rule.Id == "ms-boots",
+    "Movement speed vendor preset matches actual rolled values");
+var slowBoots = boots with { Mods = [new("MovementVelocity1", [5], ["5% increased Movement Speed"])] };
+Check(POE2Radar.Overlay.Items.ItemHighlightEvaluator.Evaluate(slowBoots, UiItemPanelKind.Npc, itemHighlights) == null,
+    "Numeric condition rejects low-roll boots");
+var abyssMemory = new AbyssMarkerMemory();
+var pit = new Poe2Live.EntityDot(101, (nint)0x1234, new(10, 20), default, Poe2Live.EntityCategory.Other,
+    "Metadata/MiscellaneousObjects/Abyss/AbyssFinalNodeBase", 0, 0, true, 0, Poe2Live.Rarity.NonMonster, false);
+var abyssDots = new List<Poe2Live.EntityDot> { pit };
+abyssMemory.Update(abyssDots, 1, 1, true);
+abyssDots.Clear(); abyssMemory.Update(abyssDots, 1, 1, true);
+Check(abyssDots.Count == 1 && abyssDots[0].Address == 0, "Remembered Abyss markers never retain a live address");
+abyssDots = [pit with { Id = 102, Metadata = "Metadata/MiscellaneousObjects/Abyss/AbyssSubAreaTransition" }];
+abyssMemory.Update(abyssDots, 1, 1, true);
+Check(abyssDots.Single(d => d.Id == 101).IconComplete, "Depths entrance retires the nearby pit");
+abyssDots = [pit with { Id = 103 }]; abyssMemory.Update(abyssDots, 1, 1, true);
+Check(abyssDots.Single(d => d.Id == 103).IconComplete && !abyssDots.Any(d => d.Id == 101), "Recreated pit preserves completion and location deduplication");
+abyssDots.Clear(); abyssMemory.Update(abyssDots, 2, 2, true);
+Check(abyssDots.Count == 0, "Abyss memory clears on area transition");
+Check(PriceTierColors.Color(3, 5, 100) == 0xFF8C8C8Cu && PriceTierColors.Color(5, 5, 100) == 0xFF5BB86Au &&
+    PriceTierColors.Color(20, 5, 100) == 0xFFFFD43Bu && PriceTierColors.Color(100, 5, 100) == 0xFF00F0FFu &&
+    PriceTierColors.Color(2000, 5, 100) == 0xFFFF4DFFu, "All five currency-indexed tiers");
+Check(PriceTierColors.Color(2000, 5, 100, true) == 0xFF8C8C8Cu && PriceTierColors.Color(100, 1, 1) == 0,
+    "Thin prices stay muted and unavailable rates preserve the normal palette");
+RareItemScorer.PrepareAsync().GetAwaiter().GetResult();
+const string dexBootBase = "Metadata/Items/Armours/Boots/FourBootsDex6Endgame";
+Check(ItemTierTable.Shared.IsLoaded && ItemTierTable.Shared.Tier(dexBootBase, "MovementVelocity6")?.Tier == 1,
+    "Embedded item tiers correctly rank the top movement-speed roll for a known base");
+var rareSettings = new POE2Radar.Overlay.Config.RareScoringSettings { Enabled = true };
+var strongBoots = RareItemScorer.Score(dexBootBase,
+    [new("MovementVelocity6", [35]), new("IncreasedLife9", [95]), new("FireResist8", [45]), new("ChaosResist6", [35])], rareSettings);
+var weakBoots = RareItemScorer.Score(dexBootBase, [new("MovementVelocity1", [5])], rareSettings);
+Check(strongBoots is { Score: > 0 } && weakBoots is { } weak && strongBoots.Value.Score > weak.Score && !weak.Worth,
+    "Bundled build-fit scoring favors higher-tier useful affixes on compatible gear");
 
 Console.WriteLine("Exchange, Atlas, Monolith, vital, Battlefield, room, price, mod-filter and Expedition regression checks passed.");

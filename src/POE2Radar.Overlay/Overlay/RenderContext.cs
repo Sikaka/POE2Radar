@@ -20,6 +20,7 @@ public readonly record struct LegendEntry(NavTarget Target, int ColorSlot, bool 
 /// <summary>One selected target's smoothed A* route: the selection-order color slot (0..7) used to pick
 /// its draw/legend color and the smoothed grid-cell waypoints. Empty <see cref="Points"/> = no path.</summary>
 public readonly record struct SelectedPath(int ColorSlot, IReadOnlyList<(int x, int y)> Points);
+public readonly record struct ItemSlotHighlight(nint Element, nint Item, float X, float Y, float W, float H, string Badge, string Color);
 
 /// <summary>A monster HP bar to draw, with everything expensive already decided at world rate: the style
 /// (width + packed 0xAARRGGBB fill/border colors) was resolved once when the entity set was built; only
@@ -35,7 +36,7 @@ public readonly record struct HpBarTarget(Vector3 World, float Frac, float Width
 /// <summary><see cref="ShowName"/> = draw the resolved item NAME above the value (with a backing panel) —
 /// used for UNIDENTIFIED uniques, whose name the game hides. When false (identified uniques, runes,
 /// essences, currency…) only the value is drawn in a compact chip. <see cref="Highlight"/> adds a border.</summary>
-public readonly record struct ItemLabel(Vector3 World, string Name, string Value, bool Highlight, bool ShowName);
+public readonly record struct ItemLabel(Vector3 World, string Name, string Value, bool Highlight, bool ShowName, uint Color = 0);
 
 /// <summary>One atlas node to highlight. <see cref="X"/>/<see cref="Y"/> are the node's canvas-space
 /// RelativePos; the renderer projects them to screen via the atlas transform (scale + offset).</summary>
@@ -73,13 +74,13 @@ public readonly record struct RitualLabel(float X, float Y, float W, float H, st
 /// draws <see cref="Value"/> just past the right edge, with a border when <see cref="Highlight"/>. The match
 /// is made at world rate (the tag's text == the item name == the price key); the rect is re-read every
 /// render frame so the chip tracks the tag as the player moves.</summary>
-public readonly record struct LootTagLabel(float X, float Y, float W, float H, string Value, bool Highlight);
+public readonly record struct LootTagLabel(float X, float Y, float W, float H, string Value, bool Highlight, uint Color = 0);
 
 /// <summary>The hover price bar for the item under the cursor (inventory/stash/vendor). <see cref="X"/>..<see
 /// cref="H"/> is the game tooltip's content box; the renderer draws a single-line styled bar aligned to its
 /// width, just below its bottom edge (snapping above the top when near the screen bottom). <see cref="Text"/>
 /// is the value (stacks include the "(N × unit)" breakdown). Border/emphasis when <see cref="Highlight"/>.</summary>
-public readonly record struct HoverPriceLabel(float X, float Y, float W, float H, string Text, string Sub, bool Highlight);
+public readonly record struct HoverPriceLabel(float X, float Y, float W, float H, string Text, string Sub, bool Highlight, uint Color = 0);
 
 /// <summary>One row of the Currency Exchange order-book ladder, aggregated at world rate in RadarApp.
 /// <see cref="Ratio"/> is Get/Give for the row; <see cref="Stock"/> is its listed count; <see cref="CumStock"/>
@@ -92,7 +93,7 @@ public readonly record struct ExchangeRow(double Ratio, long Stock, long CumStoc
 /// <summary>One reward a runeshape monolith will offer (computed BEFORE the panel is opened, from the
 /// device→station read + offline catalog). <see cref="Ex"/> is the priced full-stack value in Exalted
 /// (0 = unpriced); <see cref="Runes"/> is the rune pattern (for tooltips/detail).</summary>
-public readonly record struct MonolithReward(string Name, int Count, double Ex, int Size, string Runes);
+public readonly record struct MonolithReward(string Name, int Count, double Ex, int Size, string Runes, uint Color = 0);
 
 /// <summary>A runeshape monolith to mark on the map. <see cref="Grid"/> is the device's grid position
 /// (projected like an entity dot / landmark); <see cref="Holes"/> is N (the slot count, drawn as a badge);
@@ -262,4 +263,5 @@ public sealed record RenderContext(
     bool ExchangeCollapsed = false,
     BattlefieldAdvisor.Plan? BattlefieldPlan = null, // read-only Conquerors placement suggestions
     // ── Classic Expedition explosive placement & pathing overlay (strictly circles, path, and red X warnings). ──
-    ExpeditionOverlayData? Expedition = null);
+    ExpeditionOverlayData? Expedition = null,
+    IReadOnlyList<ItemSlotHighlight>? ItemHighlights = null);

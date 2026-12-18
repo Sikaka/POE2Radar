@@ -35,7 +35,8 @@ if (HasFlag(args, "--verify-fields"))
     return POE2Radar.Research.RecoveryVerify.Run(process, reader);
 
 if (HasFlag(args, "--verify-new-offsets"))
-    return LiveFeatureCheck.Run(process, reader, HasFlag(args, "--sample-distant"));
+    return LiveFeatureCheck.Run(process, reader, HasFlag(args, "--sample-distant"),
+        HasFlag(args, "--sample-expedition"), HasFlag(args, "--sample-ui-items"), HasFlag(args, "--sample-community"));
 
 if (HasFlag(args, "--smoke"))
     return RecoveryVerify.Smoke(process, reader, HasFlag(args, "--core-only"));

@@ -22,7 +22,8 @@ public sealed class BackgroundReplanner : IDisposable
     /// <summary>A replan request: plan a route for <paramref name="TargetId"/> from start to goal on a
     /// snapshotted (immutable) terrain grid.</summary>
     public readonly record struct Request(
-        string TargetId, Poe2Live.TerrainData Terrain, (int x, int y) Start, (int x, int y) Goal);
+        string TargetId, Poe2Live.TerrainData Terrain, (int x, int y) Start, (int x, int y) Goal,
+        bool AllowPartialFallback = false);
 
     /// <summary>A finished route: the smoothed waypoints for <paramref name="TargetId"/> toward
     /// <paramref name="Goal"/>.</summary>
@@ -98,7 +99,7 @@ public sealed class BackgroundReplanner : IDisposable
 
                 try
                 {
-                    var waypoints = _planner.Plan(req.Terrain, req.Start, req.Goal);
+                    var waypoints = _planner.Plan(req.Terrain, req.Start, req.Goal, allowPartialFallback: req.AllowPartialFallback);
                     _results.Enqueue(new Result(req.TargetId, (req.Goal.x, req.Goal.y), waypoints));
                 }
                 catch (Exception ex)

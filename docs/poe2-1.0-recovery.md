@@ -22,6 +22,23 @@ The `--verify-new-offsets` probe reports the sleeping map, AreaGraph, hover-slot
 gear inspection and any visible reward or battlefield panels. League-specific encounter offsets
 need a corresponding loaded encounter for independent confirmation on this build.
 
+## v0.20.0 feature integration
+
+- PR #27 (davidgao93) supplied the Expedition animated marker `+0x288`, HUD child 102 and map-info
+  child 6, with a live 19-explosive Grand Expedition Logbook capture. The optional planner validates
+  the detected HUD counter, marker paths, walkable terrain, placement range and selected warnings.
+- PR #15 (Sunkyoku) supplies community tile/detail and entity targets. The existing short tile-name
+  and AreaGraph validation above supports the expanded catalog.
+- PR #17 (Sunkyoku) supplies vendor/stash panel classification and item rules. The new reader uses
+  the shared validated item-slot and inspection paths, including `+0x4E0` and the `+0x4F8` fallback.
+- PR #25 (xmrea / shanhq96) supplies persistent Abyss observations, optional price tiers, localized
+  item-name aliases and the bundled rare gear fit tables.
+
+`--verify-new-offsets --sample-expedition --sample-ui-items --sample-community` prints read-only
+observations for the corresponding active encounter, open panel and area. Build and fixture checks
+cover the new readers' structural classification and planner behavior. A live game session was
+unavailable when this release's additional features were integrated.
+
 ## Steam build 27464856, December 17
 
 Compared [poe2-helper at 7b916ea](https://github.com/mooltik/poe2-helper/blob/7b916ea35676e193ae8a2a9302f1a7468505321c/src/memory/offsets.rs)

@@ -228,6 +228,13 @@ internal static class DashboardHtml
   .numin.sz{width:56px}
   .mechrow{border:1px solid var(--line-soft); border-radius:3px; background:var(--panel2); padding:10px 12px; margin-bottom:8px}
   .mechrow .top{display:flex; align-items:center; gap:9px; margin-bottom:8px}
+  .modgroups{display:flex; flex-wrap:wrap; align-items:center; gap:5px; margin:6px 0}
+  .modgroup{display:inline-flex; flex-wrap:wrap; align-items:center; gap:4px; border:1px solid var(--line); border-radius:4px; padding:4px; cursor:pointer}
+  .modgroup.active{border-color:var(--gold); background:var(--panel)}
+  .modterm{display:inline-flex; gap:4px; align-items:center; padding:2px 5px; border-radius:4px; background:rgba(200,160,73,.14)}
+  .modterm button{border:0; background:none; color:var(--ink-dim); cursor:pointer; padding:0 2px}
+  .modedit{display:flex; gap:5px; align-items:center; margin-bottom:8px}
+  .modedit input{flex:1; min-width:0; margin:0}
   .mechrow .top input.mname{flex:1; font-family:inherit; font-size:12px; color:var(--ink); background:#0c0a07; border:1px solid var(--line); border-radius:2px; padding:5px 9px}
   .mechrow .matchin{width:100%; font-family:inherit; font-size:11px; color:var(--ink-dim); background:#0c0a07; border:1px solid var(--line); border-radius:2px; padding:5px 9px; margin-bottom:8px}
   .mechrow .ctl{display:flex; align-items:center; gap:9px; flex-wrap:wrap}
@@ -621,8 +628,14 @@ internal static class DashboardHtml
               <label class="sw"><input type="checkbox" data-set="showTerrain"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Distant entities<small>Read the sleeping entity map for far monsters, chests and Abyss markers (experimental)</small></div>
               <label class="sw"><input type="checkbox" data-set="showDistantEntities"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Remember Abyss markers<small>retain observed pits, cracks and depths entrances until leaving the area; display rules still apply</small></div>
+              <label class="sw"><input type="checkbox" data-set="rememberAbyssMarkers"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Room landmarks<small>Discover campaign objectives from AreaGraph rooms (experimental)</small></div>
               <label class="sw"><input type="checkbox" data-set="showRoomLandmarks"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Community landmarks<small>additional area-scoped tile and live entity targets</small></div>
+              <label class="sw"><input type="checkbox" data-set="showCommunityLandmarks"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Auto-select community targets<small>on first area entry</small></div>
+              <label class="sw"><input type="checkbox" data-set="autoRouteCommunityLandmarks"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Battlefield advisor<small>Suggest troop placement from enemy traits, tags and resistances (experimental)</small></div>
               <label class="sw"><input type="checkbox" data-set="battlefieldAdvisorEnabled"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Reserve siege slot<small>Reserve B3 for siege in the placement plan</small></div>
@@ -635,6 +648,8 @@ internal static class DashboardHtml
               <label class="sw"><input type="checkbox" data-set="hideJunk"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Navigation paths<small>draw A&#42; routes to selected landmarks</small></div>
               <label class="sw"><input type="checkbox" data-set="showPath"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Partial navigation routes<small>stop at the closest reachable point if a full path is unavailable</small></div>
+              <label class="sw"><input type="checkbox" data-set="allowPartialRoutes"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Curated landmark names<small>community labels (boss / reward / exits)</small></div>
               <label class="sw"><input type="checkbox" data-set="useCuratedLandmarks"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Overlay FPS cap<small>lower = less load on the game; 60 is smooth for a radar (15&ndash;360)</small></div>
@@ -768,10 +783,29 @@ internal static class DashboardHtml
               <input class="numin" type="number" step="0.1" min="0" data-gi="otherMinEx"></div>
             <div class="row"><div class="rl">Highlight threshold<small>border/emphasis at or above this value (Ex)</small></div>
               <input class="numin" type="number" step="1" min="0" data-gi="highlightMinEx"></div>
+            <div class="row"><div class="rl">Currency-relative price colours<small>gray, green, yellow, cyan and magenta using Chaos and Divine exchange rates</small></div>
+              <label class="sw"><input type="checkbox" data-gi="useCurrencyPriceTiers"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl hint-row">Unidentified uniques reveal their NAME + value; everything else (identified uniques, currency, runes, essences, …) shows the value only.</div></div>
           </div>
 
           <!-- Hover price chip (any item UI). -->
+          <div class="card">
+            <h3>Vendor &amp; stash highlights</h3>
+            <div class="row"><div class="rl">Enable item highlights<small>show matching item borders in vendor and stash grids</small></div>
+              <label class="sw"><input type="checkbox" data-ih="enabled"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Vendor</div><label class="sw"><input type="checkbox" data-ih="highlightNpc"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Stash</div><label class="sw"><input type="checkbox" data-ih="highlightStash"><span class="track"></span><span class="knob"></span></label></div>
+            <div id="ihRules"></div>
+            <button type="button" class="chip" id="ihAdd">+ Add highlight rule</button>
+          </div>
+          <div class="card">
+            <h3>Rare gear build fit</h3>
+            <div class="row"><div class="rl">Show build fit on hover<small>estimate how well rolled affixes suit bundled community build profiles</small></div>
+              <label class="sw"><input type="checkbox" data-rare="enabled"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Candidate score</div><input class="numin" type="number" min="1" max="30" step="0.5" data-rare="minScore"></div>
+            <div class="row"><div class="rl">Flag high-level unidentified bases</div><label class="sw"><input type="checkbox" data-rare="unidTopBases"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Minimum item level</div><input class="numin" type="number" min="1" max="100" step="1" data-rare="unidMinItemLevel"></div>
+          </div>
           <div class="card">
             <h3>On Hover</h3>
             <div class="row"><div class="rl">Show item value on hover<small>a price chip beside the game tooltip in inventory / stash / vendor / reward UIs</small></div>
@@ -868,7 +902,9 @@ async function loadSettings(){
     hover = s.hoverPrice || {};
     mono = s.monoliths || {};
     ce = s.currencyExchange || {};
-    renderHpBars(); renderTerrain(); renderGround(); renderHover(); renderMono(); renderExchange();
+    ih = s.itemHighlight || null;
+    rare = s.rareScoring || null;
+    renderHpBars(); renderTerrain(); renderGround(); renderHover(); renderMono(); renderExchange(); renderItemHighlights(); renderRareScoring();
   }catch(e){}
 }
 
@@ -900,6 +936,48 @@ function wireGround(){
   });
 }
 /* ── hover price chip (nested object: POST the whole {hoverPrice}) ── */
+let ih=null;
+let rare=null;
+function renderRareScoring(){
+  if(!rare) return;
+  $$('[data-rare]').forEach(el=>{
+    const k=el.dataset.rare;
+    if(el.type==='checkbox') el.checked=!!rare[k]; else el.value=rare[k];
+    el.onchange=()=>{rare[k]=el.type==='checkbox'?el.checked:parseFloat(el.value)||1;saveSetting('rareScoring',rare);};
+  });
+}
+function saveItemHighlights(){ if(ih) saveSetting('itemHighlight',ih); }
+function renderItemHighlights(){
+  if(!ih) return;
+  $$('[data-ih]').forEach(el=>{el.checked=!!ih[el.dataset.ih];el.onchange=()=>{ih[el.dataset.ih]=el.checked;saveItemHighlights();};});
+  const list=$('#ihRules'); if(!list) return;
+  list.innerHTML=(ih.rules||[]).map((r,i)=>`<div class="mechrow" data-i="${i}">
+    <div class="top"><label class="sw"><input type="checkbox" data-ihr="enabled"${r.enabled?' checked':''}><span class="track"></span><span class="knob"></span></label>
+      <input class="mname" data-ihr="name" value="${esc(r.name)}" aria-label="Rule name"><input type="color" data-ihr="color" value="${esc(r.color)}"><button type="button" class="chip ih-delete">×</button></div>
+    <div class="row"><div class="rl">Panel / badge</div><select data-ihr="scope">${['Both','Npc','Stash'].map(s=>`<option${r.scope===s?' selected':''}>${s}</option>`).join('')}</select><input class="mname" data-ihr="badge" value="${esc(r.badge)}" aria-label="Badge"></div>
+    <input class="matchin" data-ihr="itemTypes" value="${esc((r.itemTypes||[]).join(', '))}" placeholder="Item types, comma-separated (any if blank)">
+    <input class="matchin" data-ihr="rarities" value="${esc((r.rarities||[]).join(', '))}" placeholder="Rarities (Normal, Magic, Rare, Unique)">
+    <input class="matchin" data-ihr="modClauses" value="${esc((r.modClauses||[]).join(', '))}" placeholder="Mods: Life>=25+Resistance>=10, Spirit>=10">
+    <div class="row"><div class="rl">Minimum sockets</div><input class="numin" type="number" min="0" max="6" data-ihr="minSockets" value="${r.minSockets||0}"></div>
+    </div>`).join('');
+  $$('#ihRules .mechrow').forEach(row=>{
+    const r=ih.rules[+row.dataset.i];
+    row.querySelectorAll('[data-ihr]').forEach(el=>el.onchange=()=>{
+      const k=el.dataset.ihr;
+      if(el.type==='checkbox') r[k]=el.checked;
+      else if(el.type==='number') r[k]=Math.max(0,Math.min(6,parseInt(el.value,10)||0));
+      else if(['itemTypes','rarities','modClauses'].includes(k)) r[k]=el.value.split(',').map(s=>s.trim()).filter(Boolean);
+      else r[k]=el.value;
+      saveItemHighlights();
+    });
+    row.querySelector('.ih-delete').onclick=()=>{ih.rules.splice(+row.dataset.i,1);renderItemHighlights();saveItemHighlights();};
+  });
+  $('#ihAdd').onclick=()=>{
+    ih.rules=ih.rules||[]; if(ih.rules.length>=32) return;
+    ih.rules.push({id:'rule-'+Date.now(),name:'New rule',badge:'Item',scope:'Both',enabled:true,color:'#ffd926',itemTypes:[],rarities:[],modClauses:[],minSockets:0});
+    renderItemHighlights();saveItemHighlights();
+  };
+}
 let hover = null;
 function renderHover(){
   if(!hover) return;
@@ -1163,6 +1241,7 @@ async function loadFilters(){
 }
 /* The persistent monster-mod catalog feeds the <datalist> the Mods matcher autocompletes against, so
    you can pick a known aura/buff id instead of recalling it. Refreshed each time the Rules tab loads. */
+let modLabelMap=new Map();
 async function loadModVocab(){
   let entries=[];
   try{
@@ -1172,6 +1251,53 @@ async function loadModVocab(){
   let dl=document.getElementById('modVocab');
   if(!dl){ dl=document.createElement('datalist'); dl.id='modVocab'; document.body.appendChild(dl); }
   dl.replaceChildren(...entries.map(m=>new Option(m.label,m.id)));
+  modLabelMap=new Map(entries.map(m=>[m.id.toLowerCase(),m.label]));
+}
+function modLabel(term){ return modLabelMap.get(term.toLowerCase())||term; }
+// Return null for a malformed saved expression. Its raw editor remains available and other edits
+// leave the expression intact, preserving the matcher's fail-closed semantics.
+function parseModGroups(mods){
+  const clauses=(mods||[]).filter(s=>s!=='');
+  if(clauses.some(s=>typeof s!=='string')) return null;
+  const groups=clauses.map(s=>s.split('+').map(t=>t.trim()));
+  return groups.some(g=>g.some(t=>!t))?null:groups;
+}
+function modRuleSummary(mods){
+  const groups=parseModGroups(mods);
+  return groups?groups.map(g=>g.map(modLabel).join(' AND ')).join(' OR '):(mods||[]).join(', ');
+}
+function modBuilderHtml(r){
+  const groups=parseModGroups(r.mods);
+  if(!groups) return '<div class="hint-row">Correct the raw mod expression to edit its groups.</div>';
+  const active=Math.max(0,Math.min(r._modGroup??groups.length-1,groups.length-1));
+  const chips=groups.map((g,gi)=>(gi?' <b>OR</b> ':'')+`<div class="modgroup${gi===active?' active':''}" data-group="${gi}" title="Select this alternative">${g.map((t,ti)=>`<span class="modterm" title="${esc(t)}">${esc(modLabel(t))}<button type="button" class="mod-remove" data-group="${gi}" data-term="${ti}" title="Remove ${esc(t)}">×</button></span>`).join(' <b>AND</b> ')}</div>`).join('');
+  return `<div class="modgroups">${chips||'<span class="hint-row">Any monster mods</span>'}</div>
+    <div class="modedit"><input class="matchin mod-pick" list="modVocab" placeholder="Search mod name, ID or enter a glob" autocomplete="off">
+      <button type="button" class="chip mod-and">Add AND</button><button type="button" class="chip mod-or">Add OR</button></div>`;
+}
+function wireModBuilder(row,r,save){
+  const picker=row.querySelector('.mod-pick');
+  if(!picker) return;
+  const commit=groups=>{ r.mods=groups.filter(g=>g.length).map(g=>g.join(' + ')); renderDrules(); save(); };
+  const add=alternative=>{
+    const term=picker.value.trim();
+    if(!term||/[+,]/.test(term)) return;
+    const groups=parseModGroups(r.mods)||[];
+    const gi=alternative||!groups.length?groups.length:Math.max(0,Math.min(r._modGroup??groups.length-1,groups.length-1));
+    if(gi===groups.length) groups.push([]);
+    if(!groups[gi].some(t=>t.toLowerCase()===term.toLowerCase())) groups[gi].push(term);
+    r._modGroup=gi; commit(groups);
+  };
+  row.querySelector('.mod-and').onclick=()=>add(false);
+  row.querySelector('.mod-or').onclick=()=>add(true);
+  picker.onkeydown=e=>{ if(e.key==='Enter'){e.preventDefault();add(false);} };
+  row.querySelectorAll('.modgroup').forEach(g=>g.onclick=()=>{r._modGroup=+g.dataset.group;renderDrules();});
+  row.querySelectorAll('.mod-remove').forEach(b=>b.onclick=e=>{
+    e.stopPropagation(); const groups=parseModGroups(r.mods); if(!groups) return;
+    const gi=+b.dataset.group; groups[gi].splice(+b.dataset.term,1);
+    if(!groups[gi].length) groups.splice(gi,1);
+    r._modGroup=Math.max(0,Math.min(gi,groups.length-1)); commit(groups);
+  });
 }
 
 /* ── Display Rules: the unified ordered ruleset. The page holds the array, edits it, and re-POSTs
@@ -1179,7 +1305,12 @@ async function loadModVocab(){
 const DR_CATS=['Monster','Chest','Npc','Object','Other','Transition','Player','Tile'];
 const DR_SELECTS=[['rarity','Rarity',['Normal','Magic','Rare','Unique']],['reaction','Reaction',['Hostile','Friendly']],
   ['life','Life',['Alive','Dead']],['chest','Chest',['Opened','Unopened']],['poi','POI',['Yes','No']],['encounter','Encounter',['Active','Complete']]];
-async function saveDrules(){ try{ await fetch('/api/display-rules',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({rules:drules})}); flashF(); }catch(e){} }
+let drSave=Promise.resolve();
+async function saveDrules(){
+  const body=JSON.stringify({rules:drules});
+  drSave=drSave.catch(()=>{}).then(()=>fetch('/api/display-rules',{method:'POST',headers:{'Content-Type':'application/json'},body}));
+  try{await drSave;flashF();}catch(e){}
+}
 async function loadDrules(){ try{ const r=await getJSON('/api/display-rules'); drules=r.rules||[]; }catch(e){ drules=[]; } renderDrules(); }
 function drSel(f,l,o,cur){ return `<label class="drsel">${l}<select class="dr-cond" data-f="${f}"><option value=""${!cur?' selected':''}>any</option>`
   +o.map(x=>`<option${cur===x?' selected':''}>${x}</option>`).join('')+`</select></label>`; }
@@ -1188,7 +1319,7 @@ function drSummary(r){
   const p=[];
   p.push((r.categories&&r.categories.length)?r.categories.join('/'):'any type');
   if(r.match&&r.match.length) p.push('“'+r.match.join(', ')+'”');
-  if(r.mods&&r.mods.length) p.push('mods: '+r.mods.join(', '));
+  if(r.mods&&r.mods.length) p.push('mods: '+modRuleSummary(r.mods));
   ['rarity','reaction','life','chest','poi','encounter'].forEach(f=>{ if(r[f]) p.push(r[f]); });
   return esc(p.join(' · '));
 }
@@ -1199,7 +1330,8 @@ function drRow(r,i){
   const body=open?`<div class="drbody">
       <div class="top"><input class="mname dr-name" value="${esc(r.name)}" placeholder="rule name"></div>
       <input class="matchin dr-match" placeholder="match: metadata terms, comma-separated (blank = any)" value="${esc((r.match||[]).join(', '))}">
-      <input class="matchin dr-mods" list="modVocab" placeholder="monster mods: Fire+Projectiles (AND), ManaSiphon (OR) — blank = any" value="${esc((r.mods||[]).join(', '))}">
+      ${modBuilderHtml(r)}
+      <input class="matchin dr-mods" aria-label="Raw monster mod expression" placeholder="Raw mods: Fire+Projectiles (AND), ManaSiphon (OR)" value="${esc((r.mods||[]).join(', '))}">
       <div class="mcats"><span class="mcats-lbl">Type</span>${DR_CATS.map(c=>
         `<label class="catchip${cats.includes(c)?' on':''}"><input type="checkbox" class="dr-cat" data-cat="${c}"${cats.includes(c)?' checked':''}>${c}</label>`).join('')}</div>
       <div class="drconds">${DR_SELECTS.map(([f,l,o])=>drSel(f,l,o,r[f])).join('')}</div>
@@ -1243,7 +1375,8 @@ function renderDrules(){
     const pk=row.querySelector('.iconpick');
     row.querySelector('.dr-name').onchange=e=>{ r.name=e.target.value; save(); };
     row.querySelector('.dr-match').onchange=e=>{ r.match=e.target.value.split(',').map(s=>s.trim()).filter(Boolean); save(); };
-    row.querySelector('.dr-mods').onchange=e=>{ r.mods=e.target.value.split(',').map(s=>s.trim()).filter(Boolean); save(); };
+    row.querySelector('.dr-mods').onchange=e=>{ r.mods=e.target.value.split(',').map(s=>s.trim()).filter(Boolean); delete r._modGroup; renderDrules(); save(); };
+    wireModBuilder(row,r,save);
     row.querySelectorAll('.dr-cat').forEach(cb=>cb.onchange=()=>{ r.categories=[...row.querySelectorAll('.dr-cat:checked')].map(c=>c.dataset.cat); cb.closest('.catchip').classList.toggle('on',cb.checked); save(); });
     row.querySelectorAll('.dr-cond').forEach(sel=>sel.onchange=()=>{ r[sel.dataset.f]=sel.value||null; save(); });
     row.querySelector('.dr-hide').onchange=e=>{ r.hide=e.target.checked; row.classList.toggle('hideon',r.hide); save(); };

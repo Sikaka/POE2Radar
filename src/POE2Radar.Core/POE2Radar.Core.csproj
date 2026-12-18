@@ -14,10 +14,13 @@
   <ItemGroup>
     <EmbeddedResource Include="Game\CustomLandmarks.json" />
     <EmbeddedResource Include="Game\RoomLandmarks.json" />
+    <EmbeddedResource Include="Game\RadarTargets.json" />
     <EmbeddedResource Include="Game\entity_names.json" />
     <EmbeddedResource Include="Game\world_areas.json" />
     <EmbeddedResource Include="Game\zone_notes.json" />
     <EmbeddedResource Include="Game\poe2_mod_stats.json" />
+    <EmbeddedResource Include="Game\poe2_item_tiers.json" />
+    <EmbeddedResource Include="Game\i18n\zh-TW\items_to_en.json" LogicalName="POE2Radar.Core.Game.i18n.zh-TW.items_to_en.json" />
     <EmbeddedResource Include="Game\poe2_stat_descriptions.json" />
     <EmbeddedResource Include="Game\expedition2_recipes.json" />
     <EmbeddedResource Include="Game\atlas_maps.json" />

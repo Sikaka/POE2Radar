@@ -134,6 +134,7 @@ public sealed class OverlayRenderer : IDisposable
                 DrawRuneforge(rt, ctx);
                 DrawRitualRewards(rt, ctx);            // value chips on the ritual tribute-shop tiles (screen-space)
                 DrawLootTags(rt, ctx);                 // value chips on the game's own loot tags (screen-space)
+                DrawItemHighlights(rt, ctx);
                 DrawHoverPrice(rt, ctx);               // price chip beside the hovered item's tooltip (screen-space)
                 DrawMonolithPanel(rt, ctx);            // nearby-monolith reward list (screen-space)
                 DrawCurrencyExchange(rt, ctx);         // currency-exchange order-book depth panel (top-right, screen-space)
@@ -546,8 +547,8 @@ public sealed class OverlayRenderer : IDisposable
                 const float halfH = 19f;
                 var panel = new Vortice.RawRectF(sx - halfW, sy - halfH, sx + halfW, sy + halfH);
                 rt.FillRectangle(panel, _bPanel!);
-                if (it.Highlight) { _bStyle!.Color = ColItemHi; rt.DrawRectangle(panel, _bStyle, 2.5f); }
-                _bStyle!.Color = it.Highlight ? ColItemHi : ColItemText;
+                _bStyle!.Color = it.Color != 0 ? ColorFromU(it.Color) : it.Highlight ? ColItemHi : ColItemText;
+                if (it.Highlight) rt.DrawRectangle(panel, _bStyle, 2.5f);
                 rt.DrawText(text, _tf!, new Rect(sx - halfW + 4f, sy - halfH + 2f, sx + halfW - 2f, sy + halfH - 1f),
                     _bStyle, DrawTextOptions.Clip);
             }
@@ -559,8 +560,8 @@ public sealed class OverlayRenderer : IDisposable
                 const float halfH = 11f;
                 var panel = new Vortice.RawRectF(sx - halfW, sy - halfH, sx + halfW, sy + halfH);
                 rt.FillRectangle(panel, _bPanel!);
-                if (it.Highlight) { _bStyle!.Color = ColItemHi; rt.DrawRectangle(panel, _bStyle, 2f); }
-                _bStyle!.Color = it.Highlight ? ColItemHi : ColItemText;
+                _bStyle!.Color = it.Color != 0 ? ColorFromU(it.Color) : it.Highlight ? ColItemHi : ColItemText;
+                if (it.Highlight) rt.DrawRectangle(panel, _bStyle, 2f);
                 rt.DrawText(it.Value, _tf!, new Rect(sx - halfW + 3f, sy - halfH + 1f, sx + halfW - 2f, sy + halfH),
                     _bStyle, DrawTextOptions.Clip);
             }
@@ -672,8 +673,8 @@ public sealed class OverlayRenderer : IDisposable
             var boxW = MathF.Max(40f, 7.5f * (t.Value.Length + 1));
             var box = new Vortice.RawRectF(lx, cy - boxH * 0.5f, lx + boxW, cy + boxH * 0.5f);
             rt.FillRectangle(box, _bPanel!);
-            if (t.Highlight) { _bStyle!.Color = ColItemHi; rt.DrawRectangle(box, _bStyle, 2f); }
-            _bStyle!.Color = t.Highlight ? ColItemHi : ColItemText;
+            _bStyle!.Color = t.Color != 0 ? ColorFromU(t.Color) : t.Highlight ? ColItemHi : ColItemText;
+            if (t.Highlight) rt.DrawRectangle(box, _bStyle, 2f);
             rt.DrawText(t.Value, _tf!, new Rect(lx + 4f, cy - boxH * 0.5f + 1f, lx + boxW - 2f, cy + boxH * 0.5f - 1f),
                 _bStyle, DrawTextOptions.Clip);
         }
@@ -703,12 +704,29 @@ public sealed class OverlayRenderer : IDisposable
 
         var box = new Vortice.RawRectF(x, y, x + w, y + chipH);
         rt.FillRectangle(box, _bPanel!);
-        _bStyle!.Color = hp.Highlight ? ColItemHi : ColItemText;
+        _bStyle!.Color = hp.Color != 0 ? ColorFromU(hp.Color) : hp.Highlight ? ColItemHi : ColItemText;
         rt.DrawRectangle(box, _bStyle, hp.Highlight ? 2f : 1f);
         // Row 1: stack total (emphasis colour). Row 2 (stacks only): per-unit, in dimmer white.
         rt.DrawText(hp.Text, _tf!, new Rect(x + pad, y + 3f, x + w - pad, y + rowH + 3f), _bStyle, DrawTextOptions.Clip);
         if (twoRow)
             rt.DrawText(hp.Sub, _tf!, new Rect(x + pad, y + rowH + 3f, x + w - pad, y + chipH - 2f), _bText!, DrawTextOptions.Clip);
+    }
+
+    private void DrawItemHighlights(ID2D1RenderTarget rt, RenderContext ctx)
+    {
+        if (ctx.ItemHighlights is not { Count: > 0 } highlights) return;
+        foreach (var slot in highlights)
+        {
+            var inner = new Vortice.RawRectF(slot.X + 1, slot.Y + 1, slot.X + slot.W - 1, slot.Y + slot.H - 1);
+            _bStyle!.Color = ParseColor(slot.Color, 1f);
+            rt.DrawRectangle(inner, _bStyle, 2f);
+            if (slot.Badge.Length == 0) continue;
+            var badgeW = Math.Min(slot.W - 4, slot.Badge.Length * 7f + 8);
+            if (badgeW < 10 || slot.H < 18) continue;
+            var box = new Vortice.RawRectF(slot.X + 2, slot.Y + 2, slot.X + 2 + badgeW, slot.Y + 18);
+            rt.FillRectangle(box, _bPanel!);
+            rt.DrawText(slot.Badge, _tf!, new Rect(box.Left + 2, box.Top, box.Right, box.Bottom), _bStyle, DrawTextOptions.Clip);
+        }
     }
 
     /// <summary>Unpack a 0xAARRGGBB color (precomputed in RadarApp.BuildHpSpecs) to a Color4 — no string
@@ -783,7 +801,9 @@ public sealed class OverlayRenderer : IDisposable
             foreach (var r in m.Rewards)
             {
                 if (r.Ex <= 0 || shown >= 3) continue;
-                rt.DrawText($"  {r.Ex,4:F0}  {r.Name}", _tf!, new Rect(x + pad, cy, x + w - pad, cy + lineH), _bText!, DrawTextOptions.Clip);
+                if (r.Color != 0) _bStyle!.Color = ColorFromU(r.Color);
+                rt.DrawText($"  {r.Ex,4:F0}  {r.Name}", _tf!, new Rect(x + pad, cy, x + w - pad, cy + lineH),
+                    r.Color != 0 ? _bStyle! : _bText!, DrawTextOptions.Clip);
                 cy += lineH; shown++;
             }
         }

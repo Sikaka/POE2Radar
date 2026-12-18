@@ -27,7 +27,11 @@ public sealed class RadarSettings
     // ── Radar display toggles. ──
     public bool ShowMonsters { get; set; } = true;
     public bool ShowDistantEntities { get; set; }
+    public bool RememberAbyssMarkers { get; set; }
     public bool ShowRoomLandmarks { get; set; }
+    public bool ShowCommunityLandmarks { get; set; }
+    public bool AutoRouteCommunityLandmarks { get; set; }
+    public bool AllowPartialRoutes { get; set; }
     public bool BattlefieldAdvisorEnabled { get; set; }
     public bool BattlefieldReserveSiege { get; set; }
     public bool ShowTerrain { get; set; } = true;
@@ -207,6 +211,8 @@ public sealed class RadarSettings
 
     // ── Runeshape-monolith reward overlay: value-coloured map icon + N badge + nearby reward panel. ──
     public MonolithSettings Monoliths { get; set; } = new();
+    public ItemHighlightSettings ItemHighlight { get; set; } = ItemHighlightSettings.CreateDefault();
+    public RareScoringSettings RareScoring { get; set; } = new();
 
     // ── Currency Exchange (Kalguur market) order-book depth overlay: top-right panel with the best
     //    offered/wanted ratios + depth. Mirrors the GroundItems/Monoliths settings pattern. ──
@@ -247,6 +253,11 @@ public sealed class RadarSettings
             var json = File.ReadAllText(FilePath);
             var loaded = JsonSerializer.Deserialize<RadarSettings>(json, Json) ?? new RadarSettings();
             loaded.Expedition ??= new ExpeditionSettings();
+            loaded.ItemHighlight ??= ItemHighlightSettings.CreateDefault();
+            loaded.ItemHighlight.Sanitize();
+            loaded.RareScoring ??= new RareScoringSettings();
+            loaded.RareScoring.MinScore = double.IsFinite(loaded.RareScoring.MinScore) ? Math.Clamp(loaded.RareScoring.MinScore, 1, 30) : 7;
+            loaded.RareScoring.UnidMinItemLevel = Math.Clamp(loaded.RareScoring.UnidMinItemLevel, 1, 100);
             // Existing configs are loaded verbatim (never re-seeded from defaults), so repair stale
             // patterns shipped by older builds in place, then persist the upgrade.
             if (loaded.Migrate())
@@ -560,6 +571,7 @@ public sealed class ExpeditionRemnantWeight
 public sealed class GroundItemSettings
 {
     public bool Enabled { get; set; } = true;
+    public bool UseCurrencyPriceTiers { get; set; }
     public double HighlightMinEx { get; set; } = 10.0;   // border/emphasis when value ≥ this many Exalted
     // Per-bucket value FLOORS (Exalted): a drop is labelled only if its value clears the floor for its
     // bucket. Uniques / Currency / everything-else are tuned separately because their value scales differ.
@@ -583,6 +595,15 @@ public sealed class GroundItemSettings
         "Uniques", "Currency", "Forgemarks", "Runes", "SoulCores", "Essences", "Fragments",
         "UncutGems", "Delirium", "Tablets", "Idols", "Abyss", "Ritual",
     };
+}
+
+/// <summary>Optional local build-fit hints while inspecting rare gear.</summary>
+public sealed class RareScoringSettings
+{
+    public bool Enabled { get; set; }
+    public double MinScore { get; set; } = 7;
+    public bool UnidTopBases { get; set; } = true;
+    public int UnidMinItemLevel { get; set; } = 82;
 }
 
 /// <summary>Hover price chip: while you hover an item in ANY item UI (inventory / stash / vendor / reward),
