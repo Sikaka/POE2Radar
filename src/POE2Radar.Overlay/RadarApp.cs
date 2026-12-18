@@ -1133,20 +1133,23 @@ public sealed class RadarApp : IDisposable
                 // keeping the item, and a low-confidence guess is shown without changing the call.
                 if (trust == high && est.Basis != Pricing.PriceCheckHistory.Basis.Combo) worth = est.Low >= bar || (est.High >= bar && (worth || est.Ex >= bar));
                 else if (trust != Pricing.PriceCheckHistory.Level.Low) worth |= est.Ex >= bar;
-                var range = est.Basis != Pricing.PriceCheckHistory.Basis.Combo && est.High >= est.Low * 2;
+                var range = est.Basis is not (Pricing.PriceCheckHistory.Basis.Combo or Pricing.PriceCheckHistory.Basis.Score) && est.High >= est.Low * 2;
                 parts.Add(est.Basis switch
                 {
                     Pricing.PriceCheckHistory.Basis.Same => range ? string.Format(inv, UiText.T("same tiers {0} to {1} ({2})"), P(est.Low), P(est.High), est.Count)
                         : string.Format(inv, UiText.T("same tiers ~{0} ({1})"), P(est.Ex), est.Count),
                     Pricing.PriceCheckHistory.Basis.Similar => range ? string.Format(inv, UiText.T("similar {0} to {1} ({2})"), P(est.Low), P(est.High), est.Count)
                         : string.Format(inv, UiText.T("similar ~{0} ({1})"), P(est.Ex), est.Count),
+                    // Only the build fit speaks for it: a wide range, and a nudge to check it.
+                    Pricing.PriceCheckHistory.Basis.Score => string.Format(inv, UiText.T("estimate {0} to {1} by builds · check it"), P(est.Low), P(est.High)),
                     _ => string.Format(inv, UiText.T("guess ~{0} ({1})"), P(est.Ex), est.Count),
                 });
             }
-            parts.Add(UiText.T(trust switch
-            {
-                Pricing.PriceCheckHistory.Level.High => "high confidence", Pricing.PriceCheckHistory.Level.Medium => "medium confidence", _ => "low confidence",
-            }));
+            if (est.Basis != Pricing.PriceCheckHistory.Basis.Score)
+                parts.Add(UiText.T(trust switch
+                {
+                    Pricing.PriceCheckHistory.Level.High => "high confidence", Pricing.PriceCheckHistory.Level.Medium => "medium confidence", _ => "low confidence",
+                }));
         }
         if (worth && v.Builds.Count > 0) parts.Add(string.Join("/", v.Builds.Take(2).Select(b => UiText.T(b))));
         return (worth, string.Join(" · ", parts));
