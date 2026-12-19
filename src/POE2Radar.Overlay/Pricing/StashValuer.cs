@@ -11,7 +11,7 @@ namespace POE2Radar.Overlay.Pricing;
 /// replaced on every scan; normal tabs share the inventories of the tab on screen, so their items are
 /// collected as the player flips through them and stay until Clear.
 /// <para>What was read is saved, so a restart starts from it, and a snapshot of every item's count and price is
-/// appended to a history file when the contents change (at most every 5 minutes) and hourly otherwise: the
+/// appended to a history file every 5 minutes when a count or price moved, and every 30 minutes otherwise: the
 /// dashboard charts the value over time and splits a change into quantity and price.</para>
 /// World thread writes, API thread reads: guarded by a lock.
 /// </summary>
@@ -34,7 +34,7 @@ public sealed class StashValuer
     private nint _nextRestoredKey = -1;   // restored items have no entity: negative keys keep them apart
 
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = false };
-    private static readonly TimeSpan MinSnapGap = TimeSpan.FromMinutes(5), MaxSnapGap = TimeSpan.FromHours(1),
+    private static readonly TimeSpan MinSnapGap = TimeSpan.FromMinutes(5), MaxSnapGap = TimeSpan.FromMinutes(30),
         QuietAfterClear = TimeSpan.FromMinutes(10);
 
     public StashValuer(string? configDir = null)
@@ -144,16 +144,19 @@ public sealed class StashValuer
         if (!book.IsLoaded || book.ExPerDivine <= 0 || now < _quietUntilUtc) return;
         var counts = Counts();
         if (counts.Count == 0) return;
-        var countKey = string.Join(";", counts.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => kv.Key + "=" + kv.Value));
         var since = now - _lastSnapUtc;
-        if (!(since >= MaxSnapGap || (countKey != _lastSnapKey && since >= MinSnapGap))) return;
+        if (since < MinSnapGap) return;
         var items = new Dictionary<string, double[]>(StringComparer.Ordinal);
         foreach (var (name, n) in counts)
             if (Priced(book, name) is { } pr) items[name] = [n, Math.Round(pr.Exalted, 4)];
         if (items.Count == 0) return;
+        // Every 5 minutes, unless nothing (count or price) moved since the last one: that would repeat it.
+        var snapKey = string.Join(";", items.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => $"{kv.Key}={kv.Value[0]}@{kv.Value[1]}"))
+            + "|" + Math.Round(book.ExPerDivine, 2);
+        if (snapKey == _lastSnapKey && since < MaxSnapGap) return;
         var snap = new Snapshot(now, book.ExPerDivine, items);
         lock (_gate) _history.Add(snap);
-        _lastSnapUtc = now; _lastSnapKey = countKey;
+        _lastSnapUtc = now; _lastSnapKey = snapKey;
         try { File.AppendAllText(_historyPath!, JsonSerializer.Serialize(snap, Json) + "\n"); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }

@@ -157,7 +157,7 @@
     "Stash Value": "倉庫價值",
     "Value Over Time": "價值走勢",
     "· in Divine Orbs at each moment’s prices": "· 以當時價格換算的神聖石",
-    "A snapshot is saved hourly while the radar runs, and when the stash contents change (at most every 5 minutes). What was read is kept across restarts. “Quantity” is what more or fewer items added at today’s price; “Price” is the rest: market prices and the Divine rate moving.": "雷達開著時每小時記錄一次，倉庫內容變化時也會記錄（最多每 5 分鐘一次）。讀到的內容重開雷達後會保留。「數量」是物品變多或變少、按現價算的價值變化；「價格」是其餘部分，即行情和神聖石匯率的變動。",
+    "A snapshot is saved every 5 minutes while the radar runs (when nothing changed, every 30 minutes). What was read is kept across restarts. “Quantity” is what more or fewer items added at today’s price; “Price” is the rest: market prices and the Divine rate moving.": "雷達開著時每 5 分鐘記錄一次（數量和價格都沒變時每 30 分鐘一次）。讀到的內容重開雷達後會保留。「數量」是物品變多或變少、按現價算的價值變化；「價格」是其餘部分，即行情和神聖石匯率的變動。",
     "1 day": "1 天",
     "7 days": "7 天",
     "30 days": "30 天",

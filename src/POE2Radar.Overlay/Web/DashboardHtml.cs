@@ -664,7 +664,7 @@ internal static class DashboardHtml
           </div>
           <div class="card" style="grid-column:1/-1">
             <h3>Value Over Time <span class="tag">&middot; in Divine Orbs at each moment&rsquo;s prices</span></h3>
-            <div class="row"><div class="rl hint-row">A snapshot is saved hourly while the radar runs, and when the stash contents change (at most every 5 minutes). What was read is kept across restarts. &ldquo;Quantity&rdquo; is what more or fewer items added at today&rsquo;s price; &ldquo;Price&rdquo; is the rest: market prices and the Divine rate moving.</div></div>
+            <div class="row"><div class="rl hint-row">A snapshot is saved every 5 minutes while the radar runs (when nothing changed, every 30 minutes). What was read is kept across restarts. &ldquo;Quantity&rdquo; is what more or fewer items added at today&rsquo;s price; &ldquo;Price&rdquo; is the rest: market prices and the Divine rate moving.</div></div>
             <div class="shRange" id="shRange"><button data-d="1">1 day</button><button data-d="7" class="on">7 days</button><button data-d="30">30 days</button><button data-d="0">All</button></div>
             <div id="shEmpty" class="row" hidden><div class="rl hint-row">Not enough snapshots in this range yet: at least two are needed.</div></div>
             <div id="shBody">
