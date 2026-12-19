@@ -3,6 +3,8 @@ using POE2Radar.Core.Game;
 using POE2Radar.Overlay;
 using POE2Radar.Overlay.Pricing;
 using POE2Radar.Overlay.Web;
+using POE2Radar.Overlay.Navigation;
+using POE2Radar.Overlay.Config;
 using Entry = POE2Radar.Core.Game.Poe2CurrencyExchange.StockEntry;
 
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
@@ -93,6 +95,110 @@ Check(planner.Plan(routeTerrain, (1, 6), (10, 6)).Count == 0, "Full routes retai
 var partialRoute = planner.Plan(routeTerrain, (1, 6), (10, 6), allowPartialFallback: true);
 Check(partialRoute.Count >= 2 && partialRoute[^1].x == 4 && partialRoute[^1].y == 6,
     "Optional partial route stops at the closest walkable point without crossing a wall");
+
+// Campaign landmark snapping and room/tile precedence from PR #15.
+var snapCells = new byte[46 * 46];
+snapCells[12 * 46 + 24] = 1;
+var snapTerrain = new Poe2Live.TerrainData(snapCells, 46, 46);
+var snapped = LandmarkSnapper.ComputeClusterCenter([(0, 0)], 23, snapTerrain);
+Check(snapped == new System.Numerics.Vector2(24, 12), "Blocked landmark snaps to nearest walkable cell");
+var weightedCells = new byte[46 * 46];
+weightedCells[12 * 46 + 35] = 1;
+Check(LandmarkSnapper.ComputeClusterCenter([(0, 0), (1, 0)], 23, new(weightedCells, 46, 46)) ==
+    new System.Numerics.Vector2(35, 12), "Walkable cluster tile is preferred over decorative blocked cells");
+var stableMarker = new Poe2Live.Landmark("Exit", "exit.tdt", new(24, 12), 1, "Exit", StableCenter: new(0, 0));
+Check(stableMarker.Key == "exit.tdt@0,0", "Snapping keeps the original terrain cluster identity");
+var troubled = RadarTargetCatalog.Shared.TryMatchRoomDetails("G3_3", "Metadata/Terrain/Jungle/Rooms/landmark_01.arm");
+var troubledFallback = RadarTargetCatalog.Shared.TryMatchTileRule("G3_3", "Metadata/Terrain/Jungle/JungleExterior/RuinedThinwall/JungleDepths_Cv_FootwallEnd_01.tdt");
+Check(troubled is not null && troubledFallback is not null && troubled.EntryIndex == troubledFallback.EntryIndex && troubledFallback.IsAlternative,
+    "Troubled Camp room and decorative fallback share one target entry");
+var campRoom = new Poe2Live.Landmark("camp", "camp.arm", new(20, 20), 4, "Troubled Camp", true, troubled!.EntryIndex);
+var campTile = new Poe2Live.Landmark("wall", "wall.tdt", new(24, 20), 1, "Troubled Camp", true, troubled.EntryIndex, true);
+var otherTile = new Poe2Live.Landmark("exit", "exit.tdt", new(21, 20), 1, "Exit");
+var explicitTile = campTile with { Path = "user-wall.tdt", CuratedName = "My Camp Marker", UserDefined = true };
+var roomCandidates = new List<RoomLandmarkMerger.Candidate> { new(campRoom, 0, 0, 45, 45, "camp", 1) };
+var mergedRooms = RoomLandmarkMerger.Merge([campTile, otherTile, explicitTile], roomCandidates);
+Check(!mergedRooms.Contains(campTile) && mergedRooms.Contains(campRoom) && mergedRooms.Contains(otherTile) && mergedRooms.Contains(explicitTile),
+    "Primary room suppresses its alternate wall only, preserving exits and user markers");
+var exactUserTile = explicitTile with { CuratedName = "Troubled Camp" };
+Check(RoomLandmarkMerger.Merge([campTile, exactUserTile], roomCandidates).SequenceEqual([exactUserTile]),
+    "An explicit same-objective user marker takes precedence within the room");
+Check(RoomLandmarkMerger.Merge([campTile], [roomCandidates[0] with { Marker = campRoom with { CatalogAlternative = true } }, roomCandidates[0]])
+    .SequenceEqual([campRoom]), "Duplicate room bounds retain the primary catalog match");
+Check(RoomLandmarkMerger.Merge([campTile], [roomCandidates[0], roomCandidates[0] with { Marker = campRoom with { Path = "second.arm" }, Left = 70, Right = 90 }])
+    .SequenceEqual([campTile]), "Excessive room matches leave the valid tile fallback available");
+var genericBoss = new RoomLandmarkMerger.Candidate(new("boss", "boss.arm", new(12, 12), 4, "Boss Room"), 0, 0, 23, 23, "boss", 0);
+Check(RoomLandmarkMerger.Merge([], [genericBoss, genericBoss with { Marker = genericBoss.Marker with { Path = "boss2.arm" }, Left = 70, Right = 93 }]).Count == 0,
+    "Ambiguous generic boss room markers are suppressed");
+Check(RadarTargetCatalog.Shared.TryMatchRoom("G2_8", "Metadata/Terrain/Rooms/Overlays/overlay_superman.arm") == null,
+    "Speculative overlay rooms never become automatic targets");
+
+// Category selection, deterministic live marker replacement, completion and manual overrides.
+var exitsOnly = new AutoRadarSettings { Enabled = true, Transitions = true, Bosses = false, Waypoints = false,
+    Checkpoints = false, Rewards = false, Mechanics = false };
+var waypointTile = new NavTarget("t:wp", "Waypoint", new(10, 10), "Metadata/Terrain/Waypoint.tdt", false);
+var waypointLive = new NavTarget("e:20", "Waypoint", new(12, 10), "Metadata/MiscellaneousObjects/Waypoint", true);
+var exitTile = new NavTarget("t:exit", "Buried Shrines", new(80, 80), "Metadata/Terrain/AreaTransitions/exit.tdt", false);
+var waygate = new NavTarget("t:waygate", "WaygateDevice", new(10, 20), "Metadata/Terrain/WaygateDevice.tdt", false, AutoPath: true);
+var shrine = new NavTarget("e:40", "Shrine", new(80, 82), "Metadata/MiscellaneousObjects/Shrine", true);
+var reward = new NavTarget("t:reward", "Fallen Dekhara (+2 Passive Skill Points)", new(50, 50), "dekhara.arm", false, IsCommunity: true);
+var rewardLive = new NavTarget("e:51", reward.Name, new(51, 50), "Metadata/Chests/SpireCorpseChest", true, IsChest: true, IsCommunity: true);
+Check(AutoRadarMatcher.ShouldAutoSelect(exitTile, exitsOnly) && !AutoRadarMatcher.ShouldAutoSelect(waygate, exitsOnly) &&
+    !AutoRadarMatcher.ShouldAutoSelect(shrine, exitsOnly) && !AutoRadarMatcher.ShouldAutoSelect(reward, exitsOnly),
+    "Exits-only mode ignores waygates, shrines, and quest rewards even with legacy auto-path flags");
+Check(AutoRadarMatcher.ShouldAutoSelect(reward, exitsOnly with { Transitions = false, Rewards = true }), "Campaign rewards are independently selectable");
+Check(!AutoRadarMatcher.ShouldAutoSelect(shrine with { AutoEligible = false }, exitsOnly with { Mechanics = true }), "Other feature gates remain authoritative");
+var nav = new CampaignNavigationState();
+var selection = new List<string>();
+var wps = exitsOnly with { Transitions = false, Waypoints = true };
+var active = nav.CleanTargets([waypointTile], [], true);
+nav.Sync(selection, active, wps, default, 8, _ => false);
+Check(selection.SequenceEqual([waypointTile.Id]), "Auto-radar selects the preloaded waypoint");
+active = nav.CleanTargets([waypointTile, waypointLive], [], true);
+nav.Reconcile(selection, active, new HashSet<uint>(), true);
+nav.Sync(selection, active, wps, default, 8, _ => false);
+Check(selection.SequenceEqual([waypointLive.Id]) && active.All(t => t.Id != waypointTile.Id), "Live waypoint replaces tile marker and route");
+active = nav.CleanTargets([waypointTile], [], true);
+nav.Reconcile(selection, active, new HashSet<uint>(), true);
+Check(selection.SequenceEqual([waypointTile.Id]), "Out-of-range waypoint falls back to the static route");
+selection.Clear(); nav.Dismiss(waypointTile.Id);
+active = nav.CleanTargets([waypointTile, waypointLive], [], true);
+nav.Sync(selection, active, wps, default, 8, _ => false);
+Check(selection.Count == 0, "A manually dismissed waypoint remains dismissed when the live entity appears");
+selection.Add(exitTile.Id); nav.MarkManual(exitTile.Id);
+nav.Sync(selection, [waypointLive, exitTile], wps with { Enabled = false }, default, 8, _ => false);
+Check(selection.SequenceEqual([exitTile.Id]), "Turning category auto-radar off preserves manual routes");
+selection.Clear(); nav.ClearAutomatic(); nav.Sync(selection, [waypointLive], wps with { Enabled = false }, default, 8, _ => false);
+nav.Sync(selection, [waypointLive], wps, default, 8, _ => false);
+Check(selection.SequenceEqual([waypointLive.Id]), "Re-enabling auto-radar resumes after clearing routes");
+var completionNav = new CampaignNavigationState();
+var completedChest = new NavTarget("e:999", "Ordinary Chest", exitTile.Grid, "Metadata/Chests/Normal", true, IsChest: true);
+Check(completionNav.CleanTargets([exitTile, reward], [completedChest], true).Count == 2,
+    "Unrelated opened chest near an exit cannot retire the exit");
+Check(completionNav.CleanTargets([reward, exitTile], [rewardLive], true).SequenceEqual([exitTile]), "Opened quest chest retires its matching static objective");
+Check(completionNav.CleanTargets([exitTile, reward], [], true).SequenceEqual([exitTile]), "Completed marker stays retired when the entity leaves range");
+var statueA = new NavTarget("e:2", "Zicoatl", new(10, 10), "boss", true, IsUniqueBoss: true);
+var statueB = statueA with { Id = "e:100", Grid = new(40, 40) };
+Check(AutoRadarMatcher.BossDuplicates([statueB, statueA]).GetValueOrDefault(statueB.Id) == statueA.Id, "Multi-statue bosses retain the lowest stable entity ID");
+
+var overrideFile = Path.GetTempFileName();
+try
+{
+    File.WriteAllText(overrideFile, "{}");
+    var store = new LandmarkStore(overrideFile);
+    store.Set("*", "*exit*", "Global exit");
+    store.Set("G3_*", "*exit*", "Act 3 exit");
+    store.Set("G3_3", "Metadata/Terrain/exit.tdtx:1-y:2", null);
+    var suppression = store.LookupOverride("G3_3", "Metadata/Terrain/exit.tdt");
+    Check(suppression.Found && suppression.Label == null, "Exact normalized suppression overrides wildcard labels");
+    Check(store.LookupOverride("G3_4", "Metadata/Terrain/exit.tdt") == (true, "Act 3 exit"), "Area wildcard wins over global override");
+    store.Set("G3_4", "special_door", "Short alias");
+    Check(store.LookupOverride("G3_4", "Metadata/Terrain/prop.tdt", "special_door") == (true, "Short alias"), "User short tile alias remains supported");
+}
+finally { File.Delete(overrideFile); }
+Check(DisplayRules.ChestRarityRules(new RadarStyles()).All(r => !r.Enabled) &&
+    DisplayRules.ChestRarityRules(new RadarStyles()).Count() == 2, "Normal and magic chest styles are independently opt-in");
+Check(!DisplayRules.BuiltInTileRules().Single(r => r.Name == "WaygateDevice").Navigable, "Waygate is visible without a forced default path");
 Check(!new PriceResult("Rune", 5, 0, "Runes", -1).LowConfidence(2), "Unknown supply retains existing confidence behavior");
 Check(new PriceResult("Unique", 1000, 1, "UniqueWeapons", 1).LowConfidence(2), "Thin supply marked uncertain");
 
@@ -242,4 +348,4 @@ var weakBoots = RareItemScorer.Score(dexBootBase, [new("MovementVelocity1", [5])
 Check(strongBoots is { Score: > 0 } && weakBoots is { } weak && strongBoots.Value.Score > weak.Score && !weak.Worth,
     "Bundled build-fit scoring favors higher-tier useful affixes on compatible gear");
 
-Console.WriteLine("Exchange, Atlas, Monolith, vital, Battlefield, room, price, mod-filter and Expedition regression checks passed.");
+Console.WriteLine("Exchange, Atlas, Monolith, vital, Battlefield, room, campaign navigation, price, mod-filter and Expedition regression checks passed.");

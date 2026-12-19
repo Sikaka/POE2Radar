@@ -35,7 +35,11 @@ public static class RoomLandmarkCatalog
         if (roomPath.Contains("/Overlays/", StringComparison.OrdinalIgnoreCase) ||
             roomPath.Contains("bossentrance", StringComparison.OrdinalIgnoreCase) ||
             roomPath.Contains("bosstransition", StringComparison.OrdinalIgnoreCase) ||
-            roomPath.Contains("boss_side", StringComparison.OrdinalIgnoreCase)) return false;
+            roomPath.Contains("boss_transition", StringComparison.OrdinalIgnoreCase) ||
+            roomPath.Contains("boss_side", StringComparison.OrdinalIgnoreCase) ||
+            roomPath.Contains("boss_door", StringComparison.OrdinalIgnoreCase) ||
+            roomPath.Contains("boss_exit", StringComparison.OrdinalIgnoreCase) ||
+            roomPath.Contains("bossman_exit", StringComparison.OrdinalIgnoreCase)) return false;
         return rule.Patterns.Any(pattern => FileSystemName.MatchesSimpleExpression(pattern, roomPath, ignoreCase: true));
     }
 }

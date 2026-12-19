@@ -24,6 +24,8 @@ quality-of-life feature.
   Optional **Room landmarks** uses AreaGraph room geometry for additional campaign targets.
   **Community landmarks** adds area-scoped tile aliases and live entity targets, with optional
   auto-selection on area entry. **Partial navigation routes** guide to the nearest reachable cell.
+  Static markers snap to nearby walkable terrain, confirmed room targets take precedence over
+  decorative alternatives, and objective markers update as their matching live entities are discovered or completed.
 - **Atlas overlay** — highlights maps and content, including Deadly Map Boss, Citadels and
   Conquerors castles, usable Recruitment Outposts and the player hideout. Routes start from
   accessible maps. Castle and outpost matches use live area codes and state.
@@ -53,9 +55,12 @@ quality-of-life feature.
   smoothed A* route to it: on the in-game map when it's open, or as waypoints on the world ground
   when it's closed. Multi-select (each route its own color). Auto-nav patterns (e.g. the expedition
   encounter) re-acquire their target automatically in each new zone.
+  Optional **Campaign Auto-Radar** selects routes to exits, bosses, waypoints, checkpoints,
+  quest rewards and league mechanics by category. Configure it in the navigation widget or the
+  dashboard. F7 pauses automatic route selection for the current instance; toggle Auto-Radar to resume.
 - **Customizable icons & display rules** — per-rule icon shape/color/size/opacity, editable live in
   the dashboard; drop your own `*.svg` into the `icons/` folder next to the exe to add or override
-  any icon.
+  any icon. Normal and magic chest icons have optional individual styles.
 - **Auto-flask** defaults to on for normal launches. It presses the life or mana flask key below the
   configured threshold while PoE2 is in the foreground and respects each flask's cooldown. **F8**
   toggles it and saves your choice. Launch with `--no-input` for a read-only session.

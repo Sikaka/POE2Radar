@@ -43,6 +43,7 @@ public sealed class RouteTracker
 
     /// <summary>True while a background replan for this target is enqueued/running (set by the owner).</summary>
     public bool ReplanInFlight { get; set; }
+    public long RequestToken { get; private set; }
 
     /// <summary>Waypoints from the cursor onward — what the renderer draws for this target.</summary>
     public IReadOnlyList<(int x, int y)> CurrentPoints
@@ -108,9 +109,10 @@ public sealed class RouteTracker
 
     /// <summary>Mark this target as having a replan request in flight (stamps the cooldown clock + records
     /// the player position the plan starts from, for the "travelled far" freshness trigger).</summary>
-    public void MarkReplanRequested(NumVec2 playerStart)
+    public void MarkReplanRequested(NumVec2 playerStart, long token = 0)
     {
         ReplanInFlight = true;
+        RequestToken = token;
         _lastReplanUtc = DateTime.UtcNow;
         _lastReplanStart = playerStart;
     }

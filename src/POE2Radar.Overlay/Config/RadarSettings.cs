@@ -32,6 +32,19 @@ public sealed class RadarSettings
     public bool ShowCommunityLandmarks { get; set; }
     public bool AutoRouteCommunityLandmarks { get; set; }
     public bool AllowPartialRoutes { get; set; }
+    public bool CleanObjectiveMarkers { get; set; } = true;
+    private AutoRadarSettings _autoRadar = new();
+    private readonly object _settingsGate = new();
+    public AutoRadarSettings AutoRadar
+    {
+        get => Volatile.Read(ref _autoRadar);
+        set => Volatile.Write(ref _autoRadar, value ?? new AutoRadarSettings());
+    }
+
+    public void EditAutoRadar(Func<AutoRadarSettings, AutoRadarSettings> edit)
+    {
+        lock (_settingsGate) AutoRadar = edit(AutoRadar);
+    }
     public bool BattlefieldAdvisorEnabled { get; set; }
     public bool BattlefieldReserveSiege { get; set; }
     public bool ShowTerrain { get; set; } = true;
@@ -166,6 +179,7 @@ public sealed class RadarSettings
     // WaygateDevice waygate) into existing display_rules.json configs. Additive; set true after seeding so a
     // user who deletes the rule keeps it gone. Fresh configs get them via DisplayRules.BuildDefault.
     public bool BuiltInTileRulesSeeded { get; set; }
+    public bool CampaignRulesV1 { get; set; }
     public bool SupplyChestRuleSeeded { get; set; }
     public bool SupplyChestPathMigrated { get; set; }
     public bool SupplyEstimateRuleSeeded { get; set; }
@@ -253,6 +267,7 @@ public sealed class RadarSettings
             var json = File.ReadAllText(FilePath);
             var loaded = JsonSerializer.Deserialize<RadarSettings>(json, Json) ?? new RadarSettings();
             loaded.Expedition ??= new ExpeditionSettings();
+            loaded.AutoRadar ??= new AutoRadarSettings();
             loaded.ItemHighlight ??= ItemHighlightSettings.CreateDefault();
             loaded.ItemHighlight.Sanitize();
             loaded.RareScoring ??= new RareScoringSettings();
@@ -336,15 +351,17 @@ public sealed class RadarSettings
     /// <summary>Persist current settings to disk. Never throws on IO error — logs and continues.</summary>
     public void Save()
     {
-        try
+        lock (_settingsGate)
         {
-            var dir = Path.GetDirectoryName(FilePath);
-            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            File.WriteAllText(FilePath, JsonSerializer.Serialize(this, Json));
-        }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine($"Settings save failed: {ex.Message}");
+            try
+            {
+                var dir = Path.GetDirectoryName(FilePath);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                var temp = FilePath + ".tmp";
+                File.WriteAllText(temp, JsonSerializer.Serialize(this, Json));
+                File.Move(temp, FilePath, overwrite: true);
+            }
+            catch (Exception ex) { Console.Error.WriteLine($"Settings save failed: {ex.Message}"); }
         }
     }
 }
@@ -568,6 +585,18 @@ public sealed class ExpeditionRemnantWeight
     public float Increase { get; set; } = 0f;
 }
 
+/// <summary>Category-controlled automatic draw-only route selection.</summary>
+public sealed record AutoRadarSettings
+{
+    public bool Enabled { get; init; }
+    public bool Transitions { get; init; } = true;
+    public bool Bosses { get; init; } = true;
+    public bool Waypoints { get; init; } = true;
+    public bool Checkpoints { get; init; } = true;
+    public bool Rewards { get; init; } = true;
+    public bool Mechanics { get; init; }
+}
+
 public sealed class GroundItemSettings
 {
     public bool Enabled { get; set; } = true;
@@ -635,6 +664,8 @@ public sealed class RadarStyles
     public IconStyle Npc           { get; set; } = new("Chat",    "#FFD933", 0.95f, 4.2f);
     public IconStyle ChestRare     { get; set; } = new("Chest",   "#FFD926", 0.95f, 5.0f);
     public IconStyle ChestUnique   { get; set; } = new("Crown",   "#FF7300", 0.95f, 5.5f);
+    public IconStyle ChestMagic    { get; set; } = new("Chest",   "#7AA2FF", 0.90f, 4.2f) { Enabled = false };
+    public IconStyle ChestNormal   { get; set; } = new("Chest",   "#C8C8C8", 0.85f, 3.8f) { Enabled = false };
     public IconStyle Transition    { get; set; } = new("Stairs",  "#66FF99", 0.95f, 5.0f);
     public IconStyle Poi           { get; set; } = new("MapPin",  "#8CBFFF", 0.80f, 3.6f);
 

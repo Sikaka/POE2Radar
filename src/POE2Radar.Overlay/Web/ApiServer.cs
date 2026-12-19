@@ -536,6 +536,8 @@ public sealed class ApiServer : IDisposable
         showCommunityLandmarks = _settings.ShowCommunityLandmarks,
         autoRouteCommunityLandmarks = _settings.AutoRouteCommunityLandmarks,
         allowPartialRoutes = _settings.AllowPartialRoutes,
+        cleanObjectiveMarkers = _settings.CleanObjectiveMarkers,
+        autoRadar = _settings.AutoRadar,
         battlefieldAdvisorEnabled = _settings.BattlefieldAdvisorEnabled,
         battlefieldReserveSiege = _settings.BattlefieldReserveSiege,
         showTerrain = _settings.ShowTerrain,
@@ -604,6 +606,21 @@ public sealed class ApiServer : IDisposable
                 case "showCommunityLandmarks" when TryBool(p.Value, out var b): _settings.ShowCommunityLandmarks = b; applied.Add(p.Name); break;
                 case "autoRouteCommunityLandmarks" when TryBool(p.Value, out var b): _settings.AutoRouteCommunityLandmarks = b; applied.Add(p.Name); break;
                 case "allowPartialRoutes" when TryBool(p.Value, out var b): _settings.AllowPartialRoutes = b; applied.Add(p.Name); break;
+                case "cleanObjectiveMarkers" when TryBool(p.Value, out var b): _settings.CleanObjectiveMarkers = b; applied.Add(p.Name); break;
+                case "autoRadar" when p.Value.ValueKind == JsonValueKind.Object:
+                    var filters = p.Value;
+                    _settings.EditAutoRadar(current => current with
+                    {
+                        Enabled = ReadAutoRadarBool(filters, "enabled", current.Enabled),
+                        Transitions = ReadAutoRadarBool(filters, "transitions", current.Transitions),
+                        Bosses = ReadAutoRadarBool(filters, "bosses", current.Bosses),
+                        Waypoints = ReadAutoRadarBool(filters, "waypoints", current.Waypoints),
+                        Checkpoints = ReadAutoRadarBool(filters, "checkpoints", current.Checkpoints),
+                        Rewards = ReadAutoRadarBool(filters, "rewards", current.Rewards),
+                        Mechanics = ReadAutoRadarBool(filters, "mechanics", current.Mechanics),
+                    });
+                    applied.Add(p.Name);
+                    break;
                 case "battlefieldAdvisorEnabled" when TryBool(p.Value, out var b): _settings.BattlefieldAdvisorEnabled = b; applied.Add(p.Name); break;
                 case "battlefieldReserveSiege" when TryBool(p.Value, out var b): _settings.BattlefieldReserveSiege = b; applied.Add(p.Name); break;
                 case "showTerrain" when TryBool(p.Value, out var b): _settings.ShowTerrain = b; applied.Add(p.Name); break;
@@ -729,7 +746,8 @@ public sealed class ApiServer : IDisposable
             var parsed = JsonSerializer.Deserialize<RadarStyles>(el.GetRawText(), Json);
             if (parsed == null) return false;
             foreach (var ic in new[] { parsed.MonsterNormal, parsed.MonsterMagic, parsed.MonsterRare, parsed.MonsterUnique,
-                                       parsed.Player, parsed.Npc, parsed.ChestRare, parsed.ChestUnique, parsed.Transition, parsed.Poi, parsed.Landmark })
+                                       parsed.Player, parsed.Npc, parsed.ChestRare, parsed.ChestUnique, parsed.ChestMagic, parsed.ChestNormal,
+                                       parsed.Transition, parsed.Poi, parsed.Landmark })
                 SanitizeIcon(ic);
             parsed.Mechanics ??= new List<MechanicStyle>();
             if (parsed.Mechanics.Count > 24) parsed.Mechanics = parsed.Mechanics.Take(24).ToList();
@@ -1054,6 +1072,9 @@ public sealed class ApiServer : IDisposable
         if (e.ValueKind == JsonValueKind.False) { v = false; return true; }
         v = false; return false;
     }
+
+    private static bool ReadAutoRadarBool(JsonElement settings, string name, bool current) =>
+        settings.TryGetProperty(name, out var value) && TryBool(value, out var parsed) ? parsed : current;
 
     private static bool TryFloat(JsonElement e, out float v)
     {

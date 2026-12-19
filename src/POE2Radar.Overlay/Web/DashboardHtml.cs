@@ -634,8 +634,10 @@ internal static class DashboardHtml
               <label class="sw"><input type="checkbox" data-set="showRoomLandmarks"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Community landmarks<small>additional area-scoped tile and live entity targets</small></div>
               <label class="sw"><input type="checkbox" data-set="showCommunityLandmarks"><span class="track"></span><span class="knob"></span></label></div>
-            <div class="row"><div class="rl">Auto-select community targets<small>on first area entry</small></div>
+            <div class="row"><div class="rl">Auto-select community targets<small>on first area entry when category Auto-Radar is off</small></div>
               <label class="sw"><input type="checkbox" data-set="autoRouteCommunityLandmarks"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Clean objective markers<small>prefer precise live targets, suppress duplicates and retire completed objectives</small></div>
+              <label class="sw"><input type="checkbox" data-set="cleanObjectiveMarkers"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Battlefield advisor<small>Suggest troop placement from enemy traits, tags and resistances (experimental)</small></div>
               <label class="sw"><input type="checkbox" data-set="battlefieldAdvisorEnabled"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Reserve siege slot<small>Reserve B3 for siege in the placement plan</small></div>
@@ -654,6 +656,17 @@ internal static class DashboardHtml
               <label class="sw"><input type="checkbox" data-set="useCuratedLandmarks"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Overlay FPS cap<small>lower = less load on the game; 60 is smooth for a radar (15&ndash;360)</small></div>
               <input class="numin" type="number" step="1" min="15" max="360" data-set="fpsCap"></div>
+          </div>
+          <div class="card">
+            <h3>Campaign Auto-Radar</h3>
+            <div class="row"><div class="rl">Automatic routes<small>includes room and community objectives; updates as targets are discovered</small></div><label class="sw"><input type="checkbox" data-ar="enabled"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Exits &amp; entrances</div><label class="sw"><input type="checkbox" data-ar="transitions"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Bosses</div><label class="sw"><input type="checkbox" data-ar="bosses"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Waypoints</div><label class="sw"><input type="checkbox" data-ar="waypoints"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Checkpoints</div><label class="sw"><input type="checkbox" data-ar="checkpoints"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Campaign rewards<small>passives, permanent bonuses and quest rewards</small></div><label class="sw"><input type="checkbox" data-ar="rewards"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Mechanics</div><label class="sw"><input type="checkbox" data-ar="mechanics"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl hint-row">Manual route choices remain available. F7 clears routes in the current instance; toggling Auto-Radar again resumes discovery.</div></div>
           </div>
           <div class="card">
             <h3>Monster HP Bars <span class="tag">&middot; by rarity</span></h3>
@@ -883,6 +896,7 @@ async function tick(){
     renderState();
     if(activeTab==='value') pollPrices();   // keep the league/status live (prices load a few s after launch)
     if(activeTab==='expedition') pollExpedition(false);
+    if(activeTab==='settings') pollAutoRadar();
   }catch(e){ setConn(false); }
 }
 
@@ -904,8 +918,28 @@ async function loadSettings(){
     ce = s.currencyExchange || {};
     ih = s.itemHighlight || null;
     rare = s.rareScoring || null;
+    renderAutoRadar(s.autoRadar);
     renderHpBars(); renderTerrain(); renderGround(); renderHover(); renderMono(); renderExchange(); renderItemHighlights(); renderRareScoring();
   }catch(e){}
+}
+
+let autoRadarSave=Promise.resolve(), autoRadarPending=0, autoRadarPollAt=0;
+function pollAutoRadar(){
+  if(autoRadarPending||Date.now()<autoRadarPollAt) return;
+  autoRadarPollAt=Date.now()+2000;
+  getJSON('/api/settings').then(s=>renderAutoRadar(s.autoRadar)).catch(()=>{});
+}
+function renderAutoRadar(settings){
+  if(!settings||autoRadarPending) return;
+  $$('[data-ar]').forEach(el=>{
+    const key=el.dataset.ar;
+    el.checked=!!settings[key];
+    el.onchange=()=>{
+      const value=el.checked;
+      autoRadarPending++;
+      autoRadarSave=autoRadarSave.then(()=>saveSetting('autoRadar',{[key]:value})).finally(()=>autoRadarPending--);
+    };
+  });
 }
 
 /* ── ground-item pricing (nested object: POST the whole {groundItems}) ── */
@@ -1072,7 +1106,7 @@ const ICON_KEYS=[
   ['monsterNormal','Monster · Normal'],['monsterMagic','Monster · Magic'],
   ['monsterRare','Monster · Rare'],['monsterUnique','Monster · Unique'],
   ['player','Player'],['npc','NPC'],['chestRare','Chest · Rare'],
-  ['chestUnique','Chest · Unique'],['transition','Transition'],
+  ['chestUnique','Chest · Unique'],['chestMagic','Chest · Magic'],['chestNormal','Chest · Normal'],['transition','Transition'],
   ['poi','Point of Interest'],['landmark','Landmark']];
 const esc=s=>(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 const pct=o=>Math.round((o==null?1:o)*100);

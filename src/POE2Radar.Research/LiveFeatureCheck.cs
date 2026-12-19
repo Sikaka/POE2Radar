@@ -30,6 +30,12 @@ internal static class LiveFeatureCheck
             if (sampleCommunity)
             {
                 var community = live.Landmarks(area, terrain, includeRooms: true, includeCommunity: true);
+                var onWalkable = community.Count(m =>
+                {
+                    int x = (int)m.Center.X, y = (int)m.Center.Y;
+                    return x >= 0 && y >= 0 && x < terrain.Width && y < terrain.Height && terrain.Walkable[y * terrain.Width + x] != 0;
+                });
+                Console.WriteLine($"    Expanded landmarks: {community.Count} markers, {onWalkable} on walkable cells, {community.Count(m => m.Community)} community objectives");
                 foreach (var marker in community.Where(m => m.Community).Take(16))
                     Console.WriteLine($"    Community: {marker.CuratedName} @ {marker.Center}: {marker.Path}");
             }

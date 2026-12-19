@@ -177,6 +177,15 @@ limited rate and do not edit the offset table.
 If Steam installs another executable before first login, rerun the root check against the
 running client and record the new build and hash before using these offsets.
 
+### Campaign navigation validation (2026-12-19)
+
+The v0.20.1 campaign marker work reuses the existing read-only AreaGraph and terrain readers.
+In Ziggurat Encampment (`G3_town`), the live probe found three AreaGraphs with 33 rooms,
+18 valid `.arm` room records and 16 of 25 sampled tile-detail names, including an area transition.
+All 256 sampled sleeping-entity map keys matched their entity IDs. The town had no applicable
+community objectives, so catalog precedence, marker snapping, completion and live-target handoff
+were also checked with the campaign navigation regression fixtures in `tests/MarketAndAtlas`.
+
 ## Community fork comparison
 
 The inspected download points to `chickyd3v/POE2Radar`. Its main-chain layout precedes 1.0,

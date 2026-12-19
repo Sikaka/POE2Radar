@@ -49,27 +49,43 @@ public sealed class LandmarkStore
     /// per-area landmark scan).</summary>
     public string? Lookup(string areaCode, string tilePath)
     {
-        var snap = _snap;
-        if (TryUser(snap, areaCode, tilePath, out var label)) return label;
-        if (!string.Equals(areaCode, "*", StringComparison.Ordinal) && TryUser(snap, "*", tilePath, out var glob)) return glob;
-        return CustomLandmarkData.TryMatch(areaCode, tilePath);
+        var user = LookupOverride(areaCode, tilePath, null);
+        return user.Found ? user.Label : CustomLandmarkData.TryMatch(areaCode, tilePath);
     }
 
     /// <summary>Distinguish an explicit user rename or suppression from an absent room override.</summary>
     public (bool Found, string? Label) LookupRoomOverride(string areaCode, string roomPath)
+        => LookupOverride(areaCode, roomPath, null);
+
+    public (bool Found, string? Label) LookupOverride(string areaCode, string path, string? detailName = null)
     {
         var snap = _snap;
-        if (TryUser(snap, areaCode, roomPath, out var label)) return (true, label);
-        if (TryUser(snap, "*", roomPath, out var global)) return (true, global);
+        if (TryUser(snap, areaCode, path, detailName, out var label)) return (true, label);
+        foreach (var pattern in snap.Keys.Where(k => k != "*" && WildcardMatcher.HasWildcard(k) && WildcardMatcher.MatchesArea(areaCode, k))
+            .OrderByDescending(k => k.Count(c => c is not '*' and not '?')).ThenBy(k => k, StringComparer.OrdinalIgnoreCase))
+            if (TryUser(snap, pattern, path, detailName, out var wildcard)) return (true, wildcard);
+        if (TryUser(snap, "*", path, detailName, out var global)) return (true, global);
         return (false, null);
     }
 
-    private static bool TryUser(Dictionary<string, Dictionary<string, string?>> data, string area, string path, out string? label)
+    private static bool TryUser(Dictionary<string, Dictionary<string, string?>> data, string area, string path, string? detailName, out string? label)
     {
         label = null;
-        if (data.TryGetValue(area, out var m))
-            foreach (var (pat, val) in m)
-                if (!string.IsNullOrEmpty(pat) && path.Contains(pat, StringComparison.OrdinalIgnoreCase)) { label = val; return true; }
+        if (!data.TryGetValue(area, out var m)) return false;
+        var normalized = WildcardMatcher.NormalizeTilePath(path);
+        // Exact path/detail overrides take precedence over broad substrings and wildcard patterns.
+        foreach (var (pattern, value) in m)
+            if (!string.IsNullOrWhiteSpace(pattern) && (string.Equals(normalized, WildcardMatcher.NormalizeTilePath(pattern), StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(detailName, pattern, StringComparison.OrdinalIgnoreCase))) { label = value; return true; }
+        foreach (var (pattern, value) in m)
+        {
+            var clean = WildcardMatcher.NormalizeTilePath(pattern);
+            if (clean.Length == 0) continue;
+            if (WildcardMatcher.HasWildcard(clean)
+                ? WildcardMatcher.IsLikeMatch(normalized, clean) || (detailName != null && WildcardMatcher.IsLikeMatch(detailName, clean))
+                : normalized.Contains(clean, StringComparison.OrdinalIgnoreCase) || path.Contains(pattern, StringComparison.OrdinalIgnoreCase))
+            { label = value; return true; }
+        }
         return false;
     }
 

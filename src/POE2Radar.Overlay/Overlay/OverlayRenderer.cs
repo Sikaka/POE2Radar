@@ -1312,15 +1312,20 @@ public sealed class OverlayRenderer : IDisposable
         {
             if (e.Category == Poe2Live.EntityCategory.Monster && !e.IsAlive) continue;
             if (ctx.HideJunk && JunkFilter.IsJunk(e.Metadata)) continue;
+            if (ctx.CampaignMarkers?.SuppressedDuplicates.Contains(e.Id) == true) continue;
 
             var rule = ctx.Resolve?.Invoke(e);
-            if (rule is null || rule.Hide) continue;
+            if (rule?.Hide == true) continue;
+            var objective = ctx.CampaignMarkers?.Labels.GetValueOrDefault(e.Id);
+            var fallback = ctx.Styles.Landmark;
+            if (rule == null && (objective == null || !fallback.Enabled)) continue;
 
             var p = Project(new NumVec2(e.Grid.X, e.Grid.Y), player, center, scale);
-            _bStyle!.Color = ParseColor(rule.Color, rule.Opacity);
-            DrawIcon(rt, rule.Shape, p, rule.Size, _bStyle, filled: true);
-            if (!string.IsNullOrEmpty(rule.Label))
-                rt.DrawText(rule.Label, _tf!, new Rect(p.X + 7, p.Y - 7, p.X + 240, p.Y + 9), _bStyle, DrawTextOptions.Clip);
+            _bStyle!.Color = ParseColor(rule?.Color ?? fallback.Color, rule?.Opacity ?? fallback.Opacity);
+            DrawIcon(rt, rule?.Shape ?? fallback.Shape, p, rule?.Size ?? fallback.Size, _bStyle, filled: true);
+            var label = string.IsNullOrEmpty(rule?.Label) ? objective : rule.Label;
+            if (!string.IsNullOrEmpty(label))
+                rt.DrawText(label, _tf!, new Rect(p.X + 7, p.Y - 7, p.X + 240, p.Y + 9), _bStyle, DrawTextOptions.Clip);
         }
 
         // Static tile landmarks (boss arena, treasure, …). Each is styled by its matching "Tile"
@@ -1417,9 +1422,12 @@ public sealed class OverlayRenderer : IDisposable
         _legendRowRects.Clear();
 
         var expanded = ctx.NavMenuExpanded;
-        var rowCount = expanded ? ctx.Legend.Count : 0;
+        var controlsH = expanded && ctx.AutoRadar != null ? 2 * NavRowH : 0;
+        var maxRows = Math.Max(0, (int)((ctx.WindowHeight - 2 * NavMargin - NavHeaderH - controlsH - 2 * NavPad) / NavRowH));
+        var rowCount = expanded ? Math.Min(ctx.Legend.Count, maxRows) : 0;
+        var clipped = expanded && rowCount < ctx.Legend.Count;
         var panelW   = NavPanelW;
-        var panelH   = NavHeaderH + rowCount * NavRowH + NavPad * 2;
+        var panelH   = NavHeaderH + controlsH + rowCount * NavRowH + NavPad * 2;
 
         // Anchor at the chosen corner, then clamp so the whole panel (incl. dropdown) is on-screen.
         var corner   = ctx.NavMenuCorner;
@@ -1466,7 +1474,30 @@ public sealed class OverlayRenderer : IDisposable
         // Dropdown rows. For Bottom corners the chip is at the bottom, so rows fill from the panel top.
         var rowTop = isBottom ? top + NavPad : headerY + NavHeaderH;
         var y = rowTop;
-        foreach (var row in ctx.Legend)
+        if (ctx.AutoRadar is { } auto)
+        {
+            void DrawFilters((string Label, string Key, bool On)[] filters)
+            {
+                var x = left + NavPad;
+                foreach (var (label, key, on) in filters)
+                {
+                    var width = label.Length * 7.3f + 10f;
+                    var r = new Vortice.RawRectF(x, y + 1f, x + width, y + NavRowH - 1f);
+                    var brush = on ? _bPlayer! : _bOther!;
+                    rt.DrawRectangle(r, brush, 1f);
+                    rt.DrawText(label, _tf!, new Rect(r.Left + 4, y, r.Right, y + NavRowH), brush, DrawTextOptions.Clip);
+                    _legendRowRects.Add((r, "autoradar:" + key));
+                    x += width + 3f;
+                }
+                y += NavRowH;
+            }
+            DrawFilters([(auto.Enabled ? "Auto on" : "Auto off", "enabled", auto.Enabled), ("Exit", "transitions", auto.Transitions),
+                ("Boss", "bosses", auto.Bosses), ("WP", "waypoints", auto.Waypoints)]);
+            DrawFilters([("Check", "checkpoints", auto.Checkpoints), ("Rewards", "rewards", auto.Rewards), ("Mechanics", "mechanics", auto.Mechanics)]);
+        }
+        // Keep selected targets accessible even when a large campaign area produces more rows than fit.
+        var visible = clipped ? ctx.Legend.OrderByDescending(r => r.IsSelected).Take(Math.Max(0, rowCount - 1)) : ctx.Legend.AsEnumerable();
+        foreach (var row in visible)
         {
             var rowRect = new Vortice.RawRectF(left, y, left + panelW, y + NavRowH);
             _legendRowRects.Add((rowRect, "target:" + row.Target.Id)); // click → TogglePathTarget(id)
@@ -1493,6 +1524,8 @@ public sealed class OverlayRenderer : IDisposable
             rt.DrawText(text, _tf!, new Rect(left + NavPad + NavSwatch + 5f, y, left + panelW - 4f, y + NavRowH), textBrush, DrawTextOptions.Clip);
             y += NavRowH;
         }
+        if (clipped && rowCount > 0)
+            rt.DrawText("More targets in dashboard", _tf!, new Rect(left + NavPad, y, left + panelW - 4, y + NavRowH), _bOther!, DrawTextOptions.Clip);
     }
 
     private static Color4 WithAlpha(Color4 c, float a) => new(c.R, c.G, c.B, a);

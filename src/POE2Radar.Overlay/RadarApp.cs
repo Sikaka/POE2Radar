@@ -214,7 +214,8 @@ public sealed class RadarApp : IDisposable
         IReadOnlyList<ItemLabelSpec> ItemLabels,
         IReadOnlyList<SelectedPath> SelectedPaths,
         IReadOnlyList<LegendEntry> Legend,
-        IReadOnlyList<string> SelectedSnapshot)
+        IReadOnlyList<string> SelectedSnapshot,
+        CampaignMapMarkers? CampaignMarkers = null)
     {
         public static readonly WorldSnapshot Empty = new(
             false, 0, 0, "", 0, Array.Empty<Poe2Live.EntityDot>(), Array.Empty<Poe2Live.Landmark>(), null,
@@ -271,6 +272,7 @@ public sealed class RadarApp : IDisposable
     // selected id. The tick thread does only CHEAP per-tick maintenance (cursor advance) and rebuilds
     // _selectedPaths from the trackers; the worker owns all A*. See BackgroundReplanner / RouteTracker.
     private readonly BackgroundReplanner _replanner = new();
+    private long _routeRequestSequence;
     private readonly Dictionary<string, RouteTracker> _trackers = new(); // one per selected id; OWNED by the world thread
     // Built wholesale by the world tick; read by reference from the render thread (F6 add-nearest) and the
     // API thread (TargetLabel). volatile so those readers always see a fully-built list, never a torn one.
@@ -288,7 +290,8 @@ public sealed class RadarApp : IDisposable
     // instead of clearing it. AreaHash is the stable per-instance id (same instance → same hash;
     // a re-rolled map → new hash → fresh auto-nav). In-session only and capped (LRU) so a long
     // session can't grow it unbounded. _selectionAreaHash is the hash _selectedIds belong to now.
-    private readonly Dictionary<uint, (List<string> Ids, HashSet<string> TrackedSupplies)> _zoneSelections = new();
+    private readonly Dictionary<uint, (List<string> Ids, HashSet<string> TrackedSupplies, CampaignNavigationState Campaign)> _zoneSelections = new();
+    private CampaignNavigationState _campaignNav = new();
     private readonly HashSet<string> _trackedSupplies = new();
     private readonly HashSet<NumVec2> _retiredSupplyEstimates = new();
     private readonly Dictionary<NumVec2, NumVec2> _supplyApproaches = new();
@@ -475,6 +478,28 @@ public sealed class RadarApp : IDisposable
             }
             _settings.BuiltInTileRulesSeeded = true; _settings.Save();
         }
+        // Add disabled rarity styles and remove the legacy forced route on the untouched stock waygate.
+        if (!_settings.CampaignRulesV1)
+        {
+            var rules = _displayRules.All.ToList();
+            var changed = false;
+            var index = rules.FindLastIndex(r => r.Categories?.Contains("Chest", StringComparer.OrdinalIgnoreCase) == true);
+            if (index < 0) index = rules.Count - 1;
+            foreach (var rarity in DisplayRules.ChestRarityRules(_settings.Styles))
+            {
+                if (rules.Any(r => string.Equals(r.Name, rarity.Name, StringComparison.OrdinalIgnoreCase) ||
+                    (r.Categories?.Count == 1 && r.Categories.Contains("Chest", StringComparer.OrdinalIgnoreCase) && r.Rarity == rarity.Rarity))) continue;
+                rules.Insert(++index, rarity);
+                changed = true;
+            }
+            var waygate = rules.FirstOrDefault(r => r.Name == "WaygateDevice" && r.Navigable && r.Categories?.SequenceEqual(["Tile"]) == true &&
+                r.Match?.SequenceEqual(["WaygateDevice"]) == true && r.Shape == "Eye" && string.Equals(r.Color, "#F2E55A", StringComparison.OrdinalIgnoreCase) &&
+                r.Label == "WaygateDevice" && r.Size == 5f && r.Opacity == 1f);
+            if (waygate != null) { waygate.Navigable = false; changed = true; }
+            if (changed) _displayRules.Replace(rules);
+            _settings.CampaignRulesV1 = true;
+            _settings.Save();
+        }
         // One-time (v2): apply the curated icon glyphs to the STOCK display rules. Names are matched
         // SEPARATOR-INSENSITIVELY (normalized to lowercase alphanumerics) because the stock names contain a
         // "·" whose code point didn't match a literal key in the v1 pass — silently skipping Monster·Unique
@@ -622,7 +647,7 @@ public sealed class RadarApp : IDisposable
         // lookup so the landmark scan honors user edits on top of the shipped community data.
         _landmarkStore = new LandmarkStore(Path.Combine(ConfigDir, "landmarks.json"));
         _live.CuratedLookup = _landmarkStore.Lookup;
-        _live.RoomOverrideLookup = _landmarkStore.LookupRoomOverride;
+        _live.LandmarkOverrideLookup = _landmarkStore.LookupOverride;
         _landmarkStoreGen = _landmarkStore.Generation;
         _modCatalog = new ModCatalog(Path.Combine(ConfigDir, "known_mods.json"));
         _priceBook = new Pricing.PriceBook(Path.Combine(ConfigDir, "price_cache.json"), _settings.GroundItems.League);
@@ -1344,7 +1369,9 @@ public sealed class RadarApp : IDisposable
             BattlefieldPlan: worldFresh && _battlefieldRender is { } battlefield && battlefield.AreaHash == _areaHash
                 && _settings.BattlefieldAdvisorEnabled ? battlefield.Plan : null,
             Expedition: expOverlay,
-            ItemHighlights: worldFresh && !ar.Open ? _itemPanels.Visible(_liveRender, areaInstance, _window.Width, _window.Height, _settings.ItemHighlight) : null);
+            ItemHighlights: worldFresh && !ar.Open ? _itemPanels.Visible(_liveRender, areaInstance, _window.Width, _window.Height, _settings.ItemHighlight) : null,
+            AutoRadar: _settings.AutoRadar,
+            CampaignMarkers: worldFresh ? snap.CampaignMarkers : null);
         // The overlay is only visible while PoE2 is foreground (Render draws nothing otherwise). Skip
         // the whole draw + UpdateLayeredWindow blit when unfocused — but render once on the focus-loss
         // transition so the last visible frame is cleared rather than left frozen on screen.
@@ -1457,8 +1484,9 @@ public sealed class RadarApp : IDisposable
         // league when no manual override is set. Cached per area in Poe2Live; SetDetectedLeague no-ops
         // unless it changed (and triggers a re-fetch only while auto-detecting).
         _priceBook.SetDetectedLeague(_live.LeagueName(areaInstance));
-        _landmarks = ActiveLandmarks(_live.Landmarks(areaInstance, _terrain, _settings.ShowRoomLandmarks,
-            _settings.ShowCommunityLandmarks), player);
+        var autoRadar = _settings.AutoRadar;
+        _landmarks = ActiveLandmarks(_live.Landmarks(areaInstance, _terrain, _settings.ShowRoomLandmarks || autoRadar.Enabled,
+            _settings.ShowCommunityLandmarks || autoRadar.Enabled), player);
 
         // Decide which mobs get an HP bar + their style ONCE here (rule resolve + colour parse) —
         // the per-render-frame path then only re-reads position/HP for this small set. Returns a fresh
@@ -1498,22 +1526,20 @@ public sealed class RadarApp : IDisposable
 
 
         // Rebuild the unified navigation-target list (tiles + entity POIs) for this tick.
-        _navTargets = BuildNavTargets(player, areaCode);
+        var candidates = BuildNavTargets(player, areaCode, autoRadar);
 
         // On a zone change: drop the (now-stale) selection, then apply the persistent
         // auto-nav patterns against the new zone's targets. Keyed off the AreaInstance
         // address (a fresh object per area), same signal the per-area caches use.
-        if (areaInstance != _navTargetsArea)
+        var firstVisit = false;
+        if (areaInstance != _navTargetsArea || areaHash != _selectionAreaHash)
         {
             _navTargetsArea = areaInstance;
-            OnAreaChanged(areaHash);
+            firstVisit = OnAreaChanged(areaHash);
         }
 
-        // Auto-deselect entity targets the game has marked complete (e.g. a looted expedition):
-        // they're already gone from the map + nav-target list, but the still-present (faded)
-        // entity would otherwise keep resolving, so the route would keep pathing to it.
-        PruneCompletedTargets();
-        SelectDiscoveredSupplyChests();
+        var campaignMarkers = UpdateCampaignNavigation(candidates, player, areaCode, autoRadar, firstVisit);
+        SelectDiscoveredSupplyChests(autoRadar);
 
         // Per-tick route maintenance (draw-only, NO A* on this thread). For each selected
         // target: cheaply advance its cursor; fire a BACKGROUND replan only on a real trigger.
@@ -1527,7 +1553,7 @@ public sealed class RadarApp : IDisposable
 
         // Publish the whole immutable world snapshot atomically for the render thread.
         _world = new WorldSnapshot(true, areaHash, areaLevel, areaCode, _charLevel,
-            _entities, _landmarks, _terrain, hpSpecs, itemLabels, _selectedPaths, _legend, _selectedSnapshot);
+            _entities, _landmarks, _terrain, hpSpecs, itemLabels, _selectedPaths, _legend, _selectedSnapshot, campaignMarkers);
     }
 
     /// <summary>
@@ -1593,6 +1619,22 @@ public sealed class RadarApp : IDisposable
         else if (action.StartsWith("target:", StringComparison.Ordinal))
         {
             TogglePathTarget(action.Substring("target:".Length));
+        }
+        else if (action.StartsWith("autoradar:", StringComparison.Ordinal))
+        {
+            var key = action["autoradar:".Length..];
+            _settings.EditAutoRadar(a => key switch
+            {
+                "enabled" => a with { Enabled = !a.Enabled },
+                "transitions" => a with { Transitions = !a.Transitions },
+                "bosses" => a with { Bosses = !a.Bosses },
+                "waypoints" => a with { Waypoints = !a.Waypoints },
+                "checkpoints" => a with { Checkpoints = !a.Checkpoints },
+                "rewards" => a with { Rewards = !a.Rewards },
+                "mechanics" => a with { Mechanics = !a.Mechanics },
+                _ => a,
+            });
+            _settings.Save();
         }
         else if (action == "mono-collapse")
         {
@@ -2315,7 +2357,7 @@ public sealed class RadarApp : IDisposable
         return filtered ?? landmarks;
     }
 
-    private List<NavTarget> BuildNavTargets(NumVec2 player, string areaCode)
+    private List<NavTarget> BuildNavTargets(NumVec2 player, string areaCode, AutoRadarSettings autoRadar)
     {
         var targets = new List<NavTarget>(_landmarks.Count + 16);
         var seen = new HashSet<string>();
@@ -2326,40 +2368,107 @@ public sealed class RadarApp : IDisposable
             var id = "t:" + lm.Key;
             if (!seen.Add(id)) continue;
             var tileRule = _displayRules.ResolveTile(lm.Path, requireMatch: false);
+            if (tileRule?.Hide == true) continue;
             var autoPath = (tileRule?.Navigable ?? false) ||
-                (lm.Community && _settings.AutoRouteCommunityLandmarks && tileRule?.Hide != true);
-            targets.Add(new NavTarget(id, LandmarkLabel(lm), lm.Center, lm.Path, IsEntity: false, AutoPath: autoPath));
+                (lm.Community && _settings.AutoRouteCommunityLandmarks);
+            targets.Add(new NavTarget(id, LandmarkLabel(lm), lm.Center, lm.Path, IsEntity: false, AutoPath: autoPath,
+                IsCommunity: lm.Community, UserDefined: lm.UserDefined, CanonicalName: lm.CuratedName ?? lm.Name));
         }
 
         // (b) Entity POIs — id "e:<entityId>", nearest-first. Selectable if POI/unique/Auto-path rule;
         // AutoPath true only when the matched rule's Auto-path flag is set.
-        var pois = _entities
-            .Where(e => e.IsAlive && !e.IconComplete)
-            .Select(e => (e, rule: _displayRules.Resolve(e)))
-            .Where(x => !Poe2Live.IsSupplyChest(x.e.Metadata) || (!x.e.Opened && x.rule is { Hide: false }))
-            .Select(x => (x.e, x.rule, community: _settings.ShowCommunityLandmarks && x.rule?.Hide != true && !x.e.Opened
-                ? RadarTargetCatalog.Shared.TryMatchEntity(areaCode, x.e.Metadata) : null))
-            .Select(x => (x.e, x.community, nav: ((x.rule?.Navigable ?? false) ||
-                (x.community != null && _settings.AutoRouteCommunityLandmarks)) && MonolithNavAllowed(x.e)))
-            .Where(x => x.e.Poi
-                        || (x.e.Category == Poe2Live.EntityCategory.Monster && x.e.Rarity == Poe2Live.Rarity.Unique)
-                        || x.nav || x.community != null)
-            .OrderBy(x => NumVec2.DistanceSquared(x.e.Grid, player));
-        foreach (var (e, community, nav) in pois)
+        var includeCommunity = _settings.ShowCommunityLandmarks || autoRadar.Enabled;
+        var entityTargets = new List<NavTarget>();
+        var communityByMeta = includeCommunity ? new Dictionary<string, string?>(StringComparer.Ordinal) : null;
+        foreach (var e in _entities)
         {
-            var id = "e:" + e.Id;
-            if (!seen.Add(id)) continue;
-            targets.Add(new NavTarget(id, community ?? EntityLabel(e.Metadata), e.Grid, e.Metadata, IsEntity: true, AutoPath: nav));
+            if (AutoRadarMatcher.IsCompleted(e)) continue;
+            var rule = _displayRules.Resolve(e);
+            if (rule?.Hide == true || (Poe2Live.IsSupplyChest(e.Metadata) && rule is not { Hide: false })) continue;
+            string? community = null;
+            if (communityByMeta != null && !communityByMeta.TryGetValue(e.Metadata, out community))
+                communityByMeta[e.Metadata] = community = RadarTargetCatalog.Shared.TryMatchEntity(areaCode, e.Metadata);
+            var eligible = MonolithNavAllowed(e);
+            var nav = eligible && ((rule?.Navigable ?? false) || (community != null && _settings.AutoRouteCommunityLandmarks));
+            var boss = e.Category == Poe2Live.EntityCategory.Monster && e.Rarity == Poe2Live.Rarity.Unique;
+            var transition = e.Category == Poe2Live.EntityCategory.Transition;
+            if (!e.Poi && !boss && !transition && !nav && community == null) continue;
+            var target = EntityNavTarget(e, community, nav, eligible);
+            if (seen.Add(target.Id)) entityTargets.Add(target);
         }
+        targets.AddRange(entityTargets.OrderBy(t => NumVec2.DistanceSquared(t.Grid, player)));
 
         return targets;
+    }
+
+    private static NavTarget EntityNavTarget(Poe2Live.EntityDot e, string? community, bool autoPath = false, bool eligible = true)
+    {
+        var name = community ?? EntityLabel(e.Metadata);
+        return new NavTarget("e:" + e.Id, name, e.Grid, e.Metadata, IsEntity: true, AutoPath: autoPath,
+            IsUniqueBoss: e.Category == Poe2Live.EntityCategory.Monster && e.Rarity == Poe2Live.Rarity.Unique,
+            IsTransitionEntity: e.Category == Poe2Live.EntityCategory.Transition,
+            IsChest: e.Category == Poe2Live.EntityCategory.Chest, IsCommunity: community != null,
+            CanonicalName: name, AutoEligible: eligible);
+    }
+
+    private CampaignMapMarkers? UpdateCampaignNavigation(List<NavTarget> candidates, NumVec2 player, string areaCode,
+        AutoRadarSettings settings, bool firstVisit)
+    {
+        var completedIds = new HashSet<uint>();
+        var completed = new List<NavTarget>();
+        var clean = _settings.CleanObjectiveMarkers;
+        foreach (var e in _entities)
+        {
+            if (!AutoRadarMatcher.IsCompleted(e)) continue;
+            completedIds.Add(e.Id);
+            if (!clean) continue;
+            // Ordinary dead monsters never represent a static campaign objective.
+            if (e.Category == Poe2Live.EntityCategory.Monster && e.Rarity != Poe2Live.Rarity.Unique) continue;
+            if (!e.Poi && e.Category is not (Poe2Live.EntityCategory.Chest or Poe2Live.EntityCategory.Monster)) continue;
+            var community = RadarTargetCatalog.Shared.TryMatchEntity(areaCode, e.Metadata);
+            completed.Add(EntityNavTarget(e, community, eligible: false));
+        }
+        lock (_navLock)
+        {
+            _navTargets = _campaignNav.CleanTargets(candidates, completed, clean,
+                deduplicateBosses: ZoneGuide.Shared.Area(areaCode) is { Act: > 0 } || areaCode is ['G', >= '1' and <= '6', '_', ..]);
+            _campaignNav.Reconcile(_selectedIds, _navTargets, completedIds, clean);
+            if (firstVisit && !settings.Enabled)
+            {
+                foreach (var target in _navTargets)
+                {
+                    if (_selectedIds.Count >= MaxSelectedTargets) break;
+                    if (target.AutoPath && target.AutoEligible && !IsSupplyTarget(target) && !_selectedIds.Contains(target.Id))
+                    {
+                        _selectedIds.Add(target.Id);
+                        _campaignNav.MarkAutomatic(target.Id, category: false);
+                    }
+                }
+            }
+            _campaignNav.Sync(_selectedIds, _navTargets, settings, player, MaxSelectedTargets, IsSupplyTarget);
+        }
+        if (clean)
+        {
+            var visible = _navTargets.Where(t => !t.IsEntity).Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
+            if (visible.Count != _landmarks.Count) _landmarks = _landmarks.Where(m => visible.Contains("t:" + m.Key)).ToArray();
+        }
+
+        var promoted = _campaignNav.Aliases.Where(a => a.Key.StartsWith("t:", StringComparison.Ordinal)).Select(a => a.Value).ToHashSet();
+        var labels = new Dictionary<uint, string>();
+        foreach (var target in _navTargets)
+            if (target.IsEntity && (target.IsCommunity || promoted.Contains(target.Id) || AutoRadarMatcher.ShouldAutoSelect(target, settings)) &&
+                uint.TryParse(target.Id.AsSpan(2), out var id)) labels[id] = target.Name;
+        var suppressed = new HashSet<uint>();
+        foreach (var alias in _campaignNav.Aliases.Keys)
+            if (alias.StartsWith("e:", StringComparison.Ordinal) && uint.TryParse(alias.AsSpan(2), out var id)) suppressed.Add(id);
+        return labels.Count > 0 || suppressed.Count > 0 ? new CampaignMapMarkers(labels, suppressed) : null;
     }
 
     /// <summary>Zone change: remember the leaving zone's selection (by its instance hash), then either
     /// RESTORE the selection we previously had for the zone we're entering (so a town round-trip keeps
     /// your pathing) or — on a first visit — seed it from the persistent auto-nav patterns. Trackers are
     /// NOT touched here — the per-tick reconciliation (ReconcileTrackers) syncs them to _selectedIds.</summary>
-    private void OnAreaChanged(uint areaHash)
+    private bool OnAreaChanged(uint areaHash)
     {
         int count; bool restored;
         lock (_navLock)
@@ -2369,6 +2478,7 @@ public sealed class RadarApp : IDisposable
 
             _selectedIds.Clear();
             _trackedSupplies.Clear();
+            _campaignNav = new CampaignNavigationState();
             _selectionCapWarned = false;
             _selectionAreaHash = areaHash;
 
@@ -2377,6 +2487,7 @@ public sealed class RadarApp : IDisposable
             if (areaHash != 0 && _zoneSelections.TryGetValue(areaHash, out var remembered))
             {
                 restored = true;
+                _campaignNav = remembered.Campaign;
                 _trackedSupplies.UnionWith(remembered.TrackedSupplies);
                 foreach (var id in remembered.Ids)
                 {
@@ -2387,21 +2498,16 @@ public sealed class RadarApp : IDisposable
             else
             {
                 restored = false;
-                // First visit to this instance: auto-select every target whose display rule opted into
-                // auto-pathing (the per-rule "Auto-path" flag), capped so colors/planning stay bounded.
-                foreach (var t in _navTargets)
-                {
-                    if (_selectedIds.Count >= MaxSelectedTargets) break;
-                    if (t.AutoPath && !IsSupplyTarget(t) && !_selectedIds.Contains(t.Id))
-                        _selectedIds.Add(t.Id);
-                }
             }
             count = _selectedIds.Count;
         }
         _selectedPaths = new List<SelectedPath>();
+        _trackers.Clear();
+        _replanner.DiscardPending();
 
         if (count > 0)
-            Console.WriteLine($"\nNav: {(restored ? "restored" : "auto-selected")} {count} target(s) on zone change.");
+            Console.WriteLine($"\nNav: restored {count} target(s) on zone change.");
+        return !restored;
     }
 
     private static bool IsSupplyTarget(NavTarget target) =>
@@ -2409,7 +2515,7 @@ public sealed class RadarApp : IDisposable
 
     // Supplies can be revealed after zone entry. Remember which chests have already been selected
     // so toggling a route off, clearing routes, or revisiting the instance keeps that choice.
-    private void SelectDiscoveredSupplyChests()
+    private void SelectDiscoveredSupplyChests(AutoRadarSettings settings)
     {
         lock (_navLock)
         {
@@ -2418,40 +2524,20 @@ public sealed class RadarApp : IDisposable
                 && !_navTargets.Any(target => target.Id == id));
             foreach (var target in _navTargets)
             {
-                if (!target.AutoPath || !IsSupplyTarget(target)) continue;
+                if (!IsSupplyTarget(target) || !(settings.Enabled ? AutoRadarMatcher.ShouldAutoSelect(target, settings) : target.AutoPath)) continue;
                 if (_selectedIds.Contains(target.Id))
                 {
                     _trackedSupplies.Add(target.Id);
                     continue;
                 }
-                if (_selectedIds.Count < MaxSelectedTargets && _trackedSupplies.Add(target.Id))
+                if (_selectedIds.Count < MaxSelectedTargets &&
+                    (settings.Enabled ? _campaignNav.CanAutoSelect(target.Id) : _trackedSupplies.Add(target.Id)))
+                {
                     _selectedIds.Add(target.Id);
+                    _trackedSupplies.Add(target.Id);
+                    _campaignNav.MarkAutomatic(target.Id, settings.Enabled);
+                }
             }
-        }
-    }
-
-    /// <summary>
-    /// Drop selected ENTITY targets the game has marked complete (IconComplete — e.g. a claimed
-    /// expedition / used incursion device). Such an entity is hidden from the map and excluded from
-    /// the nav-target list, but it lingers (faded) in the live entity set, so <see cref="TryResolveTargetGrid"/>
-    /// would still resolve it and the route would keep pathing there. Pruning the id stops the route
-    /// (its tracker is removed by the next ReconcileTrackers) and "sticks" via the per-zone memory.
-    /// <para>Only prunes targets whose entity is PRESENT-and-complete — an entity merely out of network
-    /// range (temporarily absent) is left selected so it resumes when you return to it.</para>
-    /// </summary>
-    private void PruneCompletedTargets()
-    {
-        lock (_navLock)
-        {
-            if (_selectedIds.Count == 0) return;
-            _selectedIds.RemoveAll(id =>
-            {
-                if (!id.StartsWith("e:", StringComparison.Ordinal) || !uint.TryParse(id.AsSpan(2), out var eid))
-                    return false;
-                foreach (var e in _entities)
-                    if (e.Id == eid) return e.IconComplete || (e.Opened && Poe2Live.IsSupplyChest(e.Metadata));
-                return false; // absent (out of range) → keep; it may return
-            });
         }
     }
 
@@ -2468,7 +2554,7 @@ public sealed class RadarApp : IDisposable
             }
             _zoneOrder.Add(hash);
         }
-        _zoneSelections[hash] = (new(_selectedIds), new(_trackedSupplies));
+        _zoneSelections[hash] = (new(_selectedIds), new(_trackedSupplies), _campaignNav);
     }
 
     /// <summary>Surfacing matcher fed to Poe2Live: a terrain tile surfaces as a landmark when a user
@@ -2518,6 +2604,7 @@ public sealed class RadarApp : IDisposable
         {
             wasEmpty = _selectedIds.Count == 0;
             _selectedIds.Clear();
+            _campaignNav.ClearAutomatic();
             _selectionCapWarned = false;
         }
         if (!wasEmpty) Console.WriteLine("\nPath targets: cleared");
@@ -2543,8 +2630,10 @@ public sealed class RadarApp : IDisposable
         string labels;
         lock (_navLock)
         {
+            id = _campaignNav.ActiveId(id);
             if (_selectedIds.Remove(id))
             {
+                _campaignNav.Dismiss(id);
                 _selectionCapWarned = false;
                 changed = true;
             }
@@ -2560,6 +2649,7 @@ public sealed class RadarApp : IDisposable
             else
             {
                 _selectedIds.Add(id);
+                _campaignNav.MarkManual(id);
                 changed = true;
             }
 
@@ -2637,7 +2727,7 @@ public sealed class RadarApp : IDisposable
         {
             if (!uint.TryParse(id[2..], out var entityId)) return false;
             foreach (var e in _entities)
-                if (e.Id == entityId) { grid = e.Grid; return true; }
+                if (e.Id == entityId && !AutoRadarMatcher.IsCompleted(e)) { grid = e.Grid; return true; }
             return false;
         }
 
@@ -2666,7 +2756,7 @@ public sealed class RadarApp : IDisposable
         {
             foreach (var r in results)
             {
-                if (!_trackers.TryGetValue(r.TargetId, out var tracker)) continue; // deselected → ignore
+                if (!_trackers.TryGetValue(r.TargetId, out var tracker) || tracker.RequestToken != r.Token) continue;
                 tracker.ApplyResult(r.Waypoints, new NumVec2(r.Goal.x, r.Goal.y));
             }
         }
@@ -2692,9 +2782,10 @@ public sealed class RadarApp : IDisposable
     {
         if (_terrain is not { } terrain) return; // can't plan without terrain yet
         var player = _worldPlayer;   // the world tick's current player (this all runs on the world thread)
-        tracker.MarkReplanRequested(player);
+        var token = ++_routeRequestSequence;
+        tracker.MarkReplanRequested(player, token);
         _replanner.Enqueue(new BackgroundReplanner.Request(
-            id, terrain, ((int)player.X, (int)player.Y), ((int)goal.X, (int)goal.Y), _settings.AllowPartialRoutes));
+            id, terrain, ((int)player.X, (int)player.Y), ((int)goal.X, (int)goal.Y), _settings.AllowPartialRoutes, token));
     }
 
     /// <summary>Rebuild <see cref="_selectedPaths"/> from the trackers' CurrentPoints, each colored by
@@ -2706,6 +2797,7 @@ public sealed class RadarApp : IDisposable
         for (var i = 0; i < selected.Count; i++)
         {
             if (!_trackers.TryGetValue(selected[i], out var tracker)) continue;
+            if (!TryResolveTargetGrid(selected[i], out _)) continue;
             var pts = tracker.CurrentPoints;
             if (pts.Count > 0) paths.Add(new SelectedPath(Math.Min(i, MaxSelectedTargets - 1), pts));
         }

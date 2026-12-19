@@ -19,6 +19,7 @@ public sealed class ZoneGuide
     public readonly record struct ZoneArea(string Name, int Act, int Level, bool Waypoint, bool Town);
 
     private readonly Dictionary<string, ZoneArea> _areas = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _areaNames = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _zoneNotes = new(StringComparer.OrdinalIgnoreCase); // code → notes
     private readonly Dictionary<string, string> _actNotes = new(StringComparer.OrdinalIgnoreCase);  // "Act N" → notes
 
@@ -47,6 +48,7 @@ public sealed class ZoneGuide
                             Level: v.TryGetProperty("level", out var l) && l.TryGetInt32(out var li) ? li : 0,
                             Waypoint: v.TryGetProperty("waypoint", out var w) && w.ValueKind == JsonValueKind.True,
                             Town: v.TryGetProperty("town", out var t) && t.ValueKind == JsonValueKind.True);
+                        if (guide._areas[prop.Name].Name is { Length: > 0 } name) guide._areaNames.Add(name);
                     }
                 }
 
@@ -88,6 +90,9 @@ public sealed class ZoneGuide
     /// <summary>Zone metadata for an area code, or null if unknown.</summary>
     public ZoneArea? Area(string areaCode)
         => !string.IsNullOrEmpty(areaCode) && _areas.TryGetValue(areaCode, out var a) ? a : null;
+
+    /// <summary>Known progression-zone name, used to classify destination markers as exits.</summary>
+    public bool IsKnownAreaName(string? name) => !string.IsNullOrWhiteSpace(name) && _areaNames.Contains(name.Trim());
 
     /// <summary>Friendly area name (e.g. "The Riverbank"), falling back to the raw code when unknown.</summary>
     public string FriendlyName(string areaCode)

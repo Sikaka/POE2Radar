@@ -254,33 +254,37 @@ public sealed class RadarTargetCatalog
 
     /// <summary>Resolve a room path to its friendly label and owning catalog <c>EntryIndex</c> (<c>-1</c> for universal fallback).</summary>
     public (string Label, int EntryIndex)? TryMatchRoomRule(string areaCode, string roomName)
+        => TryMatchRoomDetails(areaCode, roomName) is { } rule ? (rule.Label, rule.EntryIndex) : null;
+
+    /// <summary>The matching room rule, including its count and alternative-entry metadata.</summary>
+    public TileRule? TryMatchRoomDetails(string areaCode, string roomName)
     {
-        if (string.IsNullOrWhiteSpace(roomName)) return null;
+        if (string.IsNullOrWhiteSpace(roomName) || roomName.Contains("/Rooms/Overlays/", StringComparison.OrdinalIgnoreCase)) return null;
 
         if (!string.IsNullOrEmpty(areaCode))
         {
             if (_exactAreas.TryGetValue(areaCode, out var exactRules) &&
                 TryMatchRoomRules(exactRules, roomName, out var exactRule))
-                return (exactRule!.Label, exactRule.EntryIndex);
+                return exactRule;
 
             foreach (var (areaPattern, wcRules) in _wildcardAreas)
             {
                 if (WildcardMatcher.MatchesArea(areaCode, areaPattern) &&
                     TryMatchRoomRules(wcRules, roomName, out var wcRule))
-                    return (wcRule!.Label, wcRule.EntryIndex);
+                    return wcRule;
             }
         }
 
         if (TryMatchRoomRules(_globalRules, roomName, out var globalRule))
-            return (globalRule!.Label, globalRule.EntryIndex);
+            return globalRule;
 
         // Universal fallback for PoE2's standard unique entrance/exit and checkpoint rooms across any zone.
         if (WildcardMatcher.IsLikeMatch(roomName, "*/Rooms/Unique/entrance*.arm"))
-            return ("Entrance", -1);
+            return new TileRule(roomName, true, "Entrance", null, IsGlobal: true);
         if (WildcardMatcher.IsLikeMatch(roomName, "*/Rooms/Unique/exit*.arm"))
-            return ("Exit", -1);
+            return new TileRule(roomName, true, "Exit", null, IsGlobal: true);
         if (WildcardMatcher.IsLikeMatch(roomName, "*checkpoint*.arm"))
-            return ("Checkpoint", -1);
+            return new TileRule(roomName, true, "Checkpoint", null, IsGlobal: true);
 
         return null;
     }

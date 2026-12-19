@@ -196,9 +196,7 @@
   "G3_3": {
     "Metadata/Terrain/Jungle/JungleExterior/AreaTransitions/JungleDepths_to_SnakePit.tdtx:3-y:2": "The Venom Crypts",
     "Metadata/Terrain/Jungle/JungleExterior/AreaTransitions/JungleToWaterways_01_reverse.tdtx:3-y:2": "Infested Barrens",
-    "Metadata/Terrain/Jungle/JungleExterior/AreaTransitions/JungleDepths_to_Town.tdtx:3-y:5": "Ziggurat Encampment",
-    "Metadata/Terrain/Jungle/JungleExterior/RuinedThinwall/JungleDepths_Cv_FootwallEnd_01.tdtx:0-y:0": "Troubled Camp(ARMOUR VENDOR)",
-    "Metadata/Terrain/Jungle/JungleExterior/RuinedThinwall/RuinedThinwall_Tri_06.tdtx:0-y:0": "Monkeee (Passive)"
+    "Metadata/Terrain/Jungle/JungleExterior/AreaTransitions/JungleDepths_to_Town.tdtx:3-y:5": "Ziggurat Encampment"
   },
   "G3_4": {
     "Metadata/Terrain/Jungle/AreaTransitions/SnakePit_to_JungleDepths.tdtx:4-y:4": "Jungle Ruins",
@@ -211,9 +209,7 @@
   },
   "G3_6_1": {
     "Metadata/Terrain/Dungeon/NextFeatures/dungeon_door_thin_boss.tdtx:0-y:0": "The Oubliette (10% Fire Res)",
-    "Metadata/Terrain/Dungeon/NextFeatures/Machinarium_Entrance_02.tdtx:0-y:0": "Jiquani's Sanctum",
-    "Metadata/Terrain/Dungeon/NextFeatures/dungeon_cave_v01_01.tdtx:2-y:0": "Transition",
-    "Metadata/Terrain/Dungeon/NextStairs/dungeon_stairs_straight_v01_01.tdtx:0-y:0": "Stair Place"
+    "Metadata/Terrain/Dungeon/NextFeatures/Machinarium_Entrance_02.tdtx:0-y:0": "Jiquani's Sanctum"
   },
   "G3_6_2": {
     "Metadata/Terrain/Jungle/VaalInterior/VaalGenerator/VaalGenerator.tdtx:3-y:3": "Generator",
