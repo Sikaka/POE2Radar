@@ -894,9 +894,17 @@ function wireHover(){
 }
 /* ── live pricing status: shows the resolved league + load state, and uses the detected league as the
       placeholder in the (blank = auto-detect) league field so the user can see what auto-detect picked. ── */
+/* Same units as the overlay: Divine from one up, Chaos below; Exalted until the rates are known. */
+let rates={exPerDivine:0,exPerChaos:0};
+function fmtPrice(ex){
+  if(rates.exPerDivine>1 && ex>=rates.exPerDivine) return +(ex/rates.exPerDivine).toFixed(2)+' div';
+  if(rates.exPerChaos>1){ const c=ex/rates.exPerChaos; if(c>=0.005) return (c>=10?Math.round(c):+c.toFixed(c>=1?1:2))+' c'; }
+  return +ex.toFixed(2)+' ex';
+}
 async function pollPrices(){
   try{
     const p = await getJSON('/api/prices');
+    rates={exPerDivine:p.exPerDivine||0, exPerChaos:p.exPerChaos||0};
     const st = $('#priceStatus'); const lg = $('#giLeague');
     if(lg && p.league) lg.placeholder = p.league + ' (auto)';
     if(st){
@@ -1688,10 +1696,10 @@ function renderState(){
     mc.hidden=false;
     ml.innerHTML = monos.map(m=>{
       const tier = (m.bestEx||0)>=30 ? '#66e066' : (m.bestEx||0)>=18 ? '#e6c84d' : '#cfcfcf';
-      const hdr = (m.bestEx>0?('<b style="color:'+tier+'">'+Math.round(m.bestEx)+' ex</b> · '):'')
+      const hdr = (m.bestEx>0?('<b style="color:'+tier+'">'+fmtPrice(m.bestEx)+'</b> · '):'')
                 + esc(m.anchor||'?') + ' · ' + (m.holes||0) + 'h' + (m.collected?' · <span style="opacity:.6">collected</span>':'');
       const rows=(m.rewards||[]).filter(r=>r.ex>0).slice(0,6)
-        .map(r=>'<div style="display:flex;justify-content:space-between;gap:8px"><span>'+esc(r.name)+(r.count>1?(' ×'+r.count):'')+'</span><span style="opacity:.85">'+Math.round(r.ex)+' ex</span></div>').join('');
+        .map(r=>'<div style="display:flex;justify-content:space-between;gap:8px"><span>'+esc(r.name)+(r.count>1?(' ×'+r.count):'')+'</span><span style="opacity:.85">'+fmtPrice(r.ex)+'</span></div>').join('');
       return '<div style="margin:0 0 9px"><div style="margin-bottom:2px">'+hdr+'</div>'
            + '<div style="font-size:12px;opacity:.9;padding-left:8px">'+(rows||'<span style="opacity:.6">no priced rewards</span>')+'</div></div>';
     }).join('');
@@ -1723,6 +1731,7 @@ $('#langSel').onchange=async e=>{ await saveSetting('language', e.target.value);
 initI18n().then(()=>{
   loadIcons().then(()=>{ loadSettings(); loadFilters(); }); // Rules is the default tab
   tick(); setInterval(tick, 1000);
+  pollPrices(); setInterval(pollPrices, 60000);   // rates for the price units
   checkVersion();
 });
 </script>
