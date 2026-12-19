@@ -55,6 +55,8 @@ public sealed class ApiServer : IDisposable
     private readonly Func<IReadOnlyList<string>> _knownMods;
     // PriceBook status provider ({league, count, status, exPerDivine, exPerChaos}) for the dashboard.
     private readonly Func<object>? _prices;
+    private readonly Func<object>? _stash;
+    private readonly Action<string>? _stashAction;
     // Popular-build guides behind the rare verdicts: status + user-requested update.
     private readonly Pricing.BuildGuides? _buildGuides;
     // Mod combinations learned from the user's price checks, for the dashboard.
@@ -90,7 +92,9 @@ public sealed class ApiServer : IDisposable
         Func<object>? versionProvider = null,
         int port = 7777,
         Pricing.BuildGuides? buildGuides = null,
-        Func<object>? learnedProvider = null)
+        Func<object>? learnedProvider = null,
+        Func<object>? stashProvider = null,
+        Action<string>? stashAction = null)
     {
         _state = state;
         _atlas = atlasProvider;
@@ -109,6 +113,8 @@ public sealed class ApiServer : IDisposable
         _prices = pricesProvider;
         _buildGuides = buildGuides;
         _learned = learnedProvider;
+        _stash = stashProvider;
+        _stashAction = stashAction;
         _listener.Prefixes.Add($"http://localhost:{port}/");
     }
 
@@ -376,6 +382,20 @@ public sealed class ApiServer : IDisposable
                 }
                 Write(ctx, 200, JsonSerializer.Serialize(_buildGuides.Status(), Json));
                 break;
+
+            case "/api/stash":
+            {
+                // Stash value of fixed-price items. POST ?action=start|stop|clear controls recording.
+                if (_stash == null) { Write(ctx, 404, JsonSerializer.Serialize(new { error = "unavailable" }, Json)); break; }
+                if (ctx.Request.HttpMethod == "POST")
+                {
+                    if (!IsLoopbackHost(ctx.Request)) { Write(ctx, 403, JsonSerializer.Serialize(new { error = "forbidden host" }, Json)); break; }
+                    var action = ctx.Request.QueryString["action"] ?? "";
+                    if (action is "start" or "stop" or "clear") _stashAction?.Invoke(action);
+                }
+                Write(ctx, 200, JsonSerializer.Serialize(_stash(), Json));
+                break;
+            }
 
             case "/api/learned":
                 Write(ctx, 200, JsonSerializer.Serialize(_learned?.Invoke() ?? new { items = 0, slots = Array.Empty<object>() }, Json));

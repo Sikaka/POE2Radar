@@ -402,6 +402,7 @@ internal static class DashboardHtml
         <button class="tab" data-tab="landmarks">Landmarks</button>
         <button class="tab" data-tab="atlas">Atlas</button>
         <button class="tab" data-tab="value">Item Value</button>
+        <button class="tab" data-tab="stash">Stash Value</button>
         <button class="tab" data-tab="settings">Settings</button>
       </div>
 
@@ -633,6 +634,22 @@ internal static class DashboardHtml
         <div style="margin-top:18px; height:14px"><span class="saved" id="savedMsg">&#10003; saved to config</span></div>
       </section>
 
+      <section class="view" data-view="stash" hidden>
+        <div class="panel-grid">
+          <div class="card" style="grid-column:1/-1">
+            <h3>Stash Value <span class="tag">&middot; fixed-price items &middot; poe.ninja</span></h3>
+            <div class="row"><div class="rl hint-row">Press Start, then open every stash tab once in the game. Currency, omens, runes, essences, fragments and other items priced by name are added up; magic, rare and unique items are left out because their price depends on their mods. Close vendor and reward windows while recording: their items would be counted too.</div></div>
+            <div class="row"><div class="rl">Recording<small id="stState">&mdash;</small></div>
+              <span style="display:flex;gap:6px"><button class="addbtn" id="stStart" style="width:auto;margin:0;padding:9px 16px">Start</button>
+              <button class="addbtn" id="stStop" style="width:auto;margin:0;padding:9px 16px">Stop</button>
+              <button class="addbtn" id="stClear" style="width:auto;margin:0;padding:9px 16px">Clear</button></span></div>
+            <div class="row"><div class="rl">Total<small><span>Tabs recorded:</span> <span id="stTabs" data-noi18n-text>0</span> &middot; <span>Items without a price:</span> <span id="stUnpriced" data-noi18n-text>0</span></small></div>
+              <span id="stTotal" data-noi18n-text style="font-size:22px;color:var(--gold-bright)">&mdash;</span></div>
+            <div id="stList"></div>
+          </div>
+        </div>
+      </section>
+
       <section class="view" data-view="value" hidden>
         <div class="panel-grid">
           <!-- Shared pricing config: applies to BOTH the ground overlay and the hover chip. -->
@@ -811,6 +828,7 @@ $$('.tab').forEach(t=>t.onclick=()=>{
   if(activeTab==='filters') loadFilters();
   if(activeTab==='landmarks') loadLandmarks();
   if(activeTab==='atlas'){ if(!atlasData) loadAtlas(); else renderAtlas(); }
+  if(activeTab==='stash') pollStash();
 });
 
 /* ── polling (left rail vitals/zone/census) ── */
@@ -823,6 +841,7 @@ async function tick(){
     setConn(true);
     try{ zone = await getJSON('/api/zone'); }catch(e){ zone=null; }
     renderState();
+    if(activeTab==='stash') pollStash();
     if(activeTab==='value'){ pollPrices(); pollLearned(); }   // keep the league/status live (prices load a few s after launch)
   }catch(e){ setConn(false); }
 }
@@ -948,6 +967,33 @@ function saveKeepBar(){
   saveGround();
 }
 $('#keepBar').onchange=saveKeepBar; $('#keepUnit').onchange=saveKeepBar;
+let stKey='';
+async function stashAct(a){ try{ await fetch('/api/stash?action='+a,{method:'POST'}); }catch(e){} pollStash(); }
+$('#stStart').onclick=()=>stashAct('start'); $('#stStop').onclick=()=>stashAct('stop'); $('#stClear').onclick=()=>stashAct('clear');
+async function pollStash(){
+  try{
+    const s=await getJSON('/api/stash');
+    $('#stState').textContent=T(s.recording?'recording: open each stash tab':'stopped');
+    $('#stTabs').textContent=s.tabs; $('#stUnpriced').textContent=s.unpriced;
+    $('#stTotal').textContent=s.loaded?s.total:'—';
+    const key=JSON.stringify(s.groups); if(key===stKey) return; stKey=key;
+    const box=$('#stList'); box.textContent='';
+    const el=(tag,txt,css)=>{ const n=document.createElement(tag); n.textContent=txt; if(css) n.style.cssText=css; return n; };
+    for(const g of s.groups){
+      const d=document.createElement('details'); d.style.cssText='margin:8px 0';
+      const sum=document.createElement('summary'); sum.style.cssText='cursor:pointer;display:flex;gap:12px';
+      sum.append(el('span',g.group,'flex:1;color:var(--gold)'),el('span',g.total,'color:var(--gold-bright)'),el('span',Math.round(g.share*100)+'%','color:var(--ink-dim);width:44px;text-align:right'));
+      d.append(sum);
+      for(const it of g.items){
+        const row=el('div','','display:flex;gap:12px;padding:2px 0 2px 16px');
+        row.append(el('span',it.name,'flex:1'),el('span','×'+it.count,'color:var(--ink-dim);width:70px;text-align:right'),
+                   el('span',it.unit,'color:var(--ink-dim);width:90px;text-align:right'),el('span',it.total,'width:90px;text-align:right'));
+        d.append(row);
+      }
+      box.append(d);
+    }
+  }catch(e){}
+}
 let lcKey='';
 async function pollLearned(){
   try{
