@@ -157,6 +157,23 @@ internal static class DashboardHtml
   .chip:hover{border-color:var(--gold-deep); color:var(--ink)}
   .chip.on{background:var(--gold-deep); border-color:var(--gold); color:#1a140a; font-weight:600}
   .chips{display:flex; flex-wrap:wrap; gap:6px; margin:4px 0 12px}
+  #shEmpty[hidden],#shBody[hidden]{display:none}
+  .shRange{display:flex; gap:6px; margin:6px 0 12px}
+  .shRange button{font-family:inherit; font-size:11px; color:var(--ink-dim); background:transparent; border:1px solid var(--line); border-radius:3px; padding:5px 12px; cursor:pointer}
+  .shRange button.on{color:var(--gold-bright); border-color:var(--gold-deep); background:var(--panel2)}
+  .shHero{display:flex; align-items:baseline; gap:14px; flex-wrap:wrap; margin:4px 0 10px}
+  .shHero .big{font-size:24px; color:var(--gold-bright)}
+  .shHero .sub{font-size:12px; color:var(--ink-dim)}
+  .shWrap{position:relative}
+  .shWrap svg{display:block; width:100%; height:240px}
+  .shTip{position:absolute; pointer-events:none; background:var(--bg2); border:1px solid var(--line); border-radius:3px; padding:8px 10px; font-size:11px; color:var(--ink); white-space:nowrap; display:none; z-index:2}
+  .shTip .tt{color:var(--ink-dim); margin-bottom:4px}
+  .shTip .tv{color:var(--gold-bright); font-size:13px; margin-bottom:4px}
+  .shTable{width:100%; border-collapse:collapse; font-size:12px; margin-top:6px}
+  .shTable th{color:var(--ink-faint); font-weight:400; text-align:right; padding:4px 6px; border-bottom:1px solid var(--line-soft)}
+  .shTable th:first-child,.shTable td:first-child{text-align:left}
+  .shTable td{text-align:right; padding:4px 6px; border-bottom:1px dotted var(--line-soft); color:var(--ink)}
+  .shTable td.dim{color:var(--ink-dim)}
   input[type=search]{
     font-family:inherit; font-size:12px; color:var(--ink); background:#0c0a07;
     border:1px solid var(--line); border-radius:2px; padding:7px 12px; min-width:200px; flex:1;
@@ -645,6 +662,21 @@ internal static class DashboardHtml
               <span id="stTotal" data-noi18n-text style="font-size:22px;color:var(--gold-bright)">&mdash;</span></div>
             <div id="stList"></div>
           </div>
+          <div class="card" style="grid-column:1/-1">
+            <h3>Value Over Time <span class="tag">&middot; in Divine Orbs at each moment&rsquo;s prices</span></h3>
+            <div class="row"><div class="rl hint-row">A snapshot is saved hourly while the radar runs, and when the stash contents change (at most every 5 minutes). What was read is kept across restarts. &ldquo;Quantity&rdquo; is what more or fewer items added at today&rsquo;s price; &ldquo;Price&rdquo; is the rest: market prices and the Divine rate moving.</div></div>
+            <div class="shRange" id="shRange"><button data-d="1">1 day</button><button data-d="7" class="on">7 days</button><button data-d="30">30 days</button><button data-d="0">All</button></div>
+            <div id="shEmpty" class="row" hidden><div class="rl hint-row">Not enough snapshots in this range yet: at least two are needed.</div></div>
+            <div id="shBody">
+              <div class="shHero"><span class="big" id="shDelta" data-noi18n-text>&mdash;</span><span class="sub" id="shSplit" data-noi18n-text></span></div>
+              <div class="shWrap"><svg id="shChart" role="img" aria-label="Stash value over time"></svg><div class="shTip" id="shTip" data-noi18n-text></div></div>
+              <h3 style="margin-top:18px">By category</h3>
+              <table class="shTable" id="shGroups"></table>
+              <h3 style="margin-top:18px">Biggest changes</h3>
+              <table class="shTable" id="shItems"></table>
+              <details style="margin-top:12px"><summary style="cursor:pointer;color:var(--ink-dim);font-size:11px">Data table</summary><table class="shTable" id="shPoints"></table></details>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -826,7 +858,7 @@ $$('.tab').forEach(t=>t.onclick=()=>{
   if(activeTab==='filters') loadFilters();
   if(activeTab==='landmarks') loadLandmarks();
   if(activeTab==='atlas'){ if(!atlasData) loadAtlas(); else renderAtlas(); }
-  if(activeTab==='stash') pollStash();
+  if(activeTab==='stash'){ pollStash(); shKey=''; pollStashHistory(); }
 });
 
 /* ── polling (left rail vitals/zone/census) ── */
@@ -839,7 +871,7 @@ async function tick(){
     setConn(true);
     try{ zone = await getJSON('/api/zone'); }catch(e){ zone=null; }
     renderState();
-    if(activeTab==='stash') pollStash();
+    if(activeTab==='stash'){ pollStash(); if(Date.now()-shPolled>30000){ shPolled=Date.now(); pollStashHistory(); } }
     if(activeTab==='value'){ pollPrices(); pollLearned(); }   // keep the league/status live (prices load a few s after launch)
   }catch(e){ setConn(false); }
 }
@@ -965,6 +997,70 @@ function saveKeepBar(){
   saveGround();
 }
 $('#keepBar').onchange=saveKeepBar; $('#keepUnit').onchange=saveKeepBar;
+let shDays=7, shKey='', shPolled=0, shPts=null;
+window.addEventListener('resize',()=>{ if(shPts&&activeTab==='stash') drawStashChart(shPts); });
+$$('#shRange button').forEach(b=>b.onclick=()=>{ shDays=+b.dataset.d; $$('#shRange button').forEach(x=>x.classList.toggle('on',x===b)); shKey=''; pollStashHistory(); });
+const shFmt=(v,sign)=>{ const a=Math.abs(v), s=a>=100?a.toFixed(0):a>=10?a.toFixed(1):a.toFixed(2); return (sign?(v>0.0049?'+':v<-0.0049?'−':''):(v<0?'−':''))+s+' div'; };
+const shTime=t=>{ const d=new Date(t); return (d.getMonth()+1)+'/'+d.getDate()+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'); };
+async function pollStashHistory(){
+  let h; try{ h=await getJSON('/api/stash/history?days='+shDays); }catch(e){ return; }
+  const key=JSON.stringify(h); if(key===shKey) return; shKey=key;
+  const empty=!h.change||h.points.length<2; $('#shEmpty').hidden=!empty; $('#shBody').hidden=empty;
+  if(empty) return;
+  const c=h.change, pct=c.fromDiv>0?c.deltaDiv/c.fromDiv*100:0;
+  $('#shDelta').textContent=shFmt(c.deltaDiv,true)+'  ('+(pct>=0?'+':'−')+Math.abs(pct).toFixed(1)+'%)';
+  $('#shSplit').textContent=shFmt(c.fromDiv)+' → '+shFmt(c.toDiv)+'  ·  '+T('Quantity')+' '+shFmt(c.qtyDiv,true)+'  ·  '+T('Price')+' '+shFmt(c.priceDiv,true);
+  shPts=h.points; drawStashChart(h.points);
+  const cell=(t,cls)=>{ const td=document.createElement('td'); td.textContent=t; if(cls) td.className=cls; return td; };
+  const head=(cols)=>{ const tr=document.createElement('tr'); cols.forEach(x=>{ const th=document.createElement('th'); th.textContent=T(x); tr.append(th); }); return tr; };
+  const g=$('#shGroups'); g.textContent=''; g.append(head(['Category','Start','Now','Change','Quantity','Price']));
+  for(const r of c.groups){ const tr=document.createElement('tr'); tr.append(cell(r.group),cell(shFmt(r.fromDiv),'dim'),cell(shFmt(r.toDiv)),cell(shFmt(r.deltaDiv,true)),cell(shFmt(r.qtyDiv,true),'dim'),cell(shFmt(r.priceDiv,true),'dim')); g.append(tr); }
+  const it=$('#shItems'); it.textContent=''; it.append(head(['Item','Held','Change','Quantity','Price']));
+  for(const r of c.items){ const tr=document.createElement('tr'); tr.append(cell(r.name),cell(r.countFrom+' → '+r.countTo,'dim'),cell(shFmt(r.deltaDiv,true)),cell(shFmt(r.qtyDiv,true),'dim'),cell(shFmt(r.priceDiv,true),'dim')); it.append(tr); }
+  const pt=$('#shPoints'); pt.textContent=''; pt.append(head(['Time','Total']));
+  for(const p of h.points.slice().reverse()){ const tr=document.createElement('tr'); tr.append(cell(shTime(p.t)),cell(shFmt(p.div))); pt.append(tr); }
+}
+function drawStashChart(pts){
+  const svg=$('#shChart'), W=svg.clientWidth||800, H=240, L=64, R=14, Tp=12, B=26, NS='http://www.w3.org/2000/svg';
+  svg.setAttribute('viewBox',`0 0 ${W} ${H}`); svg.textContent='';
+  const ts=pts.map(p=>+new Date(p.t)), vs=pts.map(p=>p.div);
+  const t0=ts[0], t1=ts[ts.length-1]||t0+1, vmax0=Math.max(...vs), vmin0=Math.min(...vs);
+  // Nice y range from 0 when the values sit near it, else a padded band so changes stay visible.
+  const pad=(vmax0-vmin0)*0.15||vmax0*0.05||1; let lo=vmin0-pad<vmax0*0.25?0:vmin0-pad, hi=vmax0+pad;
+  const step=Math.pow(10,Math.floor(Math.log10((hi-lo)/4))); const nice=[1,2,2.5,5,10].map(m=>m*step).find(s=>(hi-lo)/s<=5)||step*10;
+  lo=Math.floor(lo/nice)*nice; hi=Math.ceil(hi/nice)*nice;
+  const x=t=>L+(t1===t0?0.5:(t-t0)/(t1-t0))*(W-L-R), y=v=>Tp+(1-(v-lo)/(hi-lo))*(H-Tp-B);
+  const el=(n,a)=>{ const e=document.createElementNS(NS,n); for(const k in a) e.setAttribute(k,a[k]); return e; };
+  for(let v=lo; v<=hi+1e-9; v+=nice){
+    svg.append(el('line',{x1:L,x2:W-R,y1:y(v),y2:y(v),stroke:'#271f14','stroke-width':1}));
+    const tx=el('text',{x:L-8,y:y(v)+4,'text-anchor':'end',fill:'#6b5f49','font-size':10}); tx.textContent=(nice<1?v.toFixed(nice<0.1?2:1):v.toFixed(0)); svg.append(tx);
+  }
+  const ticks=Math.min(6,Math.max(2,Math.floor((W-L-R)/120)));
+  for(let i=0;i<=ticks;i++){ const t=t0+(t1-t0)*i/ticks; const tx=el('text',{x:x(t),y:H-8,'text-anchor':i===0?'start':i===ticks?'end':'middle',fill:'#6b5f49','font-size':10}); tx.textContent=shTime(t); svg.append(tx); }
+  const line=pts.map((p,i)=>(i?'L':'M')+x(ts[i]).toFixed(1)+','+y(p.div).toFixed(1)).join('');
+  svg.append(el('path',{d:line+`L${x(t1).toFixed(1)},${y(lo)}L${x(t0).toFixed(1)},${y(lo)}Z`,fill:'rgba(200,160,73,0.14)'}));
+  svg.append(el('path',{d:line,fill:'none',stroke:'#c8a049','stroke-width':2,'stroke-linejoin':'round','stroke-linecap':'round'}));
+  const last=pts.length-1; svg.append(el('circle',{cx:x(ts[last]),cy:y(vs[last]),r:4,fill:'#ecca7e',stroke:'#15110b','stroke-width':2}));
+  const cross=el('line',{y1:Tp,y2:H-B,stroke:'#9c8e72','stroke-width':1,'stroke-dasharray':'3 3',visibility:'hidden'}); svg.append(cross);
+  const dot=el('circle',{r:4,fill:'#ecca7e',stroke:'#15110b','stroke-width':2,visibility:'hidden'}); svg.append(dot);
+  const hit=el('rect',{x:L,y:Tp,width:W-L-R,height:H-Tp-B,fill:'transparent'}); svg.append(hit);
+  const tip=$('#shTip');
+  hit.onmousemove=ev=>{
+    const r=svg.getBoundingClientRect(), mx=(ev.clientX-r.left)*W/r.width; const tm=t0+(mx-L)/(W-L-R)*(t1-t0);
+    let k=0; for(let i=1;i<ts.length;i++) if(Math.abs(ts[i]-tm)<Math.abs(ts[k]-tm)) k=i;
+    const px=x(ts[k]), py=y(vs[k]);
+    cross.setAttribute('x1',px); cross.setAttribute('x2',px); cross.setAttribute('visibility','visible');
+    dot.setAttribute('cx',px); dot.setAttribute('cy',py); dot.setAttribute('visibility','visible');
+    const top=Object.entries(pts[k].groups).sort((a,b)=>b[1]-a[1]).slice(0,4);
+    tip.innerHTML=''; const d=document.createElement('div'); d.className='tt'; d.textContent=shTime(ts[k]); tip.append(d);
+    const v=document.createElement('div'); v.className='tv'; v.textContent=shFmt(vs[k]); tip.append(v);
+    for(const [gname,gv] of top){ const l=document.createElement('div'); l.textContent=gname+'  '+shFmt(gv); tip.append(l); }
+    tip.style.display='block';
+    const sx=px*r.width/W, left=sx+14+tip.offsetWidth>r.width?sx-14-tip.offsetWidth:sx+14;
+    tip.style.left=left+'px'; tip.style.top=Math.max(0,py*r.height/H-20)+'px';
+  };
+  hit.onmouseleave=()=>{ tip.style.display='none'; cross.setAttribute('visibility','hidden'); dot.setAttribute('visibility','hidden'); };
+}
 let stKey='';
 async function stashAct(a){ try{ await fetch('/api/stash?action='+a,{method:'POST'}); }catch(e){} pollStash(); }
 $('#stClear').onclick=()=>stashAct('clear');

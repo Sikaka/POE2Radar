@@ -135,7 +135,7 @@ public sealed class RadarApp : IDisposable
     private volatile HoverPriceRender? _hoverPrice;               // null = nothing priced under the cursor
     private DateTime _nextHoverScanUtc = DateTime.MinValue;
     // Stash value: fixed-price items of the stash tabs the game holds in memory (dashboard).
-    private readonly Pricing.StashValuer _stash = new();
+    private readonly Pricing.StashValuer _stash = new(Config.RadarSettings.ConfigDirectory);
     private const int HoverScanThrottleMs = 120;                 // ~8×/s (pruned visible-tree walk)
     private HoverPriceLabel? _hoverFrame;                        // render-thread scratch (this frame's bar, if any)
 
@@ -654,7 +654,10 @@ public sealed class RadarApp : IDisposable
         _api = new ApiServer(() => _state, _settings, GetNavSelection, ToggleNavTarget, ClearNavSelection,
                              _hidden, _displayRules, _landmarkStore, CurrentTilePaths, () => _modCatalog.All, PricesJson, AtlasJson, SetAtlasSelection,
                              SetAtlasHighlight, VersionJson, _settings.ApiPort, _buildGuides, LearnedPricesJson,
-                             () => _stash.Summary(_priceBook, g => UiText.T(StashGroupLabel(CategoryGroup(g)))), StashAction);
+                             () => _stash.Summary(_priceBook, g => UiText.T(StashGroupLabel(CategoryGroup(g)))), StashAction,
+                             days => _stash.History(days,
+                                 n => _priceBook.TryByName(n) is { } p ? UiText.T(StashGroupLabel(CategoryGroup(p.Category))) : null,
+                                 n => _priceBook.TryByName(n) is { } p ? GameLocale.ItemName(p.Name) : n));
         try { _api.Start(); Console.WriteLine($"API on http://localhost:{_settings.ApiPort} (dashboard at /)"); }
         catch (Exception ex) { Console.Error.WriteLine($"API server disabled: {ex.Message}"); }
         Console.WriteLine("Hotkeys: F6=add nearest path target  F7=clear path targets  "
@@ -1633,7 +1636,7 @@ public sealed class RadarApp : IDisposable
         // Hover price — the item under the cursor in an item UI (inventory/stash/vendor), priced + published
         // as a spec the render thread anchors beside the game tooltip (its rect re-read live).
         UpdateHoverPrice(inGameState);
-        if (_stash.Due()) _stash.Observe(_live.ReadStashInventories(areaInstance));
+        if (_stash.Due()) { _stash.Observe(_live.ReadStashInventories(areaInstance)); _stash.Persist(_priceBook); }
         if (_settings.GroundItems.Rares.LearnPrices)
         {
             _priceChecks.TtlDays = _settings.GroundItems.Rares.PriceTtlDays;
