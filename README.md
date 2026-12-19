@@ -28,7 +28,8 @@ quality-of-life feature.
   decorative alternatives, and objective markers update as their matching live entities are discovered or completed.
 - **Atlas overlay** — highlights maps and content, including Deadly Map Boss, Citadels and
   Conquerors castles, usable Recruitment Outposts and the player hideout. Routes start from
-  accessible maps. Castle and outpost matches use live area codes and state.
+  accessible maps. Castle and outpost matches use live area codes and state. Batched reads and
+  bounded canvas scans reduce memory-read load during Atlas panning.
 - **Currency Exchange** — shows stock and a whole-lot fill estimate in the game's
   **I Want / I Have** order. Empty reverse markets are supported.
 - **Loot values** — prices dropped items from poe.ninja and draws the value on the drop / its loot
@@ -37,6 +38,8 @@ quality-of-life feature.
   **Gear inspection** shows item level, socket count and explicit-mod count for hovered gear.
   The Item Value tab also offers optional vendor/stash highlights, local rare gear build-fit
   hints, and currency-relative colors. Traditional Chinese item names match English market entries.
+  Optional **Stash & Inventory Value** shows per-stack estimated value, totals and top items for
+  the visible open stash tab and backpack. Partial scans are indicated in the panel.
 - **League reward values** — prices Ritual rewards, War Spoils and War Provisions by stack total,
   including Forgemarks and Bloodmarks through poe.ninja. Expedition monolith and Runeforge pricing
   uses the recovered 1.0 rune layout. The **Monolith Rewards** switch controls the feature;
@@ -45,6 +48,7 @@ quality-of-life feature.
   a route across runic markers, chests, remnants, Logbook caves/bosses and priced monoliths, using
   the detected explosive count and placement geometry. Select the remnant hazards your build must
   avoid. The overlay draws the resulting numbered suggestions and blast circles for manual placement.
+  F5 calculates a route during an eligible encounter (configurable in the Expedition tab).
 - **Battlefield advisor** — enable in Settings for experimental Conquerors placement suggestions
   based on troop traits and enemy resistances. The overlay displays suggested front/back lanes and
   siege reservation. Troop placement is performed manually in game.
@@ -130,6 +134,7 @@ Memory-layout research and the AOB approach draw heavily on the open-source **Ga
 redistributed here; only independently re-validated offset values are recorded in this repo.
 
 Community contributions include davidgao93's [Expedition planner](https://github.com/Sikaka/POE2Radar/pull/27),
+[Atlas performance, shrine, Expedition and stash valuation improvements](https://github.com/Sikaka/POE2Radar/pull/30),
 Sunkyoku's [radar target catalog](https://github.com/Sikaka/POE2Radar/pull/15),
 [mod rule builder](https://github.com/Sikaka/POE2Radar/pull/16) and [item highlights](https://github.com/Sikaka/POE2Radar/pull/17),
 and xmrea / shanhq96's [Abyss, pricing and rare gear improvements](https://github.com/Sikaka/POE2Radar/pull/25).

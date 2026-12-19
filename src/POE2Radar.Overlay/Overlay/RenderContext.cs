@@ -269,4 +269,6 @@ public sealed record RenderContext(
     ExpeditionOverlayData? Expedition = null,
     IReadOnlyList<ItemSlotHighlight>? ItemHighlights = null,
     AutoRadarSettings? AutoRadar = null,
-    CampaignMapMarkers? CampaignMarkers = null);
+    CampaignMapMarkers? CampaignMarkers = null,
+    POE2Radar.Overlay.Items.StashValueSnapshot? StashValue = null,
+    StashValueSettings? StashValueConfig = null);

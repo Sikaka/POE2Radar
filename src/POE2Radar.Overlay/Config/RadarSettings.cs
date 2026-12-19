@@ -33,6 +33,7 @@ public sealed class RadarSettings
     public bool AutoRouteCommunityLandmarks { get; set; }
     public bool AllowPartialRoutes { get; set; }
     public bool CleanObjectiveMarkers { get; set; } = true;
+    public StashValueSettings StashValue { get; set; } = new();
     private AutoRadarSettings _autoRadar = new();
     private readonly object _settingsGate = new();
     public AutoRadarSettings AutoRadar
@@ -268,6 +269,7 @@ public sealed class RadarSettings
             var loaded = JsonSerializer.Deserialize<RadarSettings>(json, Json) ?? new RadarSettings();
             loaded.Expedition ??= new ExpeditionSettings();
             loaded.AutoRadar ??= new AutoRadarSettings();
+            loaded.StashValue = (loaded.StashValue ?? new StashValueSettings()).Sanitized();
             loaded.ItemHighlight ??= ItemHighlightSettings.CreateDefault();
             loaded.ItemHighlight.Sanitize();
             loaded.RareScoring ??= new RareScoringSettings();
@@ -501,6 +503,26 @@ public sealed class CurrencyExchangeSettings
 }
 
 /// <summary>Classic Expedition explosive path planner &amp; placement overlay settings (managed via the web dashboard).</summary>
+public sealed record StashValueSettings
+{
+    public bool Enabled { get; init; }
+    public bool ShowSlotLabels { get; init; } = true;
+    public bool ShowPanel { get; init; } = true;
+    public bool IncludeInventory { get; init; } = true;
+    public double MinLabelEx { get; init; } = 0.2;
+    public double HighlightMinEx { get; init; } = 10;
+    public int TopCount { get; init; } = 6;
+    public bool PanelCollapsed { get; init; }
+    public bool InventoryPanelCollapsed { get; init; }
+
+    public StashValueSettings Sanitized() => this with
+    {
+        MinLabelEx = double.IsFinite(MinLabelEx) ? Math.Max(0, MinLabelEx) : 0.2,
+        HighlightMinEx = double.IsFinite(HighlightMinEx) ? Math.Max(0, HighlightMinEx) : 10,
+        TopCount = Math.Clamp(TopCount, 1, 15),
+    };
+}
+
 public sealed record ExpeditionSettings
 {
     public bool Enabled { get; set; }
@@ -511,6 +533,23 @@ public sealed record ExpeditionSettings
     public bool ShowPathOnMap { get; set; } = true;
     public bool ShowWarningRemnants { get; set; } = true;
     public bool HideNavPathsInExpedition { get; set; }
+    public string CalculateHotkey { get; set; } = "F5";
+
+    // Reserve F6–F12 for the established radar controls and the in-game settings panel.
+    public static int CalculateHotkeyVk(string? key)
+    {
+        var value = key?.Trim().ToUpperInvariant();
+        if (value is { Length: 2 } && value[0] == 'F' && value[1] is >= '1' and <= '5')
+            return 0x70 + value[1] - '1';
+        if (value is { Length: 7 } && value.StartsWith("NUMPAD", StringComparison.Ordinal) && value[6] is >= '0' and <= '9')
+            return 0x60 + value[6] - '0';
+        return value switch
+        {
+            "INSERT" => 0x2D, "HOME" => 0x24, "END" => 0x23,
+            "PAGEUP" => 0x21, "PAGEDOWN" => 0x22, "PAUSE" => 0x13,
+            _ => 0,
+        };
+    }
 
     public string PlannedCircleColor { get; set; } = "#B060FF";
     public string PlacedCircleColor { get; set; } = "#FF4444";

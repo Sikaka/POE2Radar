@@ -315,27 +315,45 @@ public sealed class Poe2Expedition
 
         var uiRoot = Ptr(inGameState + Poe2.InGameState.UiRoot);
         if (uiRoot == 0) return -1;
-        var hud = Child(uiRoot, Poe2.Expedition.HudUiChildIndex);
-        if (hud == 0) return -1;
 
-        // Known Steam 1.0 path: root.102.10.17 -> .1.0.0 ("Press this button or [V] to place explosives"), .1.1.0.0.0 ("19")
-        var known = Child(Child(hud, 10), 17);
-        var counter = TryCounterFromDetonatorPanel(known);
-        if (counter != 0)
+        // Root child indices change as league UI panels mount; check the preferred index first, followed
+        // by all visible root children for the validated detonator panel layout.
+        if (Children(uiRoot, out var rootFirst, out var rootCount) && rootCount > 0 && rootCount <= 256)
         {
-            var s = ReadStdWString(counter + Poe2.UiElement.Text).Trim();
-            if (int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) && n is >= 0 and <= 99)
+            int preferred = Poe2.Expedition.HudUiChildIndex;
+            // Probe preferred index first, then every visible root child for the exact `.10.17` detonator panel.
+            for (int pass = 0; pass < 2; pass++)
             {
-                _hudCounterEl = counter;
-                _hudPanelEl = known;
-                return n;
+                for (long i = 0; i < rootCount; i++)
+                {
+                    if (pass == 0 && i != preferred) continue;
+                    if (pass == 1 && i == preferred) continue;
+                    var hud = Ptr(rootFirst + (nint)(i * 8));
+                    if (hud == 0 || !HierarchicallyVisible(hud)) continue;
+                    var known = Child(Child(hud, 10), 17);
+                    var counter = TryCounterFromDetonatorPanel(known);
+                    if (counter != 0)
+                    {
+                        var s = ReadStdWString(counter + Poe2.UiElement.Text).Trim();
+                        if (int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) && n is >= 0 and <= 99)
+                        {
+                            _hudCounterEl = counter;
+                            _hudPanelEl = known;
+                            return n;
+                        }
+                    }
+                }
             }
         }
 
-        // Bounded structural fallback inside HUD container: locate element with "place explosives" text,
+        // Bounded structural fallback inside the two observed HUD containers: locate element with "place explosives" text,
         // then check sibling subtree for the visible integer counter.
         var q = new Queue<(nint el, int d)>();
-        q.Enqueue((hud, 0));
+        foreach (var index in new[] { Poe2.Expedition.HudUiChildIndex, 102 }.Distinct())
+        {
+            var hud = Child(uiRoot, index);
+            if (hud != 0 && HierarchicallyVisible(hud)) q.Enqueue((hud, 0));
+        }
         var seen = new HashSet<nint>();
         while (q.Count > 0 && seen.Count < 600)
         {

@@ -381,13 +381,20 @@ public static class Poe2
         public const int IsBoss = 0x27; // ⚠ INVALID — pointer high-byte, 0 even for a Unique boss; use Rarity
     }
 
-    /// <summary>Targetable component (name confirmed live: "Targetable"). ⚠ The fork's field offsets
-    /// did NOT validate: +0x18 read a constant 144 (0x90) across every monster (2026-06-03), so it is
-    /// NOT the IsTargetable bool. Offsets need rediscovery.</summary>
+    /// <summary>Shrine component (name confirmed live: "Shrine"). Diffed live on
+    /// <c>Metadata/Shrines/Shrine</c> before vs. after clicking: <c>+0x24</c> flipped <c>0→1</c>
+    /// (and <c>+0x20</c> populated with the claimant ID).</summary>
+    public static class ShrineComponent
+    {
+        public const int IsUsed = 0x24; // ✓ byte — 0 = available, 1 = consumed (live diffed 2026-12-18)
+    }
+
+    /// <summary>Targetable component (name confirmed live: "Targetable"). Diffed live on
+    /// <c>Metadata/Shrines/Shrine</c> before vs. after clicking: only <c>+0x69</c> flipped (<c>1→0</c>).</summary>
     public static class Targetable
     {
         public const int Attackable   = 0x17; // ⚠ unconfirmed (read 0); likely wrong
-        public const int IsTargetable = 0x18; // ⚠ INVALID — read constant 144, not a bool; rediscover
+        public const int IsTargetable = 0x69; // ✓ byte — 1 = targetable, 0 = untargetable (live diffed 2026-12-18)
     }
 
     /// <summary>Pathfinding component (name confirmed live: "Pathfinding"). BaseSpeed PLAUSIBLE —
@@ -711,7 +718,7 @@ public static class Poe2
     public static class Expedition
     {
         public const int MapInfoUiChildIndex = 6;    // ✓ UiRoot[6] — area info & map mods list
-        public const int HudUiChildIndex     = 102;  // ✓ UiRoot[102] — HUD container holding Expedition detonator bar
+        public const int HudUiChildIndex     = 103;  // ✓ UiRoot[102..103] — HUD container (shifts ±1 with active league UI; scanned dynamically)
         public const float BaseRadiusGrid    = 30f;  // base explosive blast radius in grid cells
         public const float BaseRangeGrid     = 87f;  // base explosive placement range in grid cells
     }

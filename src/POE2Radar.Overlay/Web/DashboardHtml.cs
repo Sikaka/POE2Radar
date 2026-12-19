@@ -581,6 +581,16 @@ internal static class DashboardHtml
               <label class="sw"><input type="checkbox" data-exp="showWarningRemnants"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Hide A* nav lines in Grand Expeditions<small>keeps monolith reward values visible without path clutter</small></div>
               <label class="sw"><input type="checkbox" data-exp="hideNavPathsInExpedition"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Calculate path hotkey<small>starts the read-only explosive planner during an active Expedition</small></div>
+              <select class="numin" style="width:100px" data-exps="calculateHotkey">
+                <option value="None">None</option><option value="F1">F1</option><option value="F2">F2</option>
+                <option value="F3">F3</option><option value="F4">F4</option><option value="F5">F5</option>
+                <option value="Insert">Insert</option><option value="Home">Home</option><option value="End">End</option>
+                <option value="PageUp">PageUp</option><option value="PageDown">PageDown</option><option value="Pause">Pause</option>
+                <option value="Numpad0">Numpad0</option><option value="Numpad1">Numpad1</option><option value="Numpad2">Numpad2</option>
+                <option value="Numpad3">Numpad3</option><option value="Numpad4">Numpad4</option><option value="Numpad5">Numpad5</option>
+                <option value="Numpad6">Numpad6</option><option value="Numpad7">Numpad7</option><option value="Numpad8">Numpad8</option><option value="Numpad9">Numpad9</option>
+              </select></div>
             <div class="row"><div class="rl">Explosives override<small>0 = auto-read from HUD</small></div>
               <input class="numin" type="number" step="1" min="0" max="40" data-expn="explosivesOverride"></div>
             <div class="row"><div class="rl">Radius override (grid)<small>0 = auto (30 + area %)</small></div>
@@ -830,6 +840,19 @@ internal static class DashboardHtml
             <div class="row"><div class="rl hint-row">Hovering is explicit intent, so this ignores the ground category toggles &amp; value floors &mdash; any priced item shows. Stacks show the per-unit price and the stack total.</div></div>
           </div>
 
+          <div class="card">
+            <h3>Stash &amp; Inventory Value</h3>
+            <div class="row"><div class="rl">Enabled<small>estimate the value of visible stash items and backpack contents</small></div>
+              <label class="sw"><input type="checkbox" data-sv="enabled"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Value on each item</div><label class="sw"><input type="checkbox" data-sv="showSlotLabels"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Totals and top items</div><label class="sw"><input type="checkbox" data-sv="showPanel"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Include inventory</div><label class="sw"><input type="checkbox" data-sv="includeInventory"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Minimum label value (Ex)</div><input class="numin" type="number" step="0.1" min="0" data-sv="minLabelEx"></div>
+            <div class="row"><div class="rl">Highlight threshold (Ex)</div><input class="numin" type="number" step="1" min="0" data-sv="highlightMinEx"></div>
+            <div class="row"><div class="rl">Top items</div><input class="numin" type="number" step="1" min="1" max="15" data-sv="topCount"></div>
+            <div class="row"><div class="rl hint-row">Totals cover the visible items of the open tab. A partial read is marked in the panel. Click its title to collapse it.</div></div>
+          </div>
+
           <!-- Monolith (expedition) reward overlay — a value/pricing feature, grouped here. -->
           <div class="card">
             <h3>Monolith Rewards <span class="tag">&middot; expedition</span></h3>
@@ -914,12 +937,13 @@ async function loadSettings(){
     terrain = s.terrain || null;
     gi = s.groundItems || {};
     hover = s.hoverPrice || {};
+    sv = s.stashValue || {};
     mono = s.monoliths || {};
     ce = s.currencyExchange || {};
     ih = s.itemHighlight || null;
     rare = s.rareScoring || null;
     renderAutoRadar(s.autoRadar);
-    renderHpBars(); renderTerrain(); renderGround(); renderHover(); renderMono(); renderExchange(); renderItemHighlights(); renderRareScoring();
+    renderHpBars(); renderTerrain(); renderGround(); renderHover(); renderStashValue(); renderMono(); renderExchange(); renderItemHighlights(); renderRareScoring();
   }catch(e){}
 }
 
@@ -1028,6 +1052,24 @@ function wireHover(){
     if(el.type==='checkbox') el.onchange=()=>{ hover=hover||{}; hover[k]=el.checked; saveHover(); };
     else el.onchange=()=>{ const v=parseFloat(el.value); if(!isNaN(v)){ hover=hover||{}; hover[k]=v; saveHover(); } };
   });
+}
+let sv = null;
+function renderStashValue(){
+  if(!sv) return;
+  $$('[data-sv]').forEach(el=>{
+    const key=el.dataset.sv;
+    if(el.type==='checkbox') el.checked=!!sv[key];
+    else if(sv[key]!==undefined) el.value=sv[key];
+  });
+}
+function wireStashValue(){
+  $$('[data-sv]').forEach(el=>el.addEventListener('change',()=>{
+    if(!sv)return;
+    const value=el.type==='checkbox'?el.checked:Number(el.value);
+    if(el.type!=='checkbox'&&!Number.isFinite(value))return;
+    sv[el.dataset.sv]=value;
+    saveSetting('stashValue',sv);
+  }));
 }
 /* ── live pricing status: shows the resolved league + load state, and uses the detected league as the
       placeholder in the (blank = auto-detect) league field so the user can see what auto-detect picked. ── */
@@ -1891,6 +1933,7 @@ function renderExpeditionControls(){
   $$('[data-exp]').forEach(el=>{ el.checked = !!expSettings[el.dataset.exp]; });
   $$('[data-expc]').forEach(el=>{ if(expSettings[el.dataset.expc]) el.value = expSettings[el.dataset.expc]; });
   $$('[data-expn]').forEach(el=>{ const v=expSettings[el.dataset.expn]; if(v!==undefined) el.value = v; });
+  $$('[data-exps]').forEach(el=>{ const v=expSettings[el.dataset.exps]; if(v!==undefined) el.value = v; });
 
   const present = new Set(expData.presentDangerKeys || []);
   const warns = new Set(expSettings.warnKeys || []);
@@ -2013,9 +2056,10 @@ function wireExpedition(){
   $$('[data-exp]').forEach(el=>el.addEventListener('change',()=>{ if(!expSettings)return; expSettings[el.dataset.exp]=el.checked; saveExpedition(); }));
   $$('[data-expc]').forEach(el=>el.addEventListener('change',()=>{ if(!expSettings)return; expSettings[el.dataset.expc]=el.value; saveExpedition(); }));
   $$('[data-expn]').forEach(el=>el.addEventListener('change',()=>{ if(!expSettings)return; expSettings[el.dataset.expn]=parseFloat(el.value)||0; saveExpedition(); }));
+  $$('[data-exps]').forEach(el=>el.addEventListener('change',()=>{ if(!expSettings)return; expSettings[el.dataset.exps]=el.value; saveExpedition(); }));
 }
 
-wireSettings(); wireHpBars(); wireTerrain(); wireGround(); wireHover(); wireMono(); wireExchange(); wireExpedition();
+wireSettings(); wireHpBars(); wireTerrain(); wireGround(); wireHover(); wireStashValue(); wireMono(); wireExchange(); wireExpedition();
 loadIcons().then(()=>{ loadSettings(); loadFilters(); }); // Rules is the default tab
 tick(); setInterval(tick, 1000);
 checkVersion();

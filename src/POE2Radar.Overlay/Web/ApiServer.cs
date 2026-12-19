@@ -66,6 +66,7 @@ public sealed class ApiServer : IDisposable
     // Classic Expedition planner state & action controller (all settings/controls live in the web dashboard).
     private readonly Func<object>? _expedition;
     private readonly Func<string, object>? _expeditionAction;
+    private readonly Func<object>? _stashValue;
     private volatile bool _running;
 
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
@@ -88,7 +89,8 @@ public sealed class ApiServer : IDisposable
         Func<object>? versionProvider = null,
         int port = 7777,
         Func<object>? expeditionProvider = null,
-        Func<string, object>? expeditionAction = null)
+        Func<string, object>? expeditionAction = null,
+        Func<object>? stashProvider = null)
     {
         _state = state;
         _atlas = atlasProvider;
@@ -97,6 +99,7 @@ public sealed class ApiServer : IDisposable
         _version = versionProvider;
         _expedition = expeditionProvider;
         _expeditionAction = expeditionAction;
+        _stashValue = stashProvider;
         _settings = settings;
         _navGet = navGet;
         _navToggle = navToggle;
@@ -195,6 +198,10 @@ public sealed class ApiServer : IDisposable
                 Write(ctx, 200, JsonSerializer.Serialize(icons, Json));
                 break;
             }
+
+            case "/stash":
+                Write(ctx, 200, JsonSerializer.Serialize(_stashValue?.Invoke() ?? new { }, Json));
+                break;
 
             case "/landmarks":
             {
@@ -566,6 +573,7 @@ public sealed class ApiServer : IDisposable
         hoverPrice = _settings.HoverPrice, // hover-tooltip price chip (enabled / highlight threshold)
         itemHighlight = _settings.ItemHighlight,
         rareScoring = _settings.RareScoring,
+        stashValue = _settings.StashValue,
         monoliths = _settings.Monoliths, // runeshape-monolith (expedition) reward overlay + value gate
         currencyExchange = _settings.CurrencyExchange, // currency-exchange order-book depth panel (enabled / max rows)
         // Atlas declutter / content-icon / route-chevron options + colour groups (#3/#4/#5/#7).
@@ -686,6 +694,14 @@ public sealed class ApiServer : IDisposable
                             _settings.RareScoring = rare;
                             applied.Add(p.Name);
                         }
+                    }
+                    catch (JsonException) { }
+                    break;
+                case "stashValue" when p.Value.ValueKind == JsonValueKind.Object:
+                    try
+                    {
+                        var config = p.Value.Deserialize<StashValueSettings>(new JsonSerializerOptions(Json) { PropertyNameCaseInsensitive = true });
+                        if (config != null) { _settings.StashValue = config.Sanitized(); applied.Add(p.Name); }
                     }
                     catch (JsonException) { }
                     break;
@@ -1160,6 +1176,12 @@ public sealed class ApiServer : IDisposable
             e.ShowPathOnMap = Bool(root, "showPathOnMap", e.ShowPathOnMap);
             e.ShowWarningRemnants = Bool(root, "showWarningRemnants", e.ShowWarningRemnants);
             e.HideNavPathsInExpedition = Bool(root, "hideNavPathsInExpedition", e.HideNavPathsInExpedition);
+            if (root.TryGetProperty("calculateHotkey", out var hotkey) && hotkey.ValueKind == JsonValueKind.String)
+            {
+                var key = hotkey.GetString()?.Trim();
+                if (string.Equals(key, "None", StringComparison.OrdinalIgnoreCase)) e.CalculateHotkey = "None";
+                else if (ExpeditionSettings.CalculateHotkeyVk(key) != 0) e.CalculateHotkey = key!;
+            }
 
             e.PlannedCircleColor = Col(root, "plannedCircleColor", e.PlannedCircleColor);
             e.PlacedCircleColor  = Col(root, "placedCircleColor",  e.PlacedCircleColor);

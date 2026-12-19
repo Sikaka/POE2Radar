@@ -186,6 +186,16 @@ All 256 sampled sleeping-entity map keys matched their entity IDs. The town had 
 community objectives, so catalog precedence, marker snapping, completion and live-target handoff
 were also checked with the campaign navigation regression fixtures in `tests/MarketAndAtlas`.
 
+### Atlas and item panel follow-up (v0.20.2, PR #30)
+
+The Atlas reader now bulk-reads canvas pointers and node fields, with a bounded full scan cadence
+and deduplicated per-frame position reads. The Shrine component's `+0x24` consumed byte and
+Targetable `+0x69` were reported by the contributor from before/after live interaction samples.
+The Expedition counter discovery now checks visible HUD branches for the known detonator layout.
+The live core probe in Shoreline Hideout passed all six core checks; the optional valuation scan
+identified 17 backpack items, verified visible slot references and read stack counts, including a
+36-stack of Scrolls of Wisdom. Stash valuation shares the existing bounded background panel scan.
+
 ## Community fork comparison
 
 The inspected download points to `chickyd3v/POE2Radar`. Its main-chain layout precedes 1.0,

@@ -135,6 +135,7 @@ public sealed class OverlayRenderer : IDisposable
                 DrawRitualRewards(rt, ctx);            // value chips on the ritual tribute-shop tiles (screen-space)
                 DrawLootTags(rt, ctx);                 // value chips on the game's own loot tags (screen-space)
                 DrawItemHighlights(rt, ctx);
+                DrawStashValuation(rt, ctx);
                 DrawHoverPrice(rt, ctx);               // price chip beside the hovered item's tooltip (screen-space)
                 DrawMonolithPanel(rt, ctx);            // nearby-monolith reward list (screen-space)
                 DrawCurrencyExchange(rt, ctx);         // currency-exchange order-book depth panel (top-right, screen-space)
@@ -569,6 +570,54 @@ public sealed class OverlayRenderer : IDisposable
     }
 
     private static readonly Color4 ColItemHi   = new(1.00f, 0.80f, 0.20f, 1.0f);  // gold — above-threshold name + border
+
+    private void DrawStashValuation(ID2D1RenderTarget rt, RenderContext ctx)
+    {
+        if (ctx.StashValueConfig is not { Enabled: true } cfg || ctx.StashValue is not { } values) return;
+        if (cfg.ShowSlotLabels)
+        {
+            foreach (var slot in values.Labels)
+            {
+                var w = MathF.Max(slot.W, slot.Text.Length * 7f + 4f);
+                var x = Math.Clamp(slot.X + (slot.W - w) / 2f, 0f, MathF.Max(0, ctx.WindowWidth - w));
+                var y = MathF.Max(0, slot.Y + slot.H - 15f);
+                rt.FillRectangle(new Vortice.RawRectF(x, y, x + w, y + 15f), _bPanel!);
+                _bStyle!.Color = slot.Highlight ? ColItemHi : ColItemText;
+                if (slot.Highlight) rt.DrawRectangle(new Vortice.RawRectF(slot.X, slot.Y, slot.X + slot.W, slot.Y + slot.H), _bStyle, 2f);
+                rt.DrawText(slot.Text, _tf!, new Rect(x + 2f, y, w - 4f, 15f), _bStyle, DrawTextOptions.Clip);
+            }
+        }
+        if (!cfg.ShowPanel) return;
+        var nextY = 40f;
+        foreach (var p in values.Panels)
+        {
+            var inventory = p.Panel == POE2Radar.Core.Game.UiItemPanelKind.Inventory;
+            var collapsed = inventory ? cfg.InventoryPanelCollapsed : cfg.PanelCollapsed;
+            var w = MathF.Min(260f, MathF.Max(20f, ctx.WindowWidth - 8f));
+            var h = collapsed ? 24f : 44f + p.Top.Count * 16f;
+            var x = inventory ? MathF.Min(p.AnchorX - w, ctx.WindowWidth * .5f - w / 2f) :
+                MathF.Max(p.AnchorX, ctx.WindowWidth * .5f - w / 2f);
+            x = Math.Clamp(x, 4f, MathF.Max(4f, ctx.WindowWidth - w - 4f));
+            var y = Math.Clamp(MathF.Max(nextY, p.AnchorY), 4f, MathF.Max(4f, ctx.WindowHeight - h - 4f));
+            nextY = y + h + 6f;
+            rt.FillRectangle(new Vortice.RawRectF(x, y, x + w, y + h), _bPanel!);
+            _bStyle!.Color = ColItemHi;
+            var title = $"{(collapsed ? ">" : "v")} {(inventory ? "Inventory" : "Stash tab")}  {p.Total}{(p.Complete ? "" : " (partial)")}";
+            rt.DrawText(title, _tf!, new Rect(x + 5f, y + 4f, w - 10f, 17f), _bStyle, DrawTextOptions.Clip);
+            _legendRowRects.Add((new Vortice.RawRectF(x, y, x + w, y + 24f), inventory ? "inventory-value-collapse" : "stash-collapse"));
+            if (collapsed) continue;
+            var detail = $"{p.Priced}/{p.Items} priced" + (p.Complete ? "" : " (partial scan)") + (p.LowConfidence > 0 ? " ?" : "");
+            rt.DrawText(detail, _tf!, new Rect(x + 5f, y + 25f, w - 10f, 16f), _bText!, DrawTextOptions.Clip);
+            var rowY = y + 43f;
+            foreach (var row in p.Top)
+            {
+                _bStyle.Color = row.Exalted >= cfg.HighlightMinEx && !row.LowConfidence ? ColItemHi : ColItemText;
+                rt.DrawText(row.Value, _tf!, new Rect(x + 5f, rowY, 72f, 16f), _bStyle, DrawTextOptions.Clip);
+                if (w > 84f) rt.DrawText(row.Stack > 1 ? $"{row.Stack}x {row.Name}" : row.Name, _tf!, new Rect(x + 79f, rowY, w - 84f, 16f), _bText!, DrawTextOptions.Clip);
+                rowY += 16f;
+            }
+        }
+    }
     private static readonly Color4 ColItemText = new(0.92f, 0.92f, 0.92f, 1.0f);  // off-white — below-threshold label
 
     /// <summary>Rune-crafting reward prices: a small value box just outside the right edge of each visible

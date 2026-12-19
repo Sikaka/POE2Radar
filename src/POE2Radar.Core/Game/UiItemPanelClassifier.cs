@@ -6,6 +6,7 @@ public enum UiItemPanelKind
     Unknown = 0,
     Npc = 1,
     Stash = 2,
+    Inventory = 3,
 }
 
 /// <summary>
@@ -42,8 +43,9 @@ public static class UiItemPanelClassifier
         "Gambling",
     ];
 
-    internal static bool IsPotentialPanelLabel(string text) =>
-        ContainsAny([text], StashKeywords) || ContainsAny([text], NpcKeywords);
+    internal static bool IsPotentialPanelLabel(string text, bool includeInventory = false) =>
+        ContainsAny([text], StashKeywords) || ContainsAny([text], NpcKeywords) ||
+        (includeInventory && text.Equals("Inventory", StringComparison.OrdinalIgnoreCase));
 
     public static UiItemPanelKind Classify(
         IReadOnlyList<string>? windowTexts,
@@ -53,18 +55,21 @@ public static class UiItemPanelClassifier
         float gridH,
         int slotCount,
         float winW,
-        float winH)
+        float winH,
+        bool inventoryGrid = false)
     {
         if (slotCount <= 0 || winW <= 0f || winH <= 0f || !float.IsFinite(gridX) || !float.IsFinite(gridY) ||
             !float.IsFinite(gridW) || !float.IsFinite(gridH) || gridW <= 0 || gridH <= 0 || gridX < 0 || gridY < 0)
             return UiItemPanelKind.Unknown;
 
+        // Inventory valuation requires an actual multi-cell grid and inventory caption; equipped
+        // gear and other right-hand panels must not contribute to the backpack total.
+        if (gridX >= winW * 0.48f)
+            return inventoryGrid && windowTexts?.Any(t => t.Equals("Inventory", StringComparison.OrdinalIgnoreCase)) == true
+                ? UiItemPanelKind.Inventory : UiItemPanelKind.Unknown;
+
         // Reject bottom-HUD strips such as the flask bar or charm strip.
         if (slotCount < 4 && gridH < winH * 0.14f && gridY >= winH * 0.68f)
-            return UiItemPanelKind.Unknown;
-
-        // Player backpack, equipped gear, and character sheet sit on the right half of the screen.
-        if (gridX >= winW * 0.48f)
             return UiItemPanelKind.Unknown;
 
         if (windowTexts is not { Count: > 0 })

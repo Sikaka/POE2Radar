@@ -17,6 +17,13 @@ internal static class LiveFeatureCheck
         var terrain = live.Terrain(area);
         var awake = live.Entities(area, player);
         Console.WriteLine($"Area {live.AreaCode(area)} / {live.AreaName(area)}, instance {hash}; awake dots={awake.Count}");
+        var shrines = awake.Where(e => e.Metadata.StartsWith("Metadata/Shrines/", StringComparison.OrdinalIgnoreCase)).ToArray();
+        Console.WriteLine($"  Shrine sample: {shrines.Length} visible shrine entities");
+        foreach (var entity in shrines.Take(8))
+        {
+            var used = live.ReadShrineUsedState(entity.Address);
+            Console.WriteLine($"    {entity.Metadata}, used={used?.ToString() ?? "unreadable"}, icon complete={entity.IconComplete}");
+        }
         VerifySleepingMap(reader, area, live.AwakeOffset);
         VerifyRoomGraph(reader, area, terrain);
         VerifyTileDetails(reader, area + live.TerrainOffset);
@@ -62,6 +69,11 @@ internal static class LiveFeatureCheck
                 Console.WriteLine($"  Vendor/stash: {panels.Count} verified slots, {panels.Count(s => s.Item.Mods.Count > 0)} with readable affixes");
                 foreach (var item in panels.Take(12))
                     Console.WriteLine($"    {item.Panel}: {item.Item.BaseName} ({item.Item.Rarity}), sockets={item.Item.Sockets}, mods={item.Item.Mods.Count}, current={live.ItemSlotStillVisible(item.Element, item.Item.ItemAddr)}");
+                var valuation = live.ScanOpenItemPanels(state, width, height, valuation: true, includeInventory: true, inspectMods: false);
+                var valueSlots = valuation.Slots.Where(s => s.InViewport && s.Panel is UiItemPanelKind.Stash or UiItemPanelKind.Inventory).ToArray();
+                Console.WriteLine($"  Stash valuation: {valueSlots.Length} visible slots, complete={valuation.Complete}");
+                foreach (var item in valueSlots.Take(12))
+                    Console.WriteLine($"    {item.Panel}: {item.Item.BaseName} ×{item.Item.Stack} ({item.Item.Rarity}), current={live.ItemSlotStillVisible(item.Element, item.Item.ItemAddr)}");
             }
             if (Win.GetCursorPos(out var cursor) && Win.ScreenToClient(hwnd, ref cursor))
             {

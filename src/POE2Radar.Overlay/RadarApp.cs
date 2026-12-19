@@ -81,6 +81,9 @@ public sealed class RadarApp : IDisposable
     private int _atlasRulesVersion;
     private volatile AtlasRender _atlasRender = AtlasRender.Closed;
     private readonly List<AtlasMark> _atlasMarkFrame = new();   // render-thread scratch: marks with per-frame-fresh relPos
+    private readonly Dictionary<nint, NumVec2?> _atlasPosCache = new();
+    private long _atlasNextScan;
+    private int _atlasLastRulesVersion;
 
     // ── Runeforge ("Runeshape Combinations") priced-reward labels: same lock-free published-record idiom.
     //    Built on the world thread (panel read + price lookup), read by the render thread. ──
@@ -163,6 +166,7 @@ public sealed class RadarApp : IDisposable
     private readonly object _atlasLock = new();
     private readonly HashSet<nint> _atlasSel = new();   // selected node element addresses (from the dashboard)
     private DateTime _nextInspectAt = DateTime.MinValue; // F10 hotkey debounce (render thread)
+    private int _expHotkeyDown;
     // F10 route workflow (manual, no memory-marker dependency): 1st F10 sets START tile, 2nd sets END tile
     // (and routes between them through the connection graph), 3rd resets. Stored by GRID coord so they
     // survive pan/zoom and the tiles going off-screen. Written by F10 (render thread), read by UpdateAtlas
@@ -654,7 +658,8 @@ public sealed class RadarApp : IDisposable
         Console.WriteLine($"Hidden entities: {_hidden.Count} pattern(s); display rules: {_displayRules.Count}; known mods: {_modCatalog.Count}");
         _api = new ApiServer(() => _state, _settings, GetNavSelection, ToggleNavTarget, ClearNavSelection,
                              _hidden, _displayRules, _landmarkStore, CurrentTilePaths, () => _modCatalog.All, PricesJson, AtlasJson, SetAtlasSelection,
-                             SetAtlasHighlight, VersionJson, _settings.ApiPort, ExpeditionJson, HandleExpeditionAction);
+                             SetAtlasHighlight, VersionJson, _settings.ApiPort, ExpeditionJson, HandleExpeditionAction,
+                             () => _itemPanels.CurrentValues);
         try { _api.Start(); Console.WriteLine($"API on http://localhost:{_settings.ApiPort} (dashboard at /)"); }
         catch (Exception ex) { Console.Error.WriteLine($"API server disabled: {ex.Message}"); }
         Console.WriteLine("Hotkeys: F6=add nearest path target  F7=clear path targets  "
@@ -1216,12 +1221,21 @@ public sealed class RadarApp : IDisposable
             _atlasMarkFrame.Clear();
             if (ar.Open)
             {
+                _atlasPosCache.Clear();
+                NumVec2? LivePosition(nint element)
+                {
+                    if (element == 0) return null;
+                    if (_atlasPosCache.TryGetValue(element, out var cached)) return cached;
+                    NumVec2? position = _liveRender.TryRelPos(element, out var x, out var y) ? new NumVec2(x, y) : null;
+                    _atlasPosCache[element] = position;
+                    return position;
+                }
                 foreach (var m in ar.Marks)
-                    _atlasMarkFrame.Add(m.Element != 0 && _liveRender.TryRelPos(m.Element, out var mx, out var my) ? m with { X = mx, Y = my } : m);
+                    _atlasMarkFrame.Add(LivePosition(m.Element) is { } pos ? m with { X = pos.X, Y = pos.Y } : m);
 
                 // Fresh live pos when the read validates, else the world-walk's baked pos — never a garbage
                 // coordinate (which would streak route lines off-screen). Points stay contiguous (no dropping).
-                NumVec2 Pt(AtlasPoint p) => p.El != 0 && _liveRender.TryRelPos(p.El, out var rx, out var ry) ? new NumVec2(rx, ry) : new NumVec2(p.Bx, p.By);
+                NumVec2 Pt(AtlasPoint p) => LivePosition(p.El) ?? new NumVec2(p.Bx, p.By);
                 atlasStart = ar.Start is { } sp ? Pt(sp) : (NumVec2?)null;
                 atlasEnd = ar.End is { } ep ? Pt(ep) : (NumVec2?)null;
                 atlasCurrent = ar.Current is { } cp ? Pt(cp) : (NumVec2?)null;
@@ -1370,6 +1384,8 @@ public sealed class RadarApp : IDisposable
                 && _settings.BattlefieldAdvisorEnabled ? battlefield.Plan : null,
             Expedition: expOverlay,
             ItemHighlights: worldFresh && !ar.Open ? _itemPanels.Visible(_liveRender, areaInstance, _window.Width, _window.Height, _settings.ItemHighlight) : null,
+            StashValue: _itemPanels.VisibleValues(_liveRender, worldFresh && !ar.Open ? areaInstance : 0,
+                _window.Width, _window.Height, _settings.StashValue), StashValueConfig: _settings.StashValue,
             AutoRadar: _settings.AutoRadar,
             CampaignMarkers: worldFresh ? snap.CampaignMarkers : null);
         // The overlay is only visible while PoE2 is foreground (Render draws nothing otherwise). Skip
@@ -1419,7 +1435,8 @@ public sealed class RadarApp : IDisposable
         _charLevel = _live.PlayerLevel(localPlayer);   // changes ~never; 30 Hz is plenty
         _terrain ??= _live.Terrain(areaInstance);
         _entities = _live.Entities(areaInstance, localPlayer);
-        _itemPanels.Update(areaInstance, _window.Width, _window.Height, _settings.ItemHighlight);
+        _itemPanels.Update(areaInstance, _window.Width, _window.Height, _settings.ItemHighlight,
+            _settings.StashValue, _priceBook, _settings.GroundItems.MinQuantity);
         // Read encounter observations before display filtering, so hidden markers remain usable by the planner.
         // Pricing published by the previous world tick is sufficient for its optional monolith targets.
         try { UpdateExpedition(inGameState, areaInstance, areaCode, areaHash); }
@@ -1640,6 +1657,13 @@ public sealed class RadarApp : IDisposable
         {
             _settings.Monoliths.PanelCollapsed = !_settings.Monoliths.PanelCollapsed;
             _settings.Save();   // persist so the panel stays as the user left it across restarts
+        }
+        else if (action == "stash-collapse" || action == "inventory-value-collapse")
+        {
+            var cfg = _settings.StashValue;
+            _settings.StashValue = action == "stash-collapse" ? cfg with { PanelCollapsed = !cfg.PanelCollapsed } :
+                cfg with { InventoryPanelCollapsed = !cfg.InventoryPanelCollapsed };
+            _settings.Save();
         }
         else if (action == "exchange-collapse")
         {
@@ -2213,6 +2237,13 @@ public sealed class RadarApp : IDisposable
             _nextBrowserAt = DateTime.UtcNow.AddMilliseconds(800);
             OpenDashboard();
         }
+
+        var expKey = ExpeditionSettings.CalculateHotkeyVk(_settings.Expedition.CalculateHotkey);
+        var pressed = expKey != 0 && Down(expKey);
+        if (pressed && _expHotkeyDown != expKey && _gameHwnd != 0 && GetForegroundWindow() == _gameHwnd &&
+            _settings.Expedition.Enabled && _expSnap.HasEncounter && !_expSnap.Detonated)
+            _ = StartExpeditionSearch();
+        _expHotkeyDown = pressed ? expKey : 0;
 
         // F6 adds the nearest not-yet-selected landmark to the path selection; F7 clears it.
         // Both debounced.
@@ -3092,6 +3123,13 @@ public sealed class RadarApp : IDisposable
     /// empty reads so the route doesn't flicker; freezes the marks when the view is static (no arrow jitter).</summary>
     private void UpdateAtlas(nint inGameState)
     {
+        var now = Environment.TickCount64;
+        var rulesVersion = System.Threading.Volatile.Read(ref _atlasRulesVersion);
+        // The render thread still tracks live node positions on every frame. Bound expensive full sweeps,
+        // including the initial tag-resolution passes, and refresh rules immediately when they change.
+        if (_atlasRender.Open && rulesVersion == _atlasLastRulesVersion && now < _atlasNextScan) return;
+        _atlasLastRulesVersion = rulesVersion;
+        _atlasNextScan = now + (_atlas.AllTagsResolved ? 200 : 100);
         var nodes = _atlas.ReadNodes(inGameState);
         if (nodes.Count == 0)
         {

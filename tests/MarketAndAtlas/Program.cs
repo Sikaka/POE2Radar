@@ -300,6 +300,10 @@ using (var cancelled = new CancellationTokenSource())
 }
 Check(!new POE2Radar.Overlay.Config.ExpeditionSettings().Enabled &&
     !new POE2Radar.Overlay.Config.ExpeditionSettings().HideNavPathsInExpedition, "Planner and navigation suppression are opt-in");
+Check(ExpeditionSettings.CalculateHotkeyVk(new ExpeditionSettings().CalculateHotkey) == 0x74 &&
+    ExpeditionSettings.CalculateHotkeyVk("F7") == 0 && ExpeditionSettings.CalculateHotkeyVk("F8") == 0 &&
+    ExpeditionSettings.CalculateHotkeyVk("F9") == 0 && ExpeditionSettings.CalculateHotkeyVk("Numpad6") == 0x66,
+    "Expedition calculate hotkey is configurable without overriding established radar hotkeys");
 Check(UiItemPanelClassifier.Classify(["Purchase Items"], 40, 50, 400, 500, 30, 1920, 1080) == UiItemPanelKind.Npc,
     "Vendor panel geometry and title");
 Check(UiItemPanelClassifier.Classify(["Guild Stash"], 40, 50, 400, 500, 30, 1920, 1080) == UiItemPanelKind.Stash,
@@ -308,6 +312,21 @@ Check(UiItemPanelClassifier.Classify(["Stash"], 1200, 50, 400, 500, 30, 1920, 10
     "Player inventory is excluded even if the stash is visible");
 Check(UiItemPanelClassifier.Classify(["Purchase Items", "Tribute:"], 40, 50, 400, 500, 30, 1920, 1080) == UiItemPanelKind.Unknown,
     "Ritual reward window is excluded");
+Check(UiItemPanelClassifier.Classify(["Inventory"], 1250, 850, 40, 40, 1, 1920, 1080, inventoryGrid: true) == UiItemPanelKind.Inventory &&
+    UiItemPanelClassifier.Classify(["Inventory"], 1250, 250, 40, 40, 1, 1920, 1080) == UiItemPanelKind.Unknown,
+    "A sparse backpack grid counts for valuation while equipped item sockets do not");
+var valuationCfg = new StashValueSettings { Enabled = true, MinLabelEx = 1, HighlightMinEx = 5 };
+var currency = new Poe2Live.ItemDetails(11, Poe2Live.Rarity.Normal, true, "Metadata/Items/Currency/Stack", "Stack", 0, [], Stack: 3);
+var slot = new Poe2Live.UiItemSlot(UiItemPanelKind.Stash, 51, currency, 100, 100, 40, 40);
+var invSlot = slot with { Panel = UiItemPanelKind.Inventory, Item = currency with { ItemAddr = 12, Stack = 2 } };
+var panelScan = new Poe2Live.ItemPanelScan([slot, slot with { Element = 52, W = 60 }, invSlot,
+    slot with { Item = currency with { ItemAddr = 13 }, InViewport = false }, slot with { Panel = UiItemPanelKind.Npc, Item = currency with { ItemAddr = 14 } }], false);
+var valuePanels = POE2Radar.Overlay.Items.StashValuation.Build(panelScan, valuationCfg,
+    _ => new PriceResult("Stack", 2, 100, "Currency", 100), ex => $"{ex} ex", 2);
+Check(valuePanels.Count == 2 && valuePanels.Single(p => p.Panel.Panel == UiItemPanelKind.Stash).Panel.Exalted == 6 &&
+    valuePanels.Single(p => p.Panel.Panel == UiItemPanelKind.Inventory).Panel.Exalted == 4 &&
+    valuePanels.All(p => !p.Panel.Complete && p.Panel.Items == 1) && valuePanels.Sum(p => p.Labels.Count) == 2,
+    "Visible-slot valuation uses stack totals and separates panels, skips duplicates, vendor and clipped slots, flags partial scans");
 var itemHighlights = POE2Radar.Overlay.Config.ItemHighlightSettings.CreateDefault();
 Check(!itemHighlights.Enabled, "Vendor/stash scanner is opt-in");
 itemHighlights.Enabled = true;
@@ -348,4 +367,4 @@ var weakBoots = RareItemScorer.Score(dexBootBase, [new("MovementVelocity1", [5])
 Check(strongBoots is { Score: > 0 } && weakBoots is { } weak && strongBoots.Value.Score > weak.Score && !weak.Worth,
     "Bundled build-fit scoring favors higher-tier useful affixes on compatible gear");
 
-Console.WriteLine("Exchange, Atlas, Monolith, vital, Battlefield, room, campaign navigation, price, mod-filter and Expedition regression checks passed.");
+Console.WriteLine("Exchange, Atlas, Monolith, vital, Battlefield, room, campaign navigation, stash valuation, price, mod-filter and Expedition regression checks passed.");
