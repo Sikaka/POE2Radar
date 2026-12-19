@@ -1636,7 +1636,12 @@ public sealed class RadarApp : IDisposable
         // Hover price — the item under the cursor in an item UI (inventory/stash/vendor), priced + published
         // as a spec the render thread anchors beside the game tooltip (its rect re-read live).
         UpdateHoverPrice(inGameState);
-        if (_stash.Due()) { _stash.Observe(_live.ReadStashInventories(areaInstance)); _stash.Persist(_priceBook); }
+        if (_stash.Due())
+        {
+            var stashInvs = _live.ReadStashInventories(areaInstance);
+            _stash.Observe(stashInvs, _live.ReadStashTabView(inGameState, stashInvs.Select(i => i.Ptr).ToHashSet()));
+            _stash.Persist(_priceBook);
+        }
         if (_settings.GroundItems.Rares.LearnPrices)
         {
             _priceChecks.TtlDays = _settings.GroundItems.Rares.PriceTtlDays;

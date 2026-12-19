@@ -27,13 +27,15 @@ public sealed class StashValuer
     {
         public int Cols, Rows;
         public bool Normal;
+        public string? Name;   // the tab's name, once it was seen selected
+        public nint Ptr;       // the game inventory it was last read from
         public Dictionary<nint, Entry> Items = new();
     }
 
     /// <summary>One history point: when, the divine rate then, and per item [count, unit price in ex] at that time.</summary>
     public sealed record Snapshot(DateTime Utc, double ExPerDivine, Dictionary<string, double[]> Items);
 
-    private sealed record SavedTab(int Cols, int Rows, bool Normal, Dictionary<string, int> Fixed, Dictionary<string, int> Other);
+    private sealed record SavedTab(int Cols, int Rows, bool Normal, Dictionary<string, int> Fixed, Dictionary<string, int> Other, string? Name = null);
     private sealed record Saved(int Version, List<SavedTab> Tabs);
     private const int SavedVersion = 2;
 
@@ -61,7 +63,7 @@ public sealed class StashValuer
             if (File.Exists(_cachePath) && JsonSerializer.Deserialize<Saved>(File.ReadAllText(_cachePath)) is { Version: SavedVersion, Tabs: { } tabs })
                 foreach (var t in tabs)
                 {
-                    var tab = new Tab { Cols = t.Cols, Rows = t.Rows, Normal = t.Normal };
+                    var tab = new Tab { Cols = t.Cols, Rows = t.Rows, Normal = t.Normal, Name = t.Name };
                     foreach (var (name, n) in t.Fixed ?? new()) tab.Items[_nextRestoredKey--] = new Entry(name, n, true);
                     foreach (var (name, n) in t.Other ?? new()) tab.Items[_nextRestoredKey--] = new Entry(name, n, false);
                     _tabs.Add(tab);
@@ -104,8 +106,9 @@ public sealed class StashValuer
         return any > 0 ? both / any : 0;
     }
 
-    /// <summary>Record the stash inventories now in memory.</summary>
-    public void Observe(List<Poe2Live.StashInventory> invs)
+    /// <summary>Record the stash inventories now in memory. <paramref name="view"/> is the tab on screen, when
+    /// the stash is open: its name then identifies the stored tab for that inventory, whatever its id.</summary>
+    public void Observe(List<Poe2Live.StashInventory> invs, Poe2Live.StashTabView? view = null)
     {
         if (invs.Count == 0) return;
         static Dictionary<nint, Entry> Named(IEnumerable<Poe2Live.StashItem> items)
@@ -123,29 +126,41 @@ public sealed class StashValuer
         {
             if (t.Items.Count == 0) return;
             if (seen.FirstOrDefault(s => s.Items.Keys.Any(t.Items.ContainsKey)) is { } dup)
-            { foreach (var (k, e) in t.Items) dup.Items[k] = e; return; }
+            { foreach (var (k, e) in t.Items) dup.Items[k] = e; dup.Name ??= t.Name; return; }
             seen.Add(t);
         }
         foreach (var inv in invs)
-            Add(new Tab { Cols = inv.Cols, Rows = inv.Rows, Normal = inv.Id < 0, Items = Named(inv.Items) });
+            Add(new Tab { Cols = inv.Cols, Rows = inv.Rows, Normal = inv.Id < 0, Ptr = inv.Ptr, Items = Named(inv.Items),
+                Name = view is { } v && v.Inventory == inv.Ptr ? v.Name : null });
 
         lock (_gate)
             foreach (var t in seen)
             {
                 // The stored tab this is: one holding any of these very items, else the most alike of the same kind
                 // and size (a restored tab has no entities, and the game rebuilds a tab's items when it reloads it).
-                var match = _tabs.FirstOrDefault(s => s.Items.Keys.Any(t.Items.ContainsKey))
-                    ?? _tabs.Where(s => s.Normal == t.Normal && s.Cols == t.Cols && s.Rows == t.Rows)
+                bool Same(Tab s) => s.Normal == t.Normal && s.Cols == t.Cols && s.Rows == t.Rows;
+                bool NameFits(Tab s) => s.Name == null || t.Name == null || s.Name == t.Name;
+                // By name when the tab is on screen; else the inventory it was last read from, while its items
+                // stay the same entities; else by content.
+                var match = (t.Name != null ? _tabs.FirstOrDefault(s => s.Name == t.Name && Same(s)) : null)
+                    ?? _tabs.FirstOrDefault(s => NameFits(s) && s.Items.Keys.Any(t.Items.ContainsKey))
+                    ?? _tabs.Where(s => Same(s) && NameFits(s))
                         .Select(s => (Tab: s, Like: Likeness(s.Items, t.Items))).Where(x => x.Like >= SameTabLikeness)
                         .OrderByDescending(x => x.Like).Select(x => x.Tab).FirstOrDefault();
                 // A special tab whose contents changed a lot (a currency tab after crafting) is still the one tab of
                 // its size, when only one is stored and only one is shown.
                 if (match == null && !t.Normal
-                    && _tabs.Where(s => !s.Normal && s.Cols == t.Cols && s.Rows == t.Rows).ToList() is [var only]
+                    && _tabs.Where(s => !s.Normal && s.Cols == t.Cols && s.Rows == t.Rows && NameFits(s)).ToList() is [var only]
                     && seen.Count(s => !s.Normal && s.Cols == t.Cols && s.Rows == t.Rows) == 1)
                     match = only;
                 if (match == null) { match = new Tab { Cols = t.Cols, Rows = t.Rows, Normal = t.Normal }; _tabs.Add(match); }
-                match.Items = t.Items;
+                match.Items = t.Items; match.Ptr = t.Ptr;
+                if (t.Name != null)
+                {
+                    match.Name = t.Name;
+                    // A tab of this name read before under its old inventory, unrecognised then: the same tab.
+                    _tabs.RemoveAll(s => !ReferenceEquals(s, match) && s.Name == t.Name && Same(s));
+                }
                 // Items that moved here from another tab leave it.
                 foreach (var other in _tabs)
                     if (!ReferenceEquals(other, match))
@@ -175,7 +190,7 @@ public sealed class StashValuer
         static Dictionary<string, int> Sum(IEnumerable<Entry> e) => e.GroupBy(x => x.Name).ToDictionary(g => g.Key, g => g.Sum(x => x.Stack));
         lock (_gate)
             saved = new Saved(SavedVersion, _tabs.Where(t => t.Items.Count > 0)
-                .Select(t => new SavedTab(t.Cols, t.Rows, t.Normal, Sum(t.Items.Values.Where(e => e.Fixed)), Sum(t.Items.Values.Where(e => !e.Fixed))))
+                .Select(t => new SavedTab(t.Cols, t.Rows, t.Normal, Sum(t.Items.Values.Where(e => e.Fixed)), Sum(t.Items.Values.Where(e => !e.Fixed)), t.Name))
                 .ToList());
         var key = JsonSerializer.Serialize(saved, Json);
         if (key != _savedKey)
@@ -218,10 +233,17 @@ public sealed class StashValuer
             rows.Add((groupOf(pr.Category), GameLocale.ItemName(pr.Name), n, pr.Exalted));
         }
         var total = rows.Sum(r => r.Count * r.Unit);
+        List<(string? Name, bool Normal, Dictionary<string, int> Counts)> tabs;
+        lock (_gate)
+            tabs = _tabs.Where(t => t.Items.Count > 0).Select(t => (t.Name, t.Normal,
+                t.Items.Values.Where(e => e.Fixed).GroupBy(e => e.Name).ToDictionary(g => g.Key, g => g.Sum(e => e.Stack)))).ToList();
+        var tabRows = tabs.Select(t => (t.Name, t.Normal, Ex: t.Counts.Sum(kv => Priced(book, kv.Key) is { } pr ? kv.Value * pr.Exalted : 0)))
+            .OrderByDescending(t => t.Ex).ToList();
         return new
         {
             specialTabs,
             normalTabs,
+            tabs = tabRows.Select(t => new { name = t.Name, normal = t.Normal, totalEx = t.Ex, total = book.Format(t.Ex) }),
             loaded = book.IsLoaded,
             totalEx = total,
             total = book.Format(total),
