@@ -189,6 +189,19 @@ if (HasFlag(args, "--exchange-panel3"))
 if (HasFlag(args, "--exchange-qty"))
     return RunExchangeQty(process, reader, TryGetIntArg(args, "--have") ?? 0, TryGetIntArg(args, "--want") ?? 0);
 
+if (HasFlag(args, "--stash"))
+{
+    // Stash inventories in memory, as the stash valuer reads them.
+    var (slotS2, _, areaS2, _) = ResolveChain(process, reader);
+    var invsS2 = new Poe2Live(reader, slotS2).ReadStashInventories(areaS2);
+    foreach (var (id, items) in invsS2.OrderBy(kv => kv.Key))
+    {
+        Console.WriteLine($"inv {id}: {items.Count} items");
+        foreach (var x in items.Take(8)) Console.WriteLine($"   {x.Rarity,-10} x{x.Stack,-5} {x.Name}");
+    }
+    return 0;
+}
+
 if (HasFlag(args, "--ground-tags"))
 {
     // Ground loot tags: text, rect, and which offset (on the tag or its ancestors) points at the dropped item's entity.

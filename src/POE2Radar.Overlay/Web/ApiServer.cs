@@ -385,13 +385,13 @@ public sealed class ApiServer : IDisposable
 
             case "/api/stash":
             {
-                // Stash value of fixed-price items. POST ?action=start|stop|clear controls recording.
+                // Stash value of fixed-price items. POST ?action=clear forgets what was collected.
                 if (_stash == null) { Write(ctx, 404, JsonSerializer.Serialize(new { error = "unavailable" }, Json)); break; }
                 if (ctx.Request.HttpMethod == "POST")
                 {
                     if (!IsLoopbackHost(ctx.Request)) { Write(ctx, 403, JsonSerializer.Serialize(new { error = "forbidden host" }, Json)); break; }
                     var action = ctx.Request.QueryString["action"] ?? "";
-                    if (action is "start" or "stop" or "clear") _stashAction?.Invoke(action);
+                    if (action == "clear") _stashAction?.Invoke(action);
                 }
                 Write(ctx, 200, JsonSerializer.Serialize(_stash(), Json));
                 break;

@@ -134,7 +134,7 @@ public sealed class RadarApp : IDisposable
     private readonly Pricing.PriceCheckHistory _priceChecks;     // rare prices learned from EE2 checks (world thread)
     private volatile HoverPriceRender? _hoverPrice;               // null = nothing priced under the cursor
     private DateTime _nextHoverScanUtc = DateTime.MinValue;
-    // Stash value: fixed-price items of every stash tab opened while recording (dashboard).
+    // Stash value: fixed-price items of the stash tabs the game holds in memory (dashboard).
     private readonly Pricing.StashValuer _stash = new();
     private const int HoverScanThrottleMs = 120;                 // ~8×/s (pruned visible-tree walk)
     private HoverPriceLabel? _hoverFrame;                        // render-thread scratch (this frame's bar, if any)
@@ -689,9 +689,7 @@ public sealed class RadarApp : IDisposable
 
     private void StashAction(string action)
     {
-        if (action == "start") _stash.Start();
-        else if (action == "stop") _stash.Stop();
-        else if (action == "clear") _stash.Clear();
+        if (action == "clear") _stash.Clear();
     }
 
     /// <summary>Dashboard label for a ground-item group key (English; UiText translates it).</summary>
@@ -1635,7 +1633,7 @@ public sealed class RadarApp : IDisposable
         // Hover price — the item under the cursor in an item UI (inventory/stash/vendor), priced + published
         // as a spec the render thread anchors beside the game tooltip (its rect re-read live).
         UpdateHoverPrice(inGameState);
-        if (_stash.Due()) _stash.Observe(_live.ReadShownItems(inGameState, areaInstance));
+        if (_stash.Due()) _stash.Observe(_live.ReadStashInventories(areaInstance));
         if (_settings.GroundItems.Rares.LearnPrices)
         {
             _priceChecks.TtlDays = _settings.GroundItems.Rares.PriceTtlDays;

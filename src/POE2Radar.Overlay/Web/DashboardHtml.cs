@@ -638,12 +638,10 @@ internal static class DashboardHtml
         <div class="panel-grid">
           <div class="card" style="grid-column:1/-1">
             <h3>Stash Value <span class="tag">&middot; fixed-price items &middot; poe.ninja</span></h3>
-            <div class="row"><div class="rl hint-row">Press Start, then open every stash tab once in the game. Currency, omens, runes, essences, fragments and other items priced by name are added up; magic, rare and unique items are left out because their price depends on their mods. Close vendor and reward windows while recording: their items would be counted too.</div></div>
-            <div class="row"><div class="rl">Recording<small id="stState">&mdash;</small></div>
-              <span style="display:flex;gap:6px"><button class="addbtn" id="stStart" style="width:auto;margin:0;padding:9px 16px">Start</button>
-              <button class="addbtn" id="stStop" style="width:auto;margin:0;padding:9px 16px">Stop</button>
-              <button class="addbtn" id="stClear" style="width:auto;margin:0;padding:9px 16px">Clear</button></span></div>
-            <div class="row"><div class="rl">Total<small><span>Tabs recorded:</span> <span id="stTabs" data-noi18n-text>0</span> &middot; <span>Items without a price:</span> <span id="stUnpriced" data-noi18n-text>0</span></small></div>
+            <div class="row"><div class="rl hint-row">Open the stash in the game. Special tabs (currency, gems, fragments, essences…) count once opened this session; normal tabs count as you flip through them. Currency, omens, runes, essences, fragments and other items priced by name are added up; magic, rare and unique items are left out because their price depends on their mods.</div></div>
+            <div class="row"><div class="rl">Start over<small>forget the normal tabs collected so far, e.g. after moving items around</small></div>
+              <button class="addbtn" id="stClear" style="width:auto;margin:0;padding:9px 16px">Clear</button></div>
+            <div class="row"><div class="rl">Total<small><span>Special tabs read:</span> <span id="stTabs" data-noi18n-text>0</span> &middot; <span>Items from normal tabs:</span> <span id="stNormal" data-noi18n-text>0</span> &middot; <span>Items without a price:</span> <span id="stUnpriced" data-noi18n-text>0</span></small></div>
               <span id="stTotal" data-noi18n-text style="font-size:22px;color:var(--gold-bright)">&mdash;</span></div>
             <div id="stList"></div>
           </div>
@@ -969,18 +967,18 @@ function saveKeepBar(){
 $('#keepBar').onchange=saveKeepBar; $('#keepUnit').onchange=saveKeepBar;
 let stKey='';
 async function stashAct(a){ try{ await fetch('/api/stash?action='+a,{method:'POST'}); }catch(e){} pollStash(); }
-$('#stStart').onclick=()=>stashAct('start'); $('#stStop').onclick=()=>stashAct('stop'); $('#stClear').onclick=()=>stashAct('clear');
+$('#stClear').onclick=()=>stashAct('clear');
 async function pollStash(){
   try{
     const s=await getJSON('/api/stash');
-    $('#stState').textContent=T(s.recording?'recording: open each stash tab':'stopped');
-    $('#stTabs').textContent=s.tabs; $('#stUnpriced').textContent=s.unpriced;
+    $('#stTabs').textContent=s.specialTabs; $('#stNormal').textContent=s.normalItems; $('#stUnpriced').textContent=s.unpriced;
     $('#stTotal').textContent=s.loaded?s.total:'—';
     const key=JSON.stringify(s.groups); if(key===stKey) return; stKey=key;
+    const open=new Set([...$$('#stList details[open]')].map(d=>d.dataset.g));
     const box=$('#stList'); box.textContent='';
     const el=(tag,txt,css)=>{ const n=document.createElement(tag); n.textContent=txt; if(css) n.style.cssText=css; return n; };
     for(const g of s.groups){
-      const d=document.createElement('details'); d.style.cssText='margin:8px 0';
+      const d=document.createElement('details'); d.style.cssText='margin:8px 0'; d.dataset.g=g.group; d.open=open.has(g.group);
       const sum=document.createElement('summary'); sum.style.cssText='cursor:pointer;display:flex;gap:12px';
       sum.append(el('span',g.group,'flex:1;color:var(--gold)'),el('span',g.total,'color:var(--gold-bright)'),el('span',Math.round(g.share*100)+'%','color:var(--ink-dim);width:44px;text-align:right'));
       d.append(sum);

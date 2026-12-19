@@ -5,79 +5,72 @@ namespace POE2Radar.Overlay.Pricing;
 /// <summary>
 /// Adds up the stash's fixed-price items: currency, omens, runes, essences, fragments and the other
 /// exchange items poe.ninja prices by name. Items whose value depends on their mods (magic, rare, unique)
-/// are left out. The game only holds the open tab's items, so while recording, every tab the player opens
-/// is remembered (one snapshot per tab grid, replaced when the tab is seen again). World thread writes,
-/// API thread reads: guarded by a lock.
+/// are left out. Read straight from the game's inventory list (see <see cref="Poe2Live.ReadStashInventories"/>):
+/// each special tab (currency, gems, fragments…) keeps its own inventory once opened, so its snapshot is
+/// replaced on every scan; normal tabs share the inventories of the tab on screen, so their items are
+/// collected as the player flips through them and stay until Clear. World thread writes, API thread reads.
 /// </summary>
 public sealed class StashValuer
 {
-    private readonly record struct Entry(nint Item, string Name, int Stack);
+    private readonly record struct Entry(string Name, int Stack);
 
     private readonly object _gate = new();
-    private readonly Dictionary<nint, List<Entry>> _tabs = new();
-    private readonly Dictionary<nint, nint> _tabOf = new();   // item → grid it was last seen in
+    private readonly Dictionary<int, Dictionary<nint, Entry>> _special = new();
+    private readonly Dictionary<nint, Entry> _normal = new();
     private DateTime _nextScanUtc = DateTime.MinValue;
 
-    public bool Recording { get; private set; }
+    public void Clear() { lock (_gate) { _special.Clear(); _normal.Clear(); } _nextScanUtc = DateTime.MinValue; }
 
-    public void Start() { lock (_gate) Recording = true; }
-    public void Stop() { lock (_gate) Recording = false; }
-    public void Clear() { lock (_gate) { _tabs.Clear(); _tabOf.Clear(); } }
-
-    /// <summary>True when a scan is due (recording, and the throttle elapsed).</summary>
+    /// <summary>True every few seconds: the scan reads every stash cell the game holds.</summary>
     public bool Due()
     {
-        if (!Recording) return false;
         var now = DateTime.UtcNow;
         if (now < _nextScanUtc) return false;
-        _nextScanUtc = now.AddMilliseconds(400);
+        _nextScanUtc = now.AddSeconds(2);
         return true;
     }
 
-    /// <summary>Record the items now shown. Only fixed-price candidates are kept (normal rarity, or no
-    /// rarity at all as on currency, with a name); pricing happens when the summary is read, so it follows poe.ninja's refreshes.</summary>
-    public void Observe(IReadOnlyList<Poe2Live.ShownItem> shown)
+    /// <summary>Record the stash inventories now in memory. Only fixed-price candidates are kept (normal
+    /// rarity, or none at all as on currency, with a name); pricing happens when the summary is read.</summary>
+    public void Observe(Dictionary<int, List<Poe2Live.StashItem>> invs)
     {
-        if (shown.Count == 0) return;
+        if (invs.Count == 0) return;
+        static Dictionary<nint, Entry> Keep(IEnumerable<Poe2Live.StashItem> items)
+        {
+            var d = new Dictionary<nint, Entry>();
+            foreach (var s in items)
+                if (s.Rarity is Poe2Live.Rarity.Normal or Poe2Live.Rarity.NonMonster && s.Name is { Length: > 0 } name)
+                    d[s.Item] = new Entry(name, Math.Max(1, s.Stack));
+            return d;
+        }
         lock (_gate)
         {
-            if (!Recording) return;
-            foreach (var g in shown.GroupBy(s => s.Grid))
-            {
-                var list = new List<Entry>();
-                foreach (var s in g)
-                {
-                    if (s.Rarity is not (Poe2Live.Rarity.Normal or Poe2Live.Rarity.NonMonster) || s.Name is not { Length: > 0 } name) continue;
-                    list.Add(new Entry(s.Item, name, Math.Max(1, s.Stack)));
-                }
-                // An item that moved from another tab leaves that tab's snapshot.
-                foreach (var e in list)
-                    if (_tabOf.TryGetValue(e.Item, out var old) && old != g.Key && _tabs.TryGetValue(old, out var ol))
-                        ol.RemoveAll(x => x.Item == e.Item);
-                if (_tabs.TryGetValue(g.Key, out var prev))
-                    foreach (var e in prev) _tabOf.Remove(e.Item);
-                if (list.Count == 0) { _tabs.Remove(g.Key); continue; }
-                _tabs[g.Key] = list;
-                foreach (var e in list) _tabOf[e.Item] = g.Key;
-            }
+            foreach (var (id, items) in invs)
+                if (id > 0) _special[id] = Keep(items);
+            foreach (var (item, e) in Keep(invs.Where(kv => kv.Key < 0).SelectMany(kv => kv.Value)))
+                _normal[item] = e;
+            // An item now in a special tab is no longer in a normal one.
+            foreach (var tab in _special.Values)
+                foreach (var item in tab.Keys) _normal.Remove(item);
         }
     }
 
     /// <summary>Dashboard summary: total, then per category the items with count, unit price and total.</summary>
     public object Summary(PriceBook book, Func<string, string> groupOf)
     {
-        List<Entry> all;
-        int tabs;
-        bool recording;
+        var all = new Dictionary<nint, Entry>();
+        int specialTabs, normalItems;
         lock (_gate)
         {
-            all = _tabs.Values.SelectMany(t => t).ToList();
-            tabs = _tabs.Count(t => t.Value.Count > 0);
-            recording = Recording;
+            foreach (var (item, e) in _normal) all[item] = e;
+            foreach (var tab in _special.Values)
+                foreach (var (item, e) in tab) all[item] = e;
+            specialTabs = _special.Count(t => t.Value.Count > 0);
+            normalItems = _normal.Count;
         }
         var unpriced = 0;
         var rows = new List<(string Group, string Name, int Count, double Unit)>();
-        foreach (var byName in all.GroupBy(e => e.Name))
+        foreach (var byName in all.Values.GroupBy(e => e.Name))
         {
             var p = book.TryByName(byName.Key);
             if (p is not { } pr || pr.Category.StartsWith("Unique", StringComparison.Ordinal)
@@ -88,8 +81,8 @@ public sealed class StashValuer
         var total = rows.Sum(r => r.Count * r.Unit);
         return new
         {
-            recording,
-            tabs,
+            specialTabs,
+            normalItems,
             loaded = book.IsLoaded,
             totalEx = total,
             total = book.Format(total),
