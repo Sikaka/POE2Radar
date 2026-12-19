@@ -1063,6 +1063,19 @@ public sealed class RadarApp : IDisposable
             }
         }
 
+        // White base worth something at its item level (community sheet; poe.ninja doesn't price bases).
+        if (h.Rarity == Poe2Live.Rarity.Normal && rares.ValuableBases)
+        {
+            var ilvl = _live.ReadItemAffixesOf(h.Item).ItemLevel;
+            if (Pricing.BaseValueTable.Chaos(h.Name, ilvl) is { } hc)
+            {
+                _hoverPrice = new HoverPriceRender(new HoverPriceSpec(h.BoxX, h.BoxY, h.BoxW, h.BoxH,
+                    BaseValueText(hc, ilvl), string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                        UiText.T("price sheet {0}"), Pricing.BaseValueTable.AsOf), hc >= 15));
+                return;
+            }
+        }
+
         // Uniques key off art (each has its own icon, and an unID unique's name is hidden); the rest off name.
         var isUnique = h.Rarity == Poe2Live.Rarity.Unique;
         var pr = isUnique ? _priceBook.TryByArt(h.Art)
@@ -1810,6 +1823,16 @@ public sealed class RadarApp : IDisposable
                 }
                 continue;
             }
+            // White bases at a high item level: poe.ninja has no price for them, a community sheet does.
+            if (e.Rarity == Poe2Live.Rarity.Normal && cfg.Rares.ValuableBases
+                && Pricing.BaseValueTable.Chaos(e.ItemName, e.ItemLevel) is { } baseChaos
+                && _live.TryBarComponents(e.Address, out var whiteRender, out _))
+            {
+                labels.Add(new ItemLabelSpec(whiteRender, BaseValueText(baseChaos, e.ItemLevel),
+                    e.ItemName is { Length: > 0 } wn ? GameLocale.ItemName(wn) : "",
+                    Highlight: baseChaos >= 15, ShowName: true, e.ItemName ?? ""));
+                continue;
+            }
             if (enabled is null || !_priceBook.IsLoaded) continue;
             // Needs at least an art (uniques) or a rendered name (everything else) to resolve.
             if (e.ItemArt is not { Length: > 0 } && e.ItemName is not { Length: > 0 }) continue;
@@ -1842,6 +1865,11 @@ public sealed class RadarApp : IDisposable
         }
         return labels;
     }
+
+    /// <summary>"ilvl 84 · 20 c": a white base's sheet price, in the usual units.</summary>
+    private string BaseValueText(double chaos, int itemLevel) =>
+        string.Format(System.Globalization.CultureInfo.InvariantCulture, UiText.T("ilvl {0} base {1}"), itemLevel,
+            _priceBook.ExPerChaos > 1 ? _priceBook.Format(chaos * _priceBook.ExPerChaos) : $"{chaos:0} c");
 
     /// <summary>Map a PriceBook category (the poe.ninja overview TYPE string — "Currency", "UniqueWeapons",
     /// "SoulCores", …) to the user-facing ground-item GROUP key (<see cref="GroundItemSettings.Categories"/>).

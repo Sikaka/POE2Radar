@@ -569,6 +569,8 @@ public sealed partial class Poe2Live
                 (rarity, itemArt, itemIdentified, itemName) = ReadItemIdentity(entity);
                 if (rarity is Rarity.Magic or Rarity.Rare)
                     (itemBase, itemMods, itemLevel) = ReadItemAffixes(entity);
+                else if (rarity == Rarity.Normal)
+                    itemLevel = ReadItemAffixes(entity).ItemLevel;   // a white base's worth depends on it
             }
 
             var (poi, iconComplete) = ReadIcon(entity);

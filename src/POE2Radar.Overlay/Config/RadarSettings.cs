@@ -560,6 +560,8 @@ public sealed class RareScoringSettings
     // level, where the top mod tiers can roll. Jewellery/belts/quivers never count as a top base.
     public bool UnidTopBases { get; set; } = true;
     public int UnidMinItemLevel { get; set; } = 82;
+    // White bases a community price sheet values at 5 Chaos or more at item level 82+ (BaseValueTable).
+    public bool ValuableBases { get; set; } = true;
 }
 
 /// <summary>Hover price chip: while you hover an item in ANY item UI (inventory / stash / vendor / reward),
