@@ -194,10 +194,10 @@ if (HasFlag(args, "--stash"))
     // Stash inventories in memory, as the stash valuer reads them.
     var (slotS2, _, areaS2, _) = ResolveChain(process, reader);
     var invsS2 = new Poe2Live(reader, slotS2).ReadStashInventories(areaS2);
-    foreach (var (id, items) in invsS2.OrderBy(kv => kv.Key))
+    foreach (var inv in invsS2.OrderBy(i => i.Id))
     {
-        Console.WriteLine($"inv {id}: {items.Count} items");
-        foreach (var x in items.Take(8)) Console.WriteLine($"   {x.Rarity,-10} x{x.Stack,-5} {x.Name}");
+        Console.WriteLine($"inv {inv.Id} {inv.Cols}x{inv.Rows}: {inv.Items.Count} items, first 0x{(inv.Items.Count > 0 ? inv.Items[0].Item : 0):X}");
+        foreach (var x in inv.Items.Take(6)) Console.WriteLine($"   {x.Rarity,-10} x{x.Stack,-5} {x.Name}");
     }
     return 0;
 }

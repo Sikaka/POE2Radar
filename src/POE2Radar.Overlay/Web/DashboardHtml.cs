@@ -658,7 +658,7 @@ internal static class DashboardHtml
             <div class="row"><div class="rl hint-row">Open the stash in the game. Special tabs (currency, gems, fragments, essences…) count once opened this session; normal tabs count as you flip through them. Currency, omens, runes, essences, fragments and other items priced by name are added up; magic, rare and unique items are left out because their price depends on their mods.</div></div>
             <div class="row"><div class="rl">Start over<small>forget the normal tabs collected so far, e.g. after moving items around</small></div>
               <button class="addbtn" id="stClear" style="width:auto;margin:0;padding:9px 16px">Clear</button></div>
-            <div class="row"><div class="rl">Total<small><span>Special tabs read:</span> <span id="stTabs" data-noi18n-text>0</span> &middot; <span>Items from normal tabs:</span> <span id="stNormal" data-noi18n-text>0</span> &middot; <span>Items without a price:</span> <span id="stUnpriced" data-noi18n-text>0</span></small></div>
+            <div class="row"><div class="rl">Total<small><span>Special tabs read:</span> <span id="stTabs" data-noi18n-text>0</span> &middot; <span>Normal tabs read:</span> <span id="stNormal" data-noi18n-text>0</span> &middot; <span>Items without a price:</span> <span id="stUnpriced" data-noi18n-text>0</span></small></div>
               <span id="stTotal" data-noi18n-text style="font-size:22px;color:var(--gold-bright)">&mdash;</span></div>
             <div id="stList"></div>
           </div>
@@ -1067,7 +1067,7 @@ $('#stClear').onclick=()=>stashAct('clear');
 async function pollStash(){
   try{
     const s=await getJSON('/api/stash');
-    $('#stTabs').textContent=s.specialTabs; $('#stNormal').textContent=s.normalItems; $('#stUnpriced').textContent=s.unpriced;
+    $('#stTabs').textContent=s.specialTabs; $('#stNormal').textContent=s.normalTabs; $('#stUnpriced').textContent=s.unpriced;
     $('#stTotal').textContent=s.loaded?s.total:'—';
     const key=JSON.stringify(s.groups); if(key===stKey) return; stKey=key;
     const open=new Set([...$$('#stList details[open]')].map(d=>d.dataset.g));

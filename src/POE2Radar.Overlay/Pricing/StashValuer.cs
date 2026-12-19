@@ -6,10 +6,12 @@ namespace POE2Radar.Overlay.Pricing;
 /// <summary>
 /// Adds up the stash's fixed-price items: currency, omens, runes, essences, fragments and the other
 /// exchange items poe.ninja prices by name. Items whose value depends on their mods (magic, rare, unique)
-/// are left out. Read straight from the game's inventory list (see <see cref="Poe2Live.ReadStashInventories"/>):
-/// each special tab (currency, gems, fragments…) keeps its own inventory once opened, so its snapshot is
-/// replaced on every scan; normal tabs share the inventories of the tab on screen, so their items are
-/// collected as the player flips through them and stay until Clear.
+/// are left out. Read straight from the game's inventory list (see <see cref="Poe2Live.ReadStashInventories"/>).
+/// <para>The game's inventory ids are not stable (the same tab comes back under another id after a zone change),
+/// so tabs are matched by what they hold: an item entity seen before, else the same grid size with mostly the
+/// same items. A matched tab's snapshot is replaced, never added to. Special tabs (currency, gems, fragments…)
+/// each keep their own inventory once opened; the game keeps only the last few normal tabs opened, so normal
+/// tabs are collected as the player flips through them.</para>
 /// <para>What was read is saved, so a restart starts from it, and a snapshot of every item's count and price is
 /// appended to a history file every 5 minutes when a count or price moved, and every 30 minutes otherwise: the
 /// dashboard charts the value over time and splits a change into quantity and price.</para>
@@ -17,16 +19,26 @@ namespace POE2Radar.Overlay.Pricing;
 /// </summary>
 public sealed class StashValuer
 {
-    private readonly record struct Entry(string Name, int Stack);
+    /// <summary><see cref="Fixed"/> = counted in the value (normal rarity or none, as on currency); the others
+    /// only help recognise the tab.</summary>
+    private readonly record struct Entry(string Name, int Stack, bool Fixed);
+
+    private sealed class Tab
+    {
+        public int Cols, Rows;
+        public bool Normal;
+        public Dictionary<nint, Entry> Items = new();
+    }
 
     /// <summary>One history point: when, the divine rate then, and per item [count, unit price in ex] at that time.</summary>
     public sealed record Snapshot(DateTime Utc, double ExPerDivine, Dictionary<string, double[]> Items);
 
-    private sealed record Saved(Dictionary<int, Dictionary<string, int>> Special, Dictionary<string, int> Normal);
+    private sealed record SavedTab(int Cols, int Rows, bool Normal, Dictionary<string, int> Fixed, Dictionary<string, int> Other);
+    private sealed record Saved(int Version, List<SavedTab> Tabs);
+    private const int SavedVersion = 2;
 
     private readonly object _gate = new();
-    private readonly Dictionary<int, Dictionary<nint, Entry>> _special = new();
-    private readonly Dictionary<nint, Entry> _normal = new();
+    private readonly List<Tab> _tabs = new();
     private readonly List<Snapshot> _history = new();
     private readonly string? _cachePath, _historyPath;
     private DateTime _nextScanUtc = DateTime.MinValue, _lastSnapUtc = DateTime.MinValue, _quietUntilUtc = DateTime.MinValue;
@@ -36,20 +48,24 @@ public sealed class StashValuer
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = false };
     private static readonly TimeSpan MinSnapGap = TimeSpan.FromMinutes(5), MaxSnapGap = TimeSpan.FromMinutes(30),
         QuietAfterClear = TimeSpan.FromMinutes(10);
+    private const double SameTabLikeness = 0.5;
 
     public StashValuer(string? configDir = null)
     {
         if (configDir == null) return;
         _cachePath = Path.Combine(configDir, "stash_cache.json");
-        _historyPath = Path.Combine(configDir, "stash_history.ndjson");
+        // v2: the first history counted tabs that came back under a new id twice; its points are dropped.
+        _historyPath = Path.Combine(configDir, "stash_history_v2.ndjson");
         try
         {
-            if (File.Exists(_cachePath) && JsonSerializer.Deserialize<Saved>(File.ReadAllText(_cachePath)) is { } s)
-            {
-                foreach (var (id, items) in s.Special ?? new())
-                    _special[id] = items.ToDictionary(_ => _nextRestoredKey--, kv => new Entry(kv.Key, kv.Value));
-                foreach (var (name, n) in s.Normal ?? new()) _normal[_nextRestoredKey--] = new Entry(name, n);
-            }
+            if (File.Exists(_cachePath) && JsonSerializer.Deserialize<Saved>(File.ReadAllText(_cachePath)) is { Version: SavedVersion, Tabs: { } tabs })
+                foreach (var t in tabs)
+                {
+                    var tab = new Tab { Cols = t.Cols, Rows = t.Rows, Normal = t.Normal };
+                    foreach (var (name, n) in t.Fixed ?? new()) tab.Items[_nextRestoredKey--] = new Entry(name, n, true);
+                    foreach (var (name, n) in t.Other ?? new()) tab.Items[_nextRestoredKey--] = new Entry(name, n, false);
+                    _tabs.Add(tab);
+                }
             if (File.Exists(_historyPath))
                 foreach (var line in File.ReadLines(_historyPath))
                     try { if (JsonSerializer.Deserialize<Snapshot>(line) is { Items: not null } x) _history.Add(x); }
@@ -61,7 +77,7 @@ public sealed class StashValuer
 
     public void Clear()
     {
-        lock (_gate) { _special.Clear(); _normal.Clear(); _quietUntilUtc = DateTime.UtcNow + QuietAfterClear; }
+        lock (_gate) { _tabs.Clear(); _quietUntilUtc = DateTime.UtcNow + QuietAfterClear; }
         _nextScanUtc = DateTime.MinValue;
     }
 
@@ -74,50 +90,75 @@ public sealed class StashValuer
         return true;
     }
 
-    /// <summary>Record the stash inventories now in memory. Only fixed-price candidates are kept (normal
-    /// rarity, or none at all as on currency, with a name); pricing happens when the summary is read.</summary>
-    public void Observe(Dictionary<int, List<Poe2Live.StashItem>> invs)
+    /// <summary>0–1: how much two tabs hold the same items, by name and count.</summary>
+    private static double Likeness(Dictionary<nint, Entry> a, Dictionary<nint, Entry> b)
+    {
+        var ca = a.Values.GroupBy(e => e.Name).ToDictionary(g => g.Key, g => g.Sum(e => e.Stack));
+        var cb = b.Values.GroupBy(e => e.Name).ToDictionary(g => g.Key, g => g.Sum(e => e.Stack));
+        double both = 0, any = 0;
+        foreach (var n in ca.Keys.Union(cb.Keys))
+        {
+            var (x, y) = (ca.GetValueOrDefault(n), cb.GetValueOrDefault(n));
+            both += Math.Min(x, y); any += Math.Max(x, y);
+        }
+        return any > 0 ? both / any : 0;
+    }
+
+    /// <summary>Record the stash inventories now in memory.</summary>
+    public void Observe(List<Poe2Live.StashInventory> invs)
     {
         if (invs.Count == 0) return;
-        static Dictionary<nint, Entry> Keep(IEnumerable<Poe2Live.StashItem> items)
+        static Dictionary<nint, Entry> Named(IEnumerable<Poe2Live.StashItem> items)
         {
             var d = new Dictionary<nint, Entry>();
             foreach (var s in items)
-                if (s.Rarity is Poe2Live.Rarity.Normal or Poe2Live.Rarity.NonMonster && s.Name is { Length: > 0 } name)
-                    d[s.Item] = new Entry(name, Math.Max(1, s.Stack));
+                if (s.Name is { Length: > 0 } name)
+                    d[s.Item] = new Entry(name, Math.Max(1, s.Stack), s.Rarity is Poe2Live.Rarity.Normal or Poe2Live.Rarity.NonMonster);
             return d;
         }
-        lock (_gate)
+        // What the game holds now: each special inventory, and each normal-tab inventory (the game keeps the last
+        // few normal tabs opened under negative ids). The same items under two ids are one tab.
+        var seen = new List<Tab>();
+        void Add(Tab t)
         {
-            foreach (var (id, items) in invs)
-                if (id > 0) _special[id] = Keep(items);
-            var normal = Keep(invs.Where(kv => kv.Key < 0).SelectMany(kv => kv.Value));
-            if (normal.Count > 0)
-            {
-                // Restored normal-tab items stand in for tabs not flipped through yet; once the game shows a normal
-                // tab, those of its items it now holds replace them by name.
-                var shownNames = normal.Values.Select(e => e.Name).ToHashSet();
-                foreach (var k in _normal.Where(kv => kv.Key < 0 && shownNames.Contains(kv.Value.Name)).Select(kv => kv.Key).ToList())
-                    _normal.Remove(k);
-                foreach (var (item, e) in normal) _normal[item] = e;
-            }
-            // An item now in a special tab is no longer in a normal one.
-            foreach (var tab in _special.Values)
-                foreach (var item in tab.Keys) _normal.Remove(item);
+            if (t.Items.Count == 0) return;
+            if (seen.FirstOrDefault(s => s.Items.Keys.Any(t.Items.ContainsKey)) is { } dup)
+            { foreach (var (k, e) in t.Items) dup.Items[k] = e; return; }
+            seen.Add(t);
         }
+        foreach (var inv in invs)
+            Add(new Tab { Cols = inv.Cols, Rows = inv.Rows, Normal = inv.Id < 0, Items = Named(inv.Items) });
+
+        lock (_gate)
+            foreach (var t in seen)
+            {
+                // The stored tab this is: one holding any of these very items, else the most alike of the same kind
+                // and size (a restored tab has no entities, and the game rebuilds a tab's items when it reloads it).
+                var match = _tabs.FirstOrDefault(s => s.Items.Keys.Any(t.Items.ContainsKey))
+                    ?? _tabs.Where(s => s.Normal == t.Normal && s.Cols == t.Cols && s.Rows == t.Rows)
+                        .Select(s => (Tab: s, Like: Likeness(s.Items, t.Items))).Where(x => x.Like >= SameTabLikeness)
+                        .OrderByDescending(x => x.Like).Select(x => x.Tab).FirstOrDefault();
+                // A special tab whose contents changed a lot (a currency tab after crafting) is still the one tab of
+                // its size, when only one is stored and only one is shown.
+                if (match == null && !t.Normal
+                    && _tabs.Where(s => !s.Normal && s.Cols == t.Cols && s.Rows == t.Rows).ToList() is [var only]
+                    && seen.Count(s => !s.Normal && s.Cols == t.Cols && s.Rows == t.Rows) == 1)
+                    match = only;
+                if (match == null) { match = new Tab { Cols = t.Cols, Rows = t.Rows, Normal = t.Normal }; _tabs.Add(match); }
+                match.Items = t.Items;
+                // Items that moved here from another tab leave it.
+                foreach (var other in _tabs)
+                    if (!ReferenceEquals(other, match))
+                        foreach (var k in t.Items.Keys) other.Items.Remove(k);
+            }
     }
 
-    /// <summary>Item counts by name (everything collected, one count per entity).</summary>
+    /// <summary>Counted item totals by name, over every tab collected.</summary>
     private Dictionary<string, int> Counts()
     {
-        var all = new Dictionary<nint, Entry>();
         lock (_gate)
-        {
-            foreach (var (item, e) in _normal) all[item] = e;
-            foreach (var tab in _special.Values)
-                foreach (var (item, e) in tab) all[item] = e;
-        }
-        return all.Values.GroupBy(e => e.Name).ToDictionary(g => g.Key, g => g.Sum(e => e.Stack));
+            return _tabs.SelectMany(t => t.Items.Values).Where(e => e.Fixed)
+                .GroupBy(e => e.Name).ToDictionary(g => g.Key, g => g.Sum(e => e.Stack));
     }
 
     /// <summary>A priced fixed-price item, or null (unknown, unique, tablet, or no price).</summary>
@@ -131,9 +172,11 @@ public sealed class StashValuer
         if (_cachePath == null) return;
         var now = DateTime.UtcNow;
         Saved saved;
+        static Dictionary<string, int> Sum(IEnumerable<Entry> e) => e.GroupBy(x => x.Name).ToDictionary(g => g.Key, g => g.Sum(x => x.Stack));
         lock (_gate)
-            saved = new Saved(_special.ToDictionary(kv => kv.Key, kv => kv.Value.Values.GroupBy(e => e.Name).ToDictionary(g => g.Key, g => g.Sum(e => e.Stack))),
-                _normal.Values.GroupBy(e => e.Name).ToDictionary(g => g.Key, g => g.Sum(e => e.Stack)));
+            saved = new Saved(SavedVersion, _tabs.Where(t => t.Items.Count > 0)
+                .Select(t => new SavedTab(t.Cols, t.Rows, t.Normal, Sum(t.Items.Values.Where(e => e.Fixed)), Sum(t.Items.Values.Where(e => !e.Fixed))))
+                .ToList());
         var key = JsonSerializer.Serialize(saved, Json);
         if (key != _savedKey)
         {
@@ -165,8 +208,8 @@ public sealed class StashValuer
     /// <paramref name="groupOf"/> maps a poe.ninja category to the category label shown.</summary>
     public object Summary(PriceBook book, Func<string, string> groupOf)
     {
-        int specialTabs, normalItems;
-        lock (_gate) { specialTabs = _special.Count(t => t.Value.Count > 0); normalItems = _normal.Count; }
+        int specialTabs, normalTabs;
+        lock (_gate) { specialTabs = _tabs.Count(t => !t.Normal && t.Items.Count > 0); normalTabs = _tabs.Count(t => t.Normal && t.Items.Count > 0); }
         var unpriced = 0;
         var rows = new List<(string Group, string Name, int Count, double Unit)>();
         foreach (var (name, n) in Counts())
@@ -178,7 +221,7 @@ public sealed class StashValuer
         return new
         {
             specialTabs,
-            normalItems,
+            normalTabs,
             loaded = book.IsLoaded,
             totalEx = total,
             total = book.Format(total),

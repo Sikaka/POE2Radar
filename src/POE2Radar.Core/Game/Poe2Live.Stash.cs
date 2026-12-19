@@ -5,14 +5,19 @@ public sealed partial class Poe2Live
     /// <summary>One stash item: the item entity, its price identity and stack size.</summary>
     public readonly record struct StashItem(nint Item, Rarity Rarity, string? Art, bool Identified, string? Name, int Stack);
 
-    /// <summary>Stash inventories the game holds in memory, by inventory id. Once a stash tab has been opened
-    /// it joins the player's inventory list (ServerData → PlayerInventories) and stays there: special tabs
-    /// get ids from 135 up (currency, gems, fragments…), normal tabs negative ids. Ids below 135 are the
-    /// player's own inventories (backpack, equipment, flasks, relics…) and are left out. Seen live
-    /// 2026-12-18: ids 1–97 present before the stash opened; 135–162 and negative ids appeared with it.</summary>
-    public Dictionary<int, List<StashItem>> ReadStashInventories(nint areaInstance)
+    /// <summary>One stash inventory in memory: the game's inventory id (not stable: the same tab can come back
+    /// under another id after a zone change), its grid size and its items.</summary>
+    public sealed record StashInventory(int Id, int Cols, int Rows, List<StashItem> Items);
+
+    /// <summary>Stash inventories the game holds in memory. Once a stash tab has been opened it joins the
+    /// player's inventory list (ServerData → PlayerInventories): special tabs get ids from 135 up (currency,
+    /// gems, fragments…), normal tabs negative ids (those all show the tab on screen). Ids below 135 are the
+    /// player's own inventories (backpack, equipment, flasks, relics…) and are left out. Seen live 2026-12-18:
+    /// ids 1–97 present before the stash opened; 135+ and negative ids appeared with it, and a later session
+    /// showed the same tabs under other ids.</summary>
+    public List<StashInventory> ReadStashInventories(nint areaInstance)
     {
-        var result = new Dictionary<int, List<StashItem>>();
+        var result = new List<StashInventory>();
         if (_stashIdentity.Count > 20000) _stashIdentity.Clear();
         var serverData = areaInstance == 0 ? 0 : Ptr(areaInstance + Poe2.AreaInstance.ServerDataPtr);
         if (serverData == 0 || !_reader.TryReadStruct<StdVector>(serverData + Poe2.ServerData.PlayerServerDataVec, out var psd)
@@ -27,6 +32,8 @@ public sealed partial class Poe2Live
             if (!_reader.TryReadStruct<int>(rec + Poe2.ServerData.InvArrayId, out var id) || id is >= 0 and < FirstStashInventoryId) continue;
             var inv = Ptr(rec + Poe2.ServerData.InvArrayPtr);
             if (inv == 0 || !_reader.TryReadStruct<StdVector>(inv + Poe2.Inventory.ItemListVec, out var cells)) continue;
+            _reader.TryReadStruct<int>(inv + Poe2.Inventory.TotalBoxesX, out var cols);
+            _reader.TryReadStruct<int>(inv + Poe2.Inventory.TotalBoxesY, out var rows);
             var n = ((long)cells.Last - (long)cells.First) / 8;
             if (cells.First == 0 || n <= 0 || n > 8192) continue;
             var list = new List<StashItem>();
@@ -36,15 +43,18 @@ public sealed partial class Poe2Live
                 var ii = Ptr(cells.First + (nint)(k * 8));
                 var item = ii == 0 ? 0 : Ptr(ii + Poe2.InventoryItem.Item);
                 if (item == 0 || !seen.Add(item)) continue;   // multi-cell items repeat
-                if (!_stashIdentity.TryGetValue(item, out var idn))
-                    _stashIdentity[item] = idn = ReadIdentityFromItem(item);
-                var (rarity, art, identified, name) = idn;
+                // The cached identity is only trusted while the entity still points at the same item type: a freed
+                // item's address can be reused by another one.
+                var details = Ptr(item + Poe2.Entity.EntityDetailsPtr);
+                if (!_stashIdentity.TryGetValue(item, out var idn) || idn.Details != details)
+                    _stashIdentity[item] = idn = (details, ReadIdentityFromItem(item));
+                var (rarity, art, identified, name) = idn.Identity;
                 var stackComp = ResolveComponent(item, "Stack");
                 var stack = 1;
                 if (stackComp != 0 && _reader.TryReadStruct<int>(stackComp + Poe2.StackComponent.Count, out var s) && s > 0) stack = s;
                 list.Add(new StashItem(item, rarity, art, identified, name, stack));
             }
-            result[id] = list;
+            result.Add(new StashInventory(id, cols, rows, list));
         }
         return result;
     }
@@ -52,5 +62,5 @@ public sealed partial class Poe2Live
     private const int FirstStashInventoryId = 135;
     // Item identity never changes for a given entity; only the stack count does. Re-reading it for a
     // thousand currency cells every scan would be wasteful.
-    private readonly Dictionary<nint, (Rarity, string?, bool, string?)> _stashIdentity = new();
+    private readonly Dictionary<nint, (nint Details, (Rarity, string?, bool, string?) Identity)> _stashIdentity = new();
 }
