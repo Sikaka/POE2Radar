@@ -68,6 +68,7 @@ public sealed class OverlayRenderer : IDisposable
     private ID2D1SolidColorBrush? _bPath;  // recolored per route via SetColor
     private ID2D1SolidColorBrush? _bStyle; // scratch brush for config-driven icons / HP bars (recolored per draw)
     private IDWriteTextFormat? _tf;
+    private IDWriteTextFormat? _atlasFont;
     private bool _ready;
 
     public OverlayRenderer(OverlayWindow window) { _window = window; }
@@ -146,6 +147,9 @@ public sealed class OverlayRenderer : IDisposable
         _window.Present();
     }
 
+    // Use the game client height, independent of Atlas zoom and desktop DPI.
+    private static float AtlasDrawScale(float height) => height < 1440f ? 1f : MathF.Min(height / 1080f, 2f);
+
     /// <summary>The F10 atlas route: the shortest path (through the node connection graph) from the player's
     /// current node to the picked destination. Each canvas-space (relPos) waypoint is projected with the same
     /// atlas homography as the rings, then drawn as a connected polyline (dark underlay + bright cyan line for
@@ -167,6 +171,8 @@ public sealed class OverlayRenderer : IDisposable
         // segment is at least partly on-screen, and chevrons only when BOTH endpoints are on-screen (so the
         // arrow direction is trustworthy). W/H from the context; margins keep edge-crossing routes visible.
         float W = ctx.WindowWidth, H = ctx.WindowHeight;
+        float scale = AtlasDrawScale(H);
+        bool large = scale > 1f;
         bool On(NumVec2 p, float m) => p.X >= -m && p.X <= W + m && p.Y >= -m && p.Y <= H + m;
 
         var dark = new Color4(0f, 0f, 0f, 0.6f);
@@ -193,39 +199,44 @@ public sealed class OverlayRenderer : IDisposable
                 }
             }
             float spacingMul = MathF.Max(1.5f, ctx.AtlasRouteArrowSpacing);
-            const float chevron = 7f;
+            float chevron = large ? 6.5f * scale : 7f;
             float spacing = chevron * spacingMul;
+            float opacity = large ? 0.95f : 0.65f;
+            var underlay = new Color4(0f, 0f, 0f, large ? 0.73f : 0.4f);
             for (var ri = 0; ri < autos.Count; ri++)
             {
                 var ar = autos[ri];
                 if (ar.Points is not { Count: >= 2 } rp) continue;
-                // Softer + thinner than the manual F10 route: auto-routes are ambient guides to every tracked
-                // tile, so they shouldn't dominate the screen as a thick web. Lower alpha + lighter underlay.
-                var col = string.IsNullOrEmpty(ar.Color) ? new Color4(0.235f, 0.86f, 1f, 0.65f) : ParseColor(ar.Color, 0.65f);
+                // Keep auto-routes thinner than the manual F10 route, even with the high-res outline.
+                var col = string.IsNullOrEmpty(ar.Color) ? new Color4(0.235f, 0.86f, 1f, opacity) : ParseColor(ar.Color, opacity);
                 var pts = new NumVec2[rp.Count];
                 for (var i = 0; i < rp.Count; i++) pts[i] = Proj(rp[i]);
                 for (var i = 1; i < pts.Length; i++)
                 {
                     var a = pts[i - 1]; var b = pts[i];
                     if (!On(a, 64f) && !On(b, 64f)) continue;   // fully off-screen segment → skip (relPos is noise)
-                    _bStyle!.Color = new Color4(0f, 0f, 0f, 0.4f); rt.DrawLine(a, b, _bStyle, 3f);
-                    _bStyle.Color = col; rt.DrawLine(a, b, _bStyle, 1.75f);
-                    if (!On(a, 0f) || !On(b, 0f)) continue;     // chevron direction only trustworthy fully on-screen
-                    var key = AtlasEdgeKey(rp[i - 1], rp[i]);
-                    float phase = 0.5f;
-                    if (edgeRoutes.TryGetValue(key, out var sh) && sh.Count > 0)
+                    var shared = edgeRoutes[AtlasEdgeKey(rp[i - 1], rp[i])];
+                    // A thicker shared stroke would paint over earlier routes' chevrons.
+                    if (!large || shared[0] == ri)
                     {
-                        var local = sh.IndexOf(ri); if (local < 0) local = 0;
-                        phase = (local + 0.5f) / sh.Count;
+                        _bStyle!.Color = underlay; rt.DrawLine(a, b, _bStyle, large ? 4.2f * scale : 3f);
+                        _bStyle.Color = col; rt.DrawLine(a, b, _bStyle, large ? 1.9f * scale : 1.75f);
                     }
-                    var carry = spacing * phase;   // reset per segment so the phase is honoured on every edge
-                    DrawAtlasChevrons(rt, a, b, col, chevron, spacing, ref carry);
+                    if (!On(a, 0f) || !On(b, 0f)) continue;     // chevron direction only trustworthy fully on-screen
+                    float phase = (shared.IndexOf(ri) + 0.5f) / shared.Count;
+                    float period = large ? MathF.Max(spacing, shared.Count * chevron * 1.5f) : spacing;
+                    DrawAtlasChevrons(rt, a, b, col, chevron, period, phase, scale);
                 }
                 // Hop-count chip at the target end (only when the target is on-screen).
                 var tgt = pts[^1];
                 if (On(tgt, 0f))
                 {
                     string ht = ar.Hops.ToString();
+                    if (large)
+                    {
+                        DrawAtlasLabel(rt, ht, tgt.X, tgt.Y, W, H, 0, tgt.Y < 40f * scale ? 1 : -1);
+                        continue;
+                    }
                     rt.FillRectangle(new Vortice.RawRectF(tgt.X - 11f, tgt.Y - 26f, tgt.X + 11f, tgt.Y - 10f), _bPanel!);
                     rt.DrawText(ht, _tf!, new Rect(tgt.X - 9f, tgt.Y - 26f, tgt.X + 11f, tgt.Y - 10f), _bText!, DrawTextOptions.Clip);
                 }
@@ -237,24 +248,25 @@ public sealed class OverlayRenderer : IDisposable
             // Graph polyline: dark underlay then bright line (cheap outline for contrast over the atlas), hop dots.
             var pts = new NumVec2[route.Count];
             for (var i = 0; i < route.Count; i++) pts[i] = Proj(route[i]);
-            float mspacing = 9f * MathF.Max(1.5f, ctx.AtlasRouteArrowSpacing);
+            float arrow = large ? 7.5f * scale : 9f;
+            float mspacing = arrow * MathF.Max(1.5f, ctx.AtlasRouteArrowSpacing);
             for (var i = 1; i < pts.Length; i++)
             {
                 var a = pts[i - 1]; var b = pts[i];
                 if (!On(a, 64f) && !On(b, 64f)) continue;   // fully off-screen segment → skip (relPos is noise)
-                _bStyle!.Color = dark; rt.DrawLine(a, b, _bStyle, 7f);
-                _bStyle.Color = bright; rt.DrawLine(a, b, _bStyle, 3.5f);
+                _bStyle!.Color = dark; rt.DrawLine(a, b, _bStyle, large ? 5.4f * scale : 7f);
+                _bStyle.Color = bright; rt.DrawLine(a, b, _bStyle, large ? 2.7f * scale : 3.5f);
                 if (!On(a, 0f) || !On(b, 0f)) continue;     // chevrons + hop dots only when fully on-screen
-                if (i < pts.Length - 1) rt.DrawEllipse(new Ellipse(b, 4f, 4f), _bStyle, 2f);
-                var carry = mspacing * 0.5f; DrawAtlasChevrons(rt, a, b, dark, 9f, mspacing, ref carry);
+                if (i < pts.Length - 1) rt.DrawEllipse(new Ellipse(b, 4f * scale, 4f * scale), _bStyle, 2f * scale);
+                DrawAtlasChevrons(rt, a, b, large ? bright : dark, arrow, mspacing, 0.5f, scale);
             }
         }
         else if (start is { } sa && end is { } eb)
         {
             // No graph path between the two — draw a direct dashed-ish straight line so the link is still shown.
             var a = Proj(sa); var b = Proj(eb);
-            _bStyle!.Color = dark; rt.DrawLine(a, b, _bStyle, 6f);
-            _bStyle.Color = gold; rt.DrawLine(a, b, _bStyle, 2.5f);
+            _bStyle!.Color = dark; rt.DrawLine(a, b, _bStyle, 6f * scale);
+            _bStyle.Color = gold; rt.DrawLine(a, b, _bStyle, 2.5f * scale);
         }
 
         // START (green disc) + END (gold ring) markers — drawn whenever set, even before a path exists.
@@ -346,6 +358,11 @@ public sealed class OverlayRenderer : IDisposable
             var label = n.Label ?? (ctx.AtlasDrawAll && n.IconType > 0 ? n.IconType.ToString() : null);
             if (label != null)
             {
+                if (AtlasDrawScale(H) > 1f)
+                {
+                    DrawAtlasLabel(rt, label, sx, sy, W, H, 1, 0);
+                    continue;
+                }
                 // Backing chip behind the label (improvement 2) so map names stay readable over the busy
                 // atlas art. Width is estimated from the label length (Direct2D layout measuring is heavier
                 // than it's worth here); the chip sits just right of the ring.
@@ -385,11 +402,9 @@ public sealed class OverlayRenderer : IDisposable
         }
     }
 
-    /// <summary>Lay stroked arrowhead chevrons (a row of "&gt;" pointing a→b) at <paramref name="spacing"/>
-    /// intervals along the segment (#4). <paramref name="carry"/> holds the leftover distance into the next
-    /// segment so spacing stays even across a multi-segment route. Ported from the GameHelper2 Atlas plugin's
-    /// DrawChevrons (filled triangles → stroked chevrons here, cheaper in Direct2D and reads the same).</summary>
-    private void DrawAtlasChevrons(ID2D1RenderTarget rt, NumVec2 a, NumVec2 b, Color4 color, float size, float spacing, ref float carry)
+    // Stroked version of GameHelper2 Atlas's DrawChevrons. Each route sharing a segment
+    // has a distinct phase within the arrow spacing.
+    private void DrawAtlasChevrons(ID2D1RenderTarget rt, NumVec2 a, NumVec2 b, Color4 color, float size, float spacing, float phase, float scale)
     {
         var d = b - a;
         float len = d.Length();
@@ -397,18 +412,27 @@ public sealed class OverlayRenderer : IDisposable
         var dir = d / len;
         var perp = new NumVec2(-dir.Y, dir.X);
         float half = size * 0.5f;
-        _bStyle!.Color = color;
-        float t = carry;
-        while (t < len)
+        // Fit a whole number of intervals so larger arrows still appear on short segments.
+        if (scale > 1f)
         {
-            var p = a + dir * t;
+            if (len < size) return;
+            spacing = len / MathF.Max(1f, MathF.Round(len / spacing));
+        }
+        for (float t = spacing * phase; t < len; t += spacing)
+        {
+            var p = a + dir * (scale > 1f ? Math.Clamp(t, half, len - half) : t);
             var tip = p + dir * half;
             var baseMid = p - dir * half;
-            rt.DrawLine(tip, baseMid + perp * half, _bStyle, 1.5f);
-            rt.DrawLine(tip, baseMid - perp * half, _bStyle, 1.5f);
-            t += spacing;
+            if (scale > 1f)
+            {
+                _bStyle!.Color = new Color4(0f, 0f, 0f, 0.72f);
+                rt.DrawLine(tip, baseMid + perp * half, _bStyle, 3f * scale);
+                rt.DrawLine(tip, baseMid - perp * half, _bStyle, 3f * scale);
+            }
+            _bStyle!.Color = color;
+            rt.DrawLine(tip, baseMid + perp * half, _bStyle, 1.5f * scale);
+            rt.DrawLine(tip, baseMid - perp * half, _bStyle, 1.5f * scale);
         }
-        carry = t - len;
     }
 
     /// <summary>Direction-independent key for a route edge (canvas-space endpoints rounded to int), so a
@@ -441,6 +465,32 @@ public sealed class OverlayRenderer : IDisposable
     };
     private static Color4 BiomeColor(int b) => (b >= 0 && b < BiomeColors.Length) ? BiomeColors[b] : new Color4(0.6f, 0.6f, 0.6f, 1f);
 
+    // High-resolution Atlas labels use their own font. Measure the chip before placing it at an edge.
+    private void DrawAtlasLabel(ID2D1RenderTarget rt, string text, float x, float y, float W, float H, int side, int vertical)
+    {
+        if (W < 48f || string.IsNullOrEmpty(text)) return;
+        float size = MathF.Round(13f * AtlasDrawScale(H));
+        if (_atlasFont == null || _atlasFont.FontSize != size)
+        {
+            _atlasFont?.Dispose();
+            _atlasFont = _window.DWriteFactory.CreateTextFormat("Consolas", null, FontWeight.Bold, FontStyle.Normal, FontStretch.Normal, size, "en-us");
+            _atlasFont.WordWrapping = WordWrapping.NoWrap;
+        }
+        float pad = MathF.Round(size * 0.3f);
+        using var layout = _window.DWriteFactory.CreateTextLayout(text, _atlasFont, W - 8f - 2f * pad, H);
+        var metrics = layout.Metrics;
+        float width = MathF.Min(W - 8f, MathF.Ceiling(metrics.Width) + 2f * pad);
+        float height = MathF.Ceiling(metrics.Height) + 6f;
+        // Keep hop counts clear of the name even when the name is clamped to the top/bottom edge.
+        float gap = MathF.Max(18f, height / 2 + 3f);
+        if (vertical != 0) y = Math.Clamp(y, 4f + height / 2, H - 4f - height / 2);
+        if (side > 0 && x + gap + width > W - 4f) side = -1;
+        float left = MathF.Round(Math.Clamp(x - width / 2 + side * (width / 2 + gap), 4f, W - width - 4f));
+        float top = MathF.Round(Math.Clamp(y - height / 2 + vertical * (height / 2 + gap), 4f, H - height - 4f));
+        rt.FillRectangle(new Vortice.RawRectF(left, top, left + width, top + height), _bPanel!);
+        rt.DrawTextLayout(new NumVec2(left + pad, top + 3f), layout, _bText!, DrawTextOptions.Clip);
+    }
+
     /// <summary>Draw an edge arrow pointing from screen-centre toward an OFF-SCREEN atlas map (sx,sy), so
     /// you can pan toward high-value maps you can't zoom out far enough to see. Clamped to a screen-edge
     /// inset, coloured by the rule, labelled with the map/content.</summary>
@@ -464,6 +514,11 @@ public sealed class OverlayRenderer : IDisposable
         rt.DrawLine(bl, br, _bStyle, 4f);              // close the arrowhead triangle
         if (label != null)
         {
+            if (AtlasDrawScale(H) > 1f)
+            {
+                DrawAtlasLabel(rt, label, ex, ey, W, H, tX <= tY ? -Math.Sign(ux) : 0, tX <= tY ? 0 : -Math.Sign(uy));
+                return;
+            }
             // Pull the label fully on-screen (inset from the arrow toward centre) and back it with a chip so
             // it stays readable over the map art and doesn't clip off the edge like the bare text did.
             float lw = label.Length * 7.0f + 8f;
@@ -1593,6 +1648,7 @@ public sealed class OverlayRenderer : IDisposable
         foreach (var geo in _geoCache.Values.Where(g => g is not null).Distinct()) geo!.Dispose();
         _geoCache.Clear();
         _tf?.Dispose();
+        _atlasFont?.Dispose();
         _terrain?.Dispose();
         _atlasIcons?.Dispose();
     }
