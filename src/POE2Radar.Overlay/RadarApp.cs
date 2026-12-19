@@ -138,6 +138,8 @@ public sealed class RadarApp : IDisposable
     private readonly Pricing.PriceCheckHistory _priceChecks;     // rare prices learned from EE2 checks (world thread)
     private volatile HoverPriceRender? _hoverPrice;               // null = nothing priced under the cursor
     private DateTime _nextHoverScanUtc = DateTime.MinValue;
+    // Stash value: fixed-price items of the stash tabs the game holds in memory (dashboard).
+    private readonly Pricing.StashValuer _stash = new(Config.RadarSettings.ConfigDirectory);
     private const int HoverScanThrottleMs = 120;                 // ~8×/s (pruned visible-tree walk)
     private HoverPriceLabel? _hoverFrame;                        // render-thread scratch (this frame's bar, if any)
 
@@ -649,7 +651,11 @@ public sealed class RadarApp : IDisposable
         Console.WriteLine($"Hidden entities: {_hidden.Count} pattern(s); display rules: {_displayRules.Count}; known mods: {_modCatalog.Count}");
         _api = new ApiServer(() => _state, _settings, GetNavSelection, ToggleNavTarget, ClearNavSelection,
                              _hidden, _displayRules, _landmarkStore, CurrentTilePaths, () => _modCatalog.All, PricesJson, AtlasJson, SetAtlasSelection,
-                             SetAtlasHighlight, VersionJson, _settings.ApiPort, _buildGuides, LearnedPricesJson);
+                             SetAtlasHighlight, VersionJson, _settings.ApiPort, _buildGuides, LearnedPricesJson,
+                             () => _stash.Summary(_priceBook, g => UiText.T(StashGroupLabel(CategoryGroup(g)))), StashAction,
+                             days => _stash.History(days,
+                                 n => _priceBook.TryByName(n) is { } p ? UiText.T(StashGroupLabel(CategoryGroup(p.Category))) : null,
+                                 n => _priceBook.TryByName(n) is { } p ? GameLocale.ItemName(p.Name) : n));
         try { _api.Start(); Console.WriteLine($"API on http://localhost:{_settings.ApiPort} (dashboard at /)"); }
         catch (Exception ex) { Console.Error.WriteLine($"API server disabled: {ex.Message}"); }
         Console.WriteLine("Hotkeys: F6=add nearest path target  F7=clear path targets  "
@@ -680,6 +686,20 @@ public sealed class RadarApp : IDisposable
         exPerChaos = _priceBook.ExPerChaos,
         lastFetchUtc = _priceBook.LastFetchUtc,
         status = _priceBook.Status,
+    };
+
+    private void StashAction(string action)
+    {
+        if (action == "clear") _stash.Clear();
+    }
+
+    /// <summary>Dashboard label for a ground-item group key (English; UiText translates it).</summary>
+    private static string StashGroupLabel(string group) => group switch
+    {
+        "Currency" => "Currency", "Runes" => "Runes", "SoulCores" => "Soul Cores", "Essences" => "Essences",
+        "Fragments" => "Fragments", "UncutGems" => "Uncut Gems", "Delirium" => "Delirium", "Breach" => "Breach",
+        "Ritual" => "Omens", "Abyss" => "Abyss", "Expedition" => "Expedition", "Verisium" => "Verisium",
+        "Idols" => "Idols", "Gems" => "Lineage Gems", _ => "Other",
     };
 
     /// <summary>API (/api/learned): the most valuable mod combinations found in the user's own price checks.</summary>
@@ -1063,6 +1083,19 @@ public sealed class RadarApp : IDisposable
                         h.BoxX, h.BoxY, h.BoxW, h.BoxH, head, hits, worth));
                     return;
                 }
+            }
+        }
+
+        // White base worth something at its item level (community sheet; poe.ninja doesn't price bases).
+        if (h.Rarity == Poe2Live.Rarity.Normal && rares.ValuableBases)
+        {
+            var ilvl = _live.ReadItemAffixesOf(h.Item).ItemLevel;
+            if (Pricing.BaseValueTable.Chaos(h.Name, ilvl) is { } hc)
+            {
+                _hoverPrice = new HoverPriceRender(new HoverPriceSpec(h.BoxX, h.BoxY, h.BoxW, h.BoxH,
+                    BaseValueText(hc, ilvl), string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                        UiText.T("price sheet {0}"), Pricing.BaseValueTable.AsOf), hc >= 15));
+                return;
             }
         }
 
@@ -1627,6 +1660,12 @@ public sealed class RadarApp : IDisposable
         // Hover price — the item under the cursor in an item UI (inventory/stash/vendor), priced + published
         // as a spec the render thread anchors beside the game tooltip (its rect re-read live).
         UpdateHoverPrice(inGameState);
+        if (_stash.Due())
+        {
+            var stashInvs = _live.ReadStashInventories(areaInstance);
+            _stash.Observe(stashInvs, _live.ReadStashTabView(inGameState, stashInvs.Select(i => i.Ptr).ToHashSet()));
+            _stash.Persist(_priceBook);
+        }
         if (_settings.GroundItems.Rares.LearnPrices)
         {
             _priceChecks.TtlDays = _settings.GroundItems.Rares.PriceTtlDays;
@@ -1857,6 +1896,16 @@ public sealed class RadarApp : IDisposable
                 }
                 continue;
             }
+            // White bases at a high item level: poe.ninja has no price for them, a community sheet does.
+            if (e.Rarity == Poe2Live.Rarity.Normal && cfg.Rares.ValuableBases
+                && Pricing.BaseValueTable.Chaos(e.ItemName, e.ItemLevel) is { } baseChaos
+                && _live.TryBarComponents(e.Address, out var whiteRender, out _))
+            {
+                labels.Add(new ItemLabelSpec(whiteRender, BaseValueText(baseChaos, e.ItemLevel),
+                    e.ItemName is { Length: > 0 } wn ? GameLocale.ItemName(wn) : "",
+                    Highlight: baseChaos >= 15, ShowName: true, e.ItemName ?? ""));
+                continue;
+            }
             if (enabled is null || !_priceBook.IsLoaded) continue;
             // Needs at least an art (uniques) or a rendered name (everything else) to resolve.
             if (e.ItemArt is not { Length: > 0 } && e.ItemName is not { Length: > 0 }) continue;
@@ -1889,6 +1938,11 @@ public sealed class RadarApp : IDisposable
         }
         return labels;
     }
+
+    /// <summary>"ilvl 84 · 20 c": a white base's sheet price, in the usual units.</summary>
+    private string BaseValueText(double chaos, int itemLevel) =>
+        string.Format(System.Globalization.CultureInfo.InvariantCulture, UiText.T("ilvl {0} base {1}"), itemLevel,
+            _priceBook.ExPerChaos > 1 ? _priceBook.Format(chaos * _priceBook.ExPerChaos) : $"{chaos:0} c");
 
     /// <summary>Map a PriceBook category (the poe.ninja overview TYPE string — "Currency", "UniqueWeapons",
     /// "SoulCores", …) to the user-facing ground-item GROUP key (<see cref="GroundItemSettings.Categories"/>).

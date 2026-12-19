@@ -274,11 +274,21 @@ public sealed class PriceBook
         catch { }
     }
 
-    /// <summary>Convert an Exalted value to a short display string in the largest sensible unit.</summary>
-    public string Format(double ex)
+    /// <summary>Convert an Exalted value to a short display string: Divine from one Divine up, Chaos below
+    /// (Exalted are too cheap to count in). Exalted only until the market rates are known.</summary>
+    public string Format(double ex) => Format(ex, ExPerDivine, ExPerChaos);
+
+    public static string Format(double ex, double exPerDivine, double exPerChaos)
     {
-        if (ExPerDivine > 1 && ex >= ExPerDivine) return $"{ex / ExPerDivine:0.##} div";
-        return $"{ex:0.##} ex";
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        if (exPerDivine > 1 && ex >= exPerDivine) return (ex / exPerDivine).ToString("0.##", inv) + " div";
+        if (exPerChaos > 1)
+        {
+            var c = ex / exPerChaos;
+            // under a hundredth of a Chaos the Exalted figure still says something
+            if (c >= 0.005) return c.ToString(c >= 10 ? "0" : c >= 1 ? "0.#" : "0.##", inv) + " c";
+        }
+        return ex.ToString("0.##", inv) + " ex";
     }
 
     // ── fetch ────────────────────────────────────────────────────────────────
