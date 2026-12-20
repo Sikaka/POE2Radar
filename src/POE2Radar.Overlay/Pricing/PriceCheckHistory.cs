@@ -67,8 +67,9 @@ public sealed class PriceCheckHistory
     public enum Level { Low, Medium, High }
 
     /// <summary>A mod combination and what items of one slot that have it were worth. <see cref="Band"/>: 1 = every
-    /// listed mod T1–T2, 2 = T1–T4.</summary>
-    public sealed record Combo(string Slot, string[] Mods, int Band, double Ex, double Low, double High, int Count, double Confidence);
+    /// listed mod T1–T2, 2 = T1–T4. <see cref="Ex"/> = median of those items (inside Low–High); <see cref="Rank"/> =
+    /// that median pulled towards the slot's usual price when the items are few, used only to order the list.</summary>
+    public sealed record Combo(string Slot, string[] Mods, int Band, double Ex, double Low, double High, int Count, double Confidence, double Rank);
 
     /// <summary>One checked item, reduced to what prices depend on: mod types and tiers, not the exact rolls.</summary>
     private sealed record Item(string Base, string Slot, bool Tiered, List<RareItemScorer.ValuedMod> Mods, double Ex, double Weight, DateTime Utc, bool Sample = false);
@@ -617,7 +618,7 @@ public sealed class PriceCheckHistory
         foreach (var slot in items.Where(x => x.Tiered && !x.Sample).GroupBy(x => x.Slot))
         {
             var kept = new List<Combo>();
-            foreach (var c in AllCombos(slot.ToList(), null).OrderByDescending(c => c.Ex * c.Confidence).ThenBy(c => c.Mods.Length))
+            foreach (var c in AllCombos(slot.ToList(), null).OrderByDescending(c => c.Rank * c.Confidence).ThenBy(c => c.Mods.Length))
             {
                 // The same items described with more or fewer mods is the same finding.
                 if (kept.Any(k => k.Mods.All(c.Mods.Contains) || c.Mods.All(k.Mods.Contains))) continue;
@@ -638,7 +639,7 @@ public sealed class PriceCheckHistory
         return r;
     }
 
-    /// <summary>Every pair and triple of mods that ≥3 of one slot's items share, priced. Few items are pulled towards
+    /// <summary>Every pair and triple of mods that ≥3 of one slot's items share, priced. For ordering, few items are pulled towards
     /// the slot's usual price, so a lone lucky sale doesn't top the list. <paramref name="within"/> limits it to
     /// combinations that item has.</summary>
     private static List<Combo> AllCombos(List<Item> items, Dictionary<string, int>? within)
@@ -671,8 +672,8 @@ public sealed class PriceCheckHistory
         {
             var e = Summarize(f.Value, Basis.Combo, 2);
             var w = f.Value.Sum(x => x.Item2);
-            var ex = Math.Exp((w * Math.Log(Math.Max(0.1, e.Ex)) + Math.Log(usual)) / (w + 1));
-            return new Combo(items[0].Slot[(items[0].Slot.LastIndexOf('/') + 1)..], f.Key.Mods.Split('\n'), f.Key.Band, ex, e.Low, e.High, e.Count, e.Confidence);
+            var rank = Math.Exp((w * Math.Log(Math.Max(0.1, e.Ex)) + Math.Log(usual)) / (w + 1));
+            return new Combo(items[0].Slot[(items[0].Slot.LastIndexOf('/') + 1)..], f.Key.Mods.Split('\n'), f.Key.Band, e.Ex, e.Low, e.High, e.Count, e.Confidence, rank);
         }).ToList();
     }
 

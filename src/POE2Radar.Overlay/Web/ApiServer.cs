@@ -55,6 +55,9 @@ public sealed class ApiServer : IDisposable
     private readonly Func<IReadOnlyList<string>> _knownMods;
     // PriceBook status provider ({league, count, status, exPerDivine, exPerChaos}) for the dashboard.
     private readonly Func<object>? _prices;
+    private readonly Func<object>? _stash;
+    private readonly Action<string>? _stashAction;
+    private readonly Func<double, object>? _stashHistory;
     // Popular-build guides behind the rare verdicts: status + user-requested update.
     private readonly Pricing.BuildGuides? _buildGuides;
     // Mod combinations learned from the user's price checks, for the dashboard.
@@ -92,14 +95,17 @@ public sealed class ApiServer : IDisposable
         int port = 7777,
         Pricing.BuildGuides? buildGuides = null,
         Func<object>? learnedProvider = null,
-        Func<object>? stashProvider = null)
+        Func<object>? stashProvider = null,
+        Action<string>? stashAction = null,
+        Func<double, object>? stashHistory = null,
+        Func<object>? stashPanelProvider = null)
     {
         _state = state;
         _atlas = atlasProvider;
         _atlasSelect = atlasSelect;
         _atlasHighlight = atlasHighlight;
         _version = versionProvider;
-        _stashValue = stashProvider;
+        _stashValue = stashPanelProvider;
         _settings = settings;
         _navGet = navGet;
         _navToggle = navToggle;
@@ -112,6 +118,9 @@ public sealed class ApiServer : IDisposable
         _prices = pricesProvider;
         _buildGuides = buildGuides;
         _learned = learnedProvider;
+        _stash = stashProvider;
+        _stashAction = stashAction;
+        _stashHistory = stashHistory;
         _listener.Prefixes.Add($"http://localhost:{port}/");
     }
 
@@ -387,6 +396,30 @@ public sealed class ApiServer : IDisposable
                 }
                 Write(ctx, 200, JsonSerializer.Serialize(_buildGuides.Status(), Json));
                 break;
+
+            case "/api/stash":
+            {
+                // Stash value of fixed-price items. POST ?action=clear forgets what was collected.
+                if (_stash == null) { Write(ctx, 404, JsonSerializer.Serialize(new { error = "unavailable" }, Json)); break; }
+                if (ctx.Request.HttpMethod == "POST")
+                {
+                    if (!IsLoopbackHost(ctx.Request)) { Write(ctx, 403, JsonSerializer.Serialize(new { error = "forbidden host" }, Json)); break; }
+                    var action = ctx.Request.QueryString["action"] ?? "";
+                    if (action == "clear") _stashAction?.Invoke(action);
+                }
+                Write(ctx, 200, JsonSerializer.Serialize(_stash(), Json));
+                break;
+            }
+
+            case "/api/stash/history":
+            {
+                // Stash value over time + what changed in the range. ?days=1|7|30 (0 or absent = all).
+                if (_stashHistory == null) { Write(ctx, 404, JsonSerializer.Serialize(new { error = "unavailable" }, Json)); break; }
+                var days = double.TryParse(ctx.Request.QueryString["days"], System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out var d) ? d : 0;
+                Write(ctx, 200, JsonSerializer.Serialize(_stashHistory(days), Json));
+                break;
+            }
 
             case "/api/learned":
                 Write(ctx, 200, JsonSerializer.Serialize(_learned?.Invoke() ?? new { items = 0, slots = Array.Empty<object>() }, Json));

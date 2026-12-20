@@ -573,6 +573,8 @@ public sealed partial class Poe2Live
                 (rarity, itemArt, itemIdentified, itemName) = ReadItemIdentity(entity);
                 if (rarity is Rarity.Magic or Rarity.Rare)
                     (itemBase, itemMods, itemLevel) = ReadItemAffixes(entity);
+                else if (rarity == Rarity.Normal)
+                    itemLevel = ReadItemAffixes(entity).ItemLevel;   // a white base's worth depends on it
             }
 
             var (poi, iconComplete) = ReadIcon(entity);
@@ -2060,6 +2062,10 @@ public sealed partial class Poe2Live
         GameLocale.UiTextPatterns("{0} Rituals Remaining")
             .Concat(GameLocale.UiTextPatterns("Offer Tribute to the King"))
             .Append(new System.Text.RegularExpressions.Regex("tribute to the king", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+            // 1.0: the shop opens only after the last altar, and then the "Rituals Remaining" line is empty. Its
+            // title and the tribute balance ("4,369 貢禮" / "4,369 Tribute") are still there.
+            .Append(new System.Text.RegularExpressions.Regex(@"^\s*(恩賜之物|Favou?rs)\s*$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+            .Append(new System.Text.RegularExpressions.Regex(@"^\s*\d[\d,.]*\s*(貢禮|Tribute)\s*$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
             .ToArray();
 
     private static bool ContainsAny(string text, System.Text.RegularExpressions.Regex[] patterns)
