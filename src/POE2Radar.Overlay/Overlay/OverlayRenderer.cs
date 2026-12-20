@@ -158,6 +158,8 @@ public sealed class OverlayRenderer : IDisposable
                 DrawRuneforge(rt, ctx);
                 DrawRitualRewards(rt, ctx);            // value chips on the ritual tribute-shop tiles (screen-space)
                 DrawLootTags(rt, ctx);                 // value chips on the game's own loot tags (screen-space)
+                DrawItemHighlights(rt, ctx);
+                DrawStashValuation(rt, ctx);
                 DrawHoverPrice(rt, ctx);               // price chip beside the hovered item's tooltip (screen-space)
                 DrawMonolithPanel(rt, ctx);            // nearby-monolith reward list (screen-space)
                 DrawCurrencyExchange(rt, ctx);         // currency-exchange order-book depth panel (top-right, screen-space)
@@ -697,6 +699,72 @@ public sealed class OverlayRenderer : IDisposable
     private static readonly Color4 ColItemHi   = new(1.00f, 0.80f, 0.20f, 1.0f);  // gold — rare-gear highlight name + border
     private static readonly Color4 ColItemText = new(0.92f, 0.92f, 0.92f, 1.0f);  // off-white — rare-gear default label
 
+    private void DrawStashValuation(ID2D1RenderTarget rt, RenderContext ctx)
+    {
+        if (ctx.StashValueConfig is not { Enabled: true } cfg || ctx.StashValue is not { } values) return;
+        if (cfg.ShowSlotLabels)
+        {
+            foreach (var slot in values.Labels)
+            {
+                var w = MathF.Max(slot.W, slot.Text.Length * 7f + 4f);
+                var x = Math.Clamp(slot.X + (slot.W - w) / 2f, 0f, MathF.Max(0, ctx.WindowWidth - w));
+                var y = Math.Max(0, slot.Y + slot.H - 15f);
+                rt.FillRectangle(new Vortice.RawRectF(x, y, x + w, y + 15f), _bPanel!);
+                var brush = TierBrush(slot.Tier, slot.Highlight);
+                var bw = TierBorderWidth(slot.Tier, slot.Highlight);
+                if (bw > 0f) rt.DrawRectangle(new Vortice.RawRectF(slot.X, slot.Y, slot.X + slot.W, slot.Y + slot.H), brush, bw);
+                rt.DrawText(slot.Text, _tf!, new Rect(x + 2f, y, w - 4f, 15f), brush, DrawTextOptions.Clip);
+            }
+        }
+        if (!cfg.ShowPanel) return;
+        var nextY = 40f;
+        foreach (var p in values.Panels)
+        {
+            var inventory = p.Panel == POE2Radar.Core.Game.UiItemPanelKind.Inventory;
+            var collapsed = inventory ? cfg.InventoryPanelCollapsed : cfg.PanelCollapsed;
+            var w = MathF.Min(260f, MathF.Max(20f, ctx.WindowWidth - 8f));
+            var h = collapsed ? 24f : 44f + p.Top.Count * 16f;
+            var x = inventory ? Math.Min(p.AnchorX - w, ctx.WindowWidth * .5f - w / 2f) :
+                MathF.Max(p.AnchorX, ctx.WindowWidth * .5f - w / 2f);
+            x = Math.Clamp(x, 4f, Math.Max(4f, ctx.WindowWidth - w - 4f));
+            var y = Math.Clamp(Math.Max(nextY, p.AnchorY), 4f, Math.Max(4f, ctx.WindowHeight - h - 4f));
+            nextY = y + h + 6f;
+            rt.FillRectangle(new Vortice.RawRectF(x, y, x + w, y + h), _bPanel!);
+            _bStyle!.Color = ColItemHi;
+            var title = $"{(collapsed ? ">" : "v")} {(inventory ? "Inventory" : "Stash tab")}  {p.Total}{(p.Complete ? "" : " (partial)")}";
+            rt.DrawText(title, _tf!, new Rect(x + 5f, y + 4f, w - 10f, 17f), _bStyle, DrawTextOptions.Clip);
+            _legendRowRects.Add((new Vortice.RawRectF(x, y, x + w, y + 24f), inventory ? "inventory-value-collapse" : "stash-collapse"));
+            if (collapsed) continue;
+            var detail = $"{p.Priced}/{p.Items} priced" + (p.Complete ? "" : " (partial scan)") + (p.LowConfidence > 0 ? " ?" : "");
+            rt.DrawText(detail, _tf!, new Rect(x + 5f, y + 25f, w - 10f, 16f), _bText!, DrawTextOptions.Clip);
+            var rowY = y + 43f;
+            foreach (var row in p.Top)
+            {
+                _bStyle.Color = row.Exalted >= cfg.HighlightMinEx && !row.LowConfidence ? ColItemHi : ColItemText;
+                rt.DrawText(row.Value, _tf!, new Rect(x + 5f, rowY, 72f, 16f), _bStyle, DrawTextOptions.Clip);
+                if (w > 84f) rt.DrawText(row.Stack > 1 ? $"{row.Stack}x {row.Name}" : row.Name, _tf!, new Rect(x + 79f, rowY, w - 84f, 16f), _bText!, DrawTextOptions.Clip);
+                rowY += 16f;
+            }
+        }
+    }
+
+    private void DrawItemHighlights(ID2D1RenderTarget rt, RenderContext ctx)
+    {
+        if (ctx.ItemHighlights is not { Count: > 0 } highlights) return;
+        foreach (var slot in highlights)
+        {
+            var inner = new Vortice.RawRectF(slot.X + 1, slot.Y + 1, slot.X + slot.W - 1, slot.Y + slot.H - 1);
+            _bStyle!.Color = ParseColor(slot.Color, 1f);
+            rt.DrawRectangle(inner, _bStyle, 2f);
+            if (slot.Badge.Length == 0) continue;
+            var badgeW = Math.Min(slot.W - 4, slot.Badge.Length * 7f + 8);
+            if (badgeW < 10 || slot.H < 18) continue;
+            var box = new Vortice.RawRectF(slot.X + 2, slot.Y + 2, slot.X + 2 + badgeW, slot.Y + 18);
+            rt.FillRectangle(box, _bPanel!);
+            rt.DrawText(slot.Badge, _tf!, new Rect(box.Left + 2, box.Top, box.Right, box.Bottom), _bStyle, DrawTextOptions.Clip);
+        }
+    }
+
     private ID2D1SolidColorBrush TierBrush(PriceTier tier, bool highlight) => tier switch
     {
         PriceTier.Low     => _bTierLow!,
@@ -1229,16 +1297,20 @@ public sealed class OverlayRenderer : IDisposable
         {
             if (e.Category == Poe2Live.EntityCategory.Monster && !e.IsAlive) continue;
             if (ctx.HideJunk && JunkFilter.IsJunk(e.Metadata)) continue;
+            if (ctx.CampaignMarkers?.SuppressedDuplicates.Contains(e.Id) == true) continue;
 
             var rule = ctx.Resolve?.Invoke(e);
-            if (rule is null || rule.Hide) continue;
+            if (rule?.Hide == true) continue;
+            var objective = ctx.CampaignMarkers?.Labels.GetValueOrDefault(e.Id);
+            var fallback = ctx.Styles.Landmark;
+            if (rule == null && (objective == null || !fallback.Enabled)) continue;
 
             var p = Project(new NumVec2(e.Grid.X, e.Grid.Y), player, center, scale);
-            _bStyle!.Color = ParseColor(rule.Color, rule.Opacity);
-            DrawIcon(rt, rule.Shape, p, rule.Size, _bStyle, filled: true);
-            if (!string.IsNullOrEmpty(rule.Label))
-                // Built-in default labels ("Waypoint", "Strongbox", …) translate; user-typed labels pass through.
-                rt.DrawText(UiText.T(rule.Label), _tf!, new Rect(p.X + 7, p.Y - 7, p.X + 240, p.Y + 9), _bStyle, DrawTextOptions.Clip);
+            _bStyle!.Color = ParseColor(rule?.Color ?? fallback.Color, rule?.Opacity ?? fallback.Opacity);
+            DrawIcon(rt, rule?.Shape ?? fallback.Shape, p, rule?.Size ?? fallback.Size, _bStyle, filled: true);
+            var label = string.IsNullOrEmpty(rule?.Label) ? objective : UiText.T(rule.Label);
+            if (!string.IsNullOrEmpty(label))
+                rt.DrawText(label, _tf!, new Rect(p.X + 7, p.Y - 7, p.X + 240, p.Y + 9), _bStyle, DrawTextOptions.Clip);
         }
 
         // Static tile landmarks (boss arena, treasure, …). Each is styled by its matching "Tile"
@@ -1332,9 +1404,12 @@ public sealed class OverlayRenderer : IDisposable
         _legendRowRects.Clear();
 
         var expanded = ctx.NavMenuExpanded;
-        var rowCount = expanded ? ctx.Legend.Count : 0;
+        var controlsH = expanded && ctx.AutoRadar != null ? 2 * NavRowH : 0;
+        var maxRows = Math.Max(0, (int)((ctx.WindowHeight - 2 * NavMargin - NavHeaderH - controlsH - 2 * NavPad) / NavRowH));
+        var rowCount = expanded ? Math.Min(ctx.Legend.Count, maxRows) : 0;
+        var clipped = expanded && rowCount < ctx.Legend.Count;
         var panelW   = NavPanelW;
-        var panelH   = NavHeaderH + rowCount * NavRowH + NavPad * 2;
+        var panelH   = NavHeaderH + controlsH + rowCount * NavRowH + NavPad * 2;
 
         // Anchor at the chosen corner, then clamp so the whole panel (incl. dropdown) is on-screen.
         var corner   = ctx.NavMenuCorner;
@@ -1381,7 +1456,30 @@ public sealed class OverlayRenderer : IDisposable
         // Dropdown rows. For Bottom corners the chip is at the bottom, so rows fill from the panel top.
         var rowTop = isBottom ? top + NavPad : headerY + NavHeaderH;
         var y = rowTop;
-        foreach (var row in ctx.Legend)
+        if (ctx.AutoRadar is { } auto)
+        {
+            void DrawFilters((string Label, string Key, bool On)[] filters)
+            {
+                var x = left + NavPad;
+                foreach (var (label, key, on) in filters)
+                {
+                    var width = label.Length * 7.3f + 10f;
+                    var r = new Vortice.RawRectF(x, y + 1f, x + width, y + NavRowH - 1f);
+                    var brush = on ? _bPlayer! : _bOther!;
+                    rt.DrawRectangle(r, brush, 1f);
+                    rt.DrawText(label, _tf!, new Rect(r.Left + 4, y, r.Right, y + NavRowH), brush, DrawTextOptions.Clip);
+                    _legendRowRects.Add((r, "autoradar:" + key));
+                    x += width + 3f;
+                }
+                y += NavRowH;
+            }
+            DrawFilters([(auto.Enabled ? "Auto on" : "Auto off", "enabled", auto.Enabled), ("Exit", "transitions", auto.Transitions),
+                ("Boss", "bosses", auto.Bosses), ("WP", "waypoints", auto.Waypoints)]);
+            DrawFilters([("Check", "checkpoints", auto.Checkpoints), ("Rewards", "rewards", auto.Rewards), ("Mechanics", "mechanics", auto.Mechanics)]);
+        }
+        // Keep selected targets accessible even when a large campaign area produces more rows than fit.
+        var visible = clipped ? ctx.Legend.OrderByDescending(r => r.IsSelected).Take(Math.Max(0, rowCount - 1)) : ctx.Legend.AsEnumerable();
+        foreach (var row in visible)
         {
             var rowRect = new Vortice.RawRectF(left, y, left + panelW, y + NavRowH);
             _legendRowRects.Add((rowRect, "target:" + row.Target.Id)); // click → TogglePathTarget(id)
@@ -1408,6 +1506,8 @@ public sealed class OverlayRenderer : IDisposable
             rt.DrawText(text, _tf!, new Rect(left + NavPad + NavSwatch + 5f, y, left + panelW - 4f, y + NavRowH), textBrush, DrawTextOptions.Clip);
             y += NavRowH;
         }
+        if (clipped && rowCount > 0)
+            rt.DrawText("More targets in dashboard", _tf!, new Rect(left + NavPad, y, left + panelW - 4, y + NavRowH), _bOther!, DrawTextOptions.Clip);
     }
 
     private static Color4 WithAlpha(Color4 c, float a) => new(c.R, c.G, c.B, a);

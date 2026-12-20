@@ -4,7 +4,7 @@ public sealed partial class Poe2Live
 {
     public enum AffixKind { Implicit, Explicit, Enchant }
     public sealed record ItemAffix(AffixKind Kind, string Id, IReadOnlyList<int> Values);
-    public sealed record ItemInspection(int? ItemLevel, int? SocketCount, IReadOnlyList<ItemAffix> Affixes);
+    public sealed record ItemInspection(int? ItemLevel, int? SocketCount, IReadOnlyList<ItemAffix> Affixes, string Metadata = "");
 
     /// <summary>Read bounded item-component data on demand for a verified item entity.</summary>
     public ItemInspection? InspectItem(nint item, bool identified)
@@ -38,7 +38,7 @@ public sealed partial class Poe2Live
             ReadItemAffixes(mods + Poe2.ModsComponent.ExplicitMods, AffixKind.Explicit, affixes);
             ReadItemAffixes(mods + Poe2.ModsComponent.EnchantMods, AffixKind.Enchant, affixes);
         }
-        return new ItemInspection(itemLevel, socketCount, affixes);
+        return new ItemInspection(itemLevel, socketCount, affixes, ReadMetadata(item));
     }
 
     private void ReadItemAffixes(nint address, AffixKind kind, List<ItemAffix> result)

@@ -22,12 +22,13 @@ public sealed class BackgroundReplanner : IDisposable
     /// <summary>A replan request: plan a route for <paramref name="TargetId"/> from start to goal on a
     /// snapshotted (immutable) terrain grid.</summary>
     public readonly record struct Request(
-        string TargetId, Poe2Live.TerrainData Terrain, (int x, int y) Start, (int x, int y) Goal);
+        string TargetId, Poe2Live.TerrainData Terrain, (int x, int y) Start, (int x, int y) Goal,
+        bool AllowPartialFallback = false, long Token = 0);
 
     /// <summary>A finished route: the smoothed waypoints for <paramref name="TargetId"/> toward
     /// <paramref name="Goal"/>.</summary>
     public readonly record struct Result(
-        string TargetId, (float x, float y) Goal, IReadOnlyList<(int x, int y)> Waypoints);
+        string TargetId, (float x, float y) Goal, IReadOnlyList<(int x, int y)> Waypoints, long Token = 0);
 
     // Only the worker thread ever touches this planner → its A* buffers are never used concurrently.
     private readonly PathPlanner _planner = new();
@@ -64,7 +65,12 @@ public sealed class BackgroundReplanner : IDisposable
         }
         // Release once per "there is at least one item now"; the worker drains all pending per wake.
         if (wasEmpty) _signal.Release();
-        else _signal.Release(); // harmless extra permit; worker tolerates spurious wakes
+    }
+
+    /// <summary>Discard queued requests from the old area. In-flight results carry request tokens.</summary>
+    public void DiscardPending()
+    {
+        lock (_gate) _pending.Clear();
     }
 
     /// <summary>Worker → tick thread: drain all finished routes. Cheap; never blocks on A*.</summary>
@@ -98,8 +104,8 @@ public sealed class BackgroundReplanner : IDisposable
 
                 try
                 {
-                    var waypoints = _planner.Plan(req.Terrain, req.Start, req.Goal);
-                    _results.Enqueue(new Result(req.TargetId, (req.Goal.x, req.Goal.y), waypoints));
+                    var waypoints = _planner.Plan(req.Terrain, req.Start, req.Goal, allowPartialFallback: req.AllowPartialFallback);
+                    _results.Enqueue(new Result(req.TargetId, (req.Goal.x, req.Goal.y), waypoints, req.Token));
                 }
                 catch (Exception ex)
                 {
@@ -107,7 +113,7 @@ public sealed class BackgroundReplanner : IDisposable
                     // tracker clears its in-flight flag.
                     Console.Error.WriteLine($"Replan failed for {req.TargetId}: {ex.Message}");
                     _results.Enqueue(new Result(req.TargetId, (req.Goal.x, req.Goal.y),
-                        Array.Empty<(int, int)>()));
+                        Array.Empty<(int, int)>(), req.Token));
                 }
             }
         }

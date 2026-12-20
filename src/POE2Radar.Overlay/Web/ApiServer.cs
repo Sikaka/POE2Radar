@@ -68,6 +68,7 @@ public sealed class ApiServer : IDisposable
     private readonly Action<IReadOnlyList<(string tag, string color, bool track, bool nav, bool arrow)>>? _atlasHighlight;
     // Version/update info provider ({current, latest, updateAvailable, url}) for the dashboard banner.
     private readonly Func<object>? _version;
+    private readonly Func<object>? _stashValue;
     private volatile bool _running;
 
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
@@ -90,13 +91,15 @@ public sealed class ApiServer : IDisposable
         Func<object>? versionProvider = null,
         int port = 7777,
         Pricing.BuildGuides? buildGuides = null,
-        Func<object>? learnedProvider = null)
+        Func<object>? learnedProvider = null,
+        Func<object>? stashProvider = null)
     {
         _state = state;
         _atlas = atlasProvider;
         _atlasSelect = atlasSelect;
         _atlasHighlight = atlasHighlight;
         _version = versionProvider;
+        _stashValue = stashProvider;
         _settings = settings;
         _navGet = navGet;
         _navToggle = navToggle;
@@ -207,6 +210,10 @@ public sealed class ApiServer : IDisposable
                 Write(ctx, 200, JsonSerializer.Serialize(icons, Json));
                 break;
             }
+
+            case "/stash":
+                Write(ctx, 200, JsonSerializer.Serialize(_stashValue?.Invoke() ?? new { }, Json));
+                break;
 
             case "/landmarks":
             {
@@ -519,6 +526,11 @@ public sealed class ApiServer : IDisposable
         language = _settings.Language,
         showMonsters = _settings.ShowMonsters,
         showRoomLandmarks = _settings.ShowRoomLandmarks,
+        showCommunityLandmarks = _settings.ShowCommunityLandmarks,
+        autoRouteCommunityLandmarks = _settings.AutoRouteCommunityLandmarks,
+        allowPartialRoutes = _settings.AllowPartialRoutes,
+        cleanObjectiveMarkers = _settings.CleanObjectiveMarkers,
+        autoRadar = _settings.AutoRadar,
         battlefieldAdvisorEnabled = _settings.BattlefieldAdvisorEnabled,
         battlefieldReserveSiege = _settings.BattlefieldReserveSiege,
         showTerrain = _settings.ShowTerrain,
@@ -545,6 +557,8 @@ public sealed class ApiServer : IDisposable
         terrain = _settings.Terrain, // walkable-terrain bitmap colors/transparency
         groundItems = _settings.GroundItems, // ground-item value overlay (enabled / highlight threshold / league)
         hoverPrice = _settings.HoverPrice, // hover-tooltip price chip (enabled / highlight threshold)
+        itemHighlight = _settings.ItemHighlight,
+        stashValue = _settings.StashValue,
         monoliths = _settings.Monoliths, // runeshape-monolith (expedition) reward overlay + value gate
         currencyExchange = _settings.CurrencyExchange, // currency-exchange order-book depth panel (enabled / max rows)
         // Atlas declutter / content-icon / route-chevron options + colour groups (#3/#4/#5/#7).
@@ -583,6 +597,24 @@ public sealed class ApiServer : IDisposable
                 case "offY" when TryFloat(p.Value, out var f): _settings.OffY = f; applied.Add(p.Name); break;
                 case "showMonsters" when TryBool(p.Value, out var b): _settings.ShowMonsters = b; applied.Add(p.Name); break;
                 case "showRoomLandmarks" when TryBool(p.Value, out var b): _settings.ShowRoomLandmarks = b; applied.Add(p.Name); break;
+                case "showCommunityLandmarks" when TryBool(p.Value, out var b): _settings.ShowCommunityLandmarks = b; applied.Add(p.Name); break;
+                case "autoRouteCommunityLandmarks" when TryBool(p.Value, out var b): _settings.AutoRouteCommunityLandmarks = b; applied.Add(p.Name); break;
+                case "allowPartialRoutes" when TryBool(p.Value, out var b): _settings.AllowPartialRoutes = b; applied.Add(p.Name); break;
+                case "cleanObjectiveMarkers" when TryBool(p.Value, out var b): _settings.CleanObjectiveMarkers = b; applied.Add(p.Name); break;
+                case "autoRadar" when p.Value.ValueKind == JsonValueKind.Object:
+                    var filters = p.Value;
+                    _settings.EditAutoRadar(current => current with
+                    {
+                        Enabled = ReadAutoRadarBool(filters, "enabled", current.Enabled),
+                        Transitions = ReadAutoRadarBool(filters, "transitions", current.Transitions),
+                        Bosses = ReadAutoRadarBool(filters, "bosses", current.Bosses),
+                        Waypoints = ReadAutoRadarBool(filters, "waypoints", current.Waypoints),
+                        Checkpoints = ReadAutoRadarBool(filters, "checkpoints", current.Checkpoints),
+                        Rewards = ReadAutoRadarBool(filters, "rewards", current.Rewards),
+                        Mechanics = ReadAutoRadarBool(filters, "mechanics", current.Mechanics),
+                    });
+                    applied.Add(p.Name);
+                    break;
                 case "battlefieldAdvisorEnabled" when TryBool(p.Value, out var b): _settings.BattlefieldAdvisorEnabled = b; applied.Add(p.Name); break;
                 case "battlefieldReserveSiege" when TryBool(p.Value, out var b): _settings.BattlefieldReserveSiege = b; applied.Add(p.Name); break;
                 case "showTerrain" when TryBool(p.Value, out var b): _settings.ShowTerrain = b; applied.Add(p.Name); break;
@@ -623,6 +655,27 @@ public sealed class ApiServer : IDisposable
                     break;
                 case "hoverPrice" when p.Value.ValueKind == JsonValueKind.Object:
                     if (TryParseHoverPrice(p.Value, out var hp)) { _settings.HoverPrice = hp; applied.Add(p.Name); }
+                    break;
+                case "itemHighlight" when p.Value.ValueKind == JsonValueKind.Object:
+                    try
+                    {
+                        var highlights = p.Value.Deserialize<ItemHighlightSettings>(new JsonSerializerOptions(Json) { PropertyNameCaseInsensitive = true });
+                        if (highlights != null)
+                        {
+                            highlights.Sanitize();
+                            _settings.ItemHighlight = highlights;
+                            applied.Add(p.Name);
+                        }
+                    }
+                    catch (JsonException) { }
+                    break;
+                case "stashValue" when p.Value.ValueKind == JsonValueKind.Object:
+                    try
+                    {
+                        var config = p.Value.Deserialize<StashValueSettings>(new JsonSerializerOptions(Json) { PropertyNameCaseInsensitive = true });
+                        if (config != null) { _settings.StashValue = config.Sanitized(); applied.Add(p.Name); }
+                    }
+                    catch (JsonException) { }
                     break;
                 case "monoliths" when p.Value.ValueKind == JsonValueKind.Object:
                     if (TryParseMonoliths(p.Value, out var mono)) { _settings.Monoliths = mono; applied.Add(p.Name); }
@@ -1011,6 +1064,9 @@ public sealed class ApiServer : IDisposable
         if (e.ValueKind == JsonValueKind.False) { v = false; return true; }
         v = false; return false;
     }
+
+    private static bool ReadAutoRadarBool(JsonElement settings, string name, bool current) =>
+        settings.TryGetProperty(name, out var value) && TryBool(value, out var parsed) ? parsed : current;
 
     private static bool TryFloat(JsonElement e, out float v)
     {

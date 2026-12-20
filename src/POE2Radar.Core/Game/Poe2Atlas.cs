@@ -142,6 +142,8 @@ public sealed class Poe2Atlas
     }
 
     private readonly object _nodeLock = new(); // ReadNodes is called from both the tick + API threads
+    private readonly byte[] _nodeBuf = new byte[0x360]; // single-read scratch covering UiElement + AtlasNode fields (0x000..0x35F)
+    private byte[] _childPtrBuf = Array.Empty<byte>();  // reusable bulk-read buffer for canvas children vector
     private nint _nodeVtable;    // cached atlas-node element class vtable
     private nint _nodeCanvas;    // cached parent container holding the node elements
     private int _nodeRetry;      // throttle re-detection when not located
@@ -232,30 +234,37 @@ public sealed class Poe2Atlas
         var count = ((long)last - (long)first) / 8;
         if (count is <= 0 or > 20000) { Invalidate(); return false; }
 
+        var ptrBytesLen = (int)(count * 8);
+        if (_childPtrBuf.Length < ptrBytesLen) _childPtrBuf = new byte[ptrBytesLen];
+        var ptrSpan = _childPtrBuf.AsSpan(0, ptrBytesLen);
+        if (_reader.TryReadBytes(first, ptrSpan) < ptrBytesLen) { Invalidate(); return false; }
+
         var matched = 0;
         _currentNodeGrid = null;
         var resolveBudget = 80;  // cap new content resolves per call → spread the first-read cost
         var allCached = true;    // false if any node was left unresolved this pass (budget spent)
+        var buf = _nodeBuf;
         for (long i = 0; i < count; i++)
         {
-            var el = Ptr(first + (nint)(i * 8));
-            if (el == 0 || Ptr(el) != _nodeVtable) continue;     // vtable == node class
+            var el = (nint)BitConverter.ToInt64(ptrSpan.Slice((int)(i * 8), 8));
+            if (el == 0 || _reader.TryReadBytes(el, buf) < buf.Length) continue;
+            if ((nint)BitConverter.ToInt64(buf, 0) != _nodeVtable) continue; // vtable == node class
             matched++;
-            _reader.TryReadStruct<uint>(el + Poe2.AtlasNode.MapNodeId, out var id);
-            var content = Ptr(el + Poe2.AtlasNode.Content) != 0 ? 1u : 0u;
-            _reader.TryReadStruct<byte>(el + Poe2.AtlasNode.State, out var flags);
+            var id = BitConverter.ToUInt32(buf, Poe2.AtlasNode.MapNodeId);
+            var content = BitConverter.ToInt64(buf, Poe2.AtlasNode.Content) != 0 ? 1u : 0u;
+            var flags = buf[Poe2.AtlasNode.State];
             var state = (byte)(flags & 0x0F);
-            _reader.TryReadStruct<byte>(el + Poe2.AtlasNode.Biome, out var biome);
-            _reader.TryReadStruct<float>(el + Poe2.UiElement.RelativePos, out var x);
-            _reader.TryReadStruct<float>(el + Poe2.UiElement.RelativePos + 4, out var y);
-            _reader.TryReadStruct<float>(el + Poe2.UiElement.SizeW, out var w);
-            _reader.TryReadStruct<float>(el + Poe2.UiElement.SizeH, out var h);
-            _reader.TryReadStruct<float>(el + Poe2.UiElement.LocalScaleMul, out var scale);
-            if (!_reader.TryReadStruct<int>(el + Poe2.AtlasNode.GridPos, out var gridX) ||
-                !_reader.TryReadStruct<int>(el + Poe2.AtlasNode.GridPos + 4, out var gridY)) continue;
-            if (_reader.TryReadStruct<byte>(el + Poe2.AtlasNode.Current, out var current) && current == 1)
+            var biome = buf[Poe2.AtlasNode.Biome];
+            var x = BitConverter.ToSingle(buf, Poe2.UiElement.RelativePos);
+            var y = BitConverter.ToSingle(buf, Poe2.UiElement.RelativePos + 4);
+            var w = BitConverter.ToSingle(buf, Poe2.UiElement.SizeW);
+            var h = BitConverter.ToSingle(buf, Poe2.UiElement.SizeH);
+            var scale = BitConverter.ToSingle(buf, Poe2.UiElement.LocalScaleMul);
+            var gridX = BitConverter.ToInt32(buf, Poe2.AtlasNode.GridPos);
+            var gridY = BitConverter.ToInt32(buf, Poe2.AtlasNode.GridPos + 4);
+            if (buf[Poe2.AtlasNode.Current] == 1)
                 _currentNodeGrid = (gridX, gridY);
-            _reader.TryReadStruct<uint>(el + Poe2.UiElement.Flags, out var uiFlags);
+            var uiFlags = BitConverter.ToUInt32(buf, Poe2.UiElement.Flags);
             var visible = ((uiFlags >> Poe2.UiElement.FlagVisibleBit) & 1) != 0;
             var accessible = state is 1 or 2;
             var completed = state == 3;
@@ -272,7 +281,7 @@ public sealed class Poe2Atlas
             outNodes.Add(new AtlasNodeLive(el, id, content, state, biome, flags, 0, x, y, w, h, scale, visible, 0, gridX, gridY, resolved.map, resolved.code, resolved.content, accessible, completed, kind,
                 meta.Type ?? "", meta.Group ?? "", meta.Tags ?? NoTags));
         }
-        if (matched < 8) { Invalidate(); return false; }          // canvas no longer the node container
+        if (matched < 8) { outNodes.Clear(); Invalidate(); return false; } // canvas no longer the node container
         AllTagsResolved = allCached;   // true once every node's tags are cached (seed defaults only then)
         EnsureGraph(outNodes);                 // (re)read the connection-edge vector once per canvas (cached)
         return true;
@@ -288,6 +297,7 @@ public sealed class Poe2Atlas
         _nodeCanvas = 0;
         _nodeVtable = 0;
         _hiddenTicks = 0;
+        AllTagsResolved = false;
         _tagCache.Clear();
         ClearGraph();
         _currentNodeGrid = null;

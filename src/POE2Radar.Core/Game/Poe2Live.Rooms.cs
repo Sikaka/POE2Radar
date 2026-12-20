@@ -8,7 +8,7 @@ public sealed partial class Poe2Live
     private IReadOnlyList<Landmark>? _roomMerged;
     private nint _roomArea;
     private long _roomRetryAt;
-    public Func<string, string, (bool Found, string? Label)>? RoomOverrideLookup { get; set; }
+    public Func<string, string, string?, (bool Found, string? Label)>? LandmarkOverrideLookup { get; set; }
 
     private IReadOnlyList<Landmark> WithRoomLandmarks(nint area, TerrainData terrain, IReadOnlyList<Landmark> tiles)
     {
@@ -25,13 +25,10 @@ public sealed partial class Poe2Live
         _roomRetryAt = now + 2000;
         var areaCode = AreaCode(area);
         var rules = RoomLandmarkCatalog.ForArea(areaCode);
-        if (rules.Count == 0) return _roomMerged = tiles;
 
         if (!RoomVector(area + Poe2.AreaInstance.AreaGraphs, Poe2.AreaGraph.Stride, 64, out var graphFirst, out var graphCount))
             return tiles;
-        var groups = new Dictionary<RoomLandmarkCatalog.Rule, List<Landmark>>();
-        var matchCounts = new Dictionary<RoomLandmarkCatalog.Rule, int>();
-        var manual = new List<Landmark>();
+        var candidates = new List<RoomLandmarkMerger.Candidate>();
         var seen = new HashSet<(string Path, int MinX, int MinY, int MaxX, int MaxY)>();
         var cell = Poe2.Terrain.TileGridCells;
         var totalRooms = 0;
@@ -55,36 +52,29 @@ public sealed partial class Poe2Live
                     x0 < 0 || y0 < 0 || x1 < x0 || y1 < y0 || x1 >= terrain.Width / cell || y1 >= terrain.Height / cell ||
                     !seen.Add((path, x0, y0, x1, y1))) continue;
 
-                var user = RoomOverrideLookup?.Invoke(areaCode, path) ?? default;
+                var user = LandmarkOverrideLookup?.Invoke(areaCode, path, null) ?? default;
                 if (user.Found && user.Label is null) continue;
-                var rule = user.Found ? null : rules.FirstOrDefault(rule => RoomLandmarkCatalog.Matches(rule, path));
-                var label = user.Found ? user.Label : rule?.Label;
+                var catalogRule = RadarTargetCatalog.Shared.TryMatchRoomDetails(areaCode, path);
+                var legacyRule = catalogRule == null ? rules.FirstOrDefault(rule => RoomLandmarkCatalog.Matches(rule, path)) : null;
+                var label = user.Found ? user.Label : catalogRule?.Label ?? legacyRule?.Label;
                 if (string.IsNullOrWhiteSpace(label)) continue;
-                if (rule is not null) matchCounts[rule] = matchCounts.GetValueOrDefault(rule) + 1;
                 var minX = x0 * cell;
                 var minY = y0 * cell;
                 var maxX = (x1 + 1) * cell - 1;
                 var maxY = (y1 + 1) * cell - 1;
-                if (tiles.Any(t => string.Equals(t.CuratedName ?? t.Name, label, StringComparison.OrdinalIgnoreCase) &&
-                    t.Center.X >= minX && t.Center.X <= maxX && t.Center.Y >= minY && t.Center.Y <= maxY)) continue;
                 var center = RoomCenter(terrain, minX, minY, maxX, maxY);
                 if (center is null) continue;
                 var landmark = new Landmark(Path.GetFileNameWithoutExtension(path), path, center.Value,
-                    (x1 - x0 + 1) * (y1 - y0 + 1), label);
-                if (rule is null) manual.Add(landmark);
-                else
-                {
-                    if (!groups.TryGetValue(rule, out var group)) groups[rule] = group = new();
-                    group.Add(landmark);
-                }
+                    (x1 - x0 + 1) * (y1 - y0 + 1), label, Community: !user.Found,
+                    CatalogEntryIndex: catalogRule?.EntryIndex ?? -1, CatalogAlternative: catalogRule?.IsAlternative ?? false,
+                    UserDefined: user.Found);
+                var group = catalogRule is { EntryIndex: >= 0 } ? $"catalog:{catalogRule.EntryIndex}" : label;
+                var expected = catalogRule?.ExpectedCount ?? legacyRule?.ExpectedCount ?? 0;
+                candidates.Add(new RoomLandmarkMerger.Candidate(landmark, minX, minY, maxX, maxY, group, expected));
             }
         }
         if (totalRooms == 0) return tiles;
-        var merged = new List<Landmark>(tiles);
-        merged.AddRange(manual);
-        foreach (var (rule, matches) in groups)
-            if (matchCounts[rule] <= rule.ExpectedCount) merged.AddRange(matches);
-        return _roomMerged = merged;
+        return _roomMerged = RoomLandmarkMerger.Merge(tiles, candidates);
     }
 
     private bool RoomVector(nint address, int stride, int limit, out nint first, out int count)

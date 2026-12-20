@@ -61,7 +61,7 @@ public sealed class AStar
     /// </summary>
     public Path FindPath(
         ICellReader pf, PathCell start, PathCell goal,
-        int maxNodes = 200_000, bool flatCost = false)
+        int maxNodes = 200_000, bool flatCost = false, bool allowPartialFallback = false)
     {
         if (pf.Width != _width || pf.Height != _height)
             throw new ArgumentException($"Reader dims {pf.Width}x{pf.Height} != A* dims {_width}x{_height}");
@@ -79,6 +79,8 @@ public sealed class AStar
         var open = new PriorityQueue<int, float>();
         var startIdx = sy * _width + sx;
         var goalIdx  = gy * _width + gx;
+        var bestIdx  = startIdx;
+        var bestH    = Heuristic(sx, sy, gx, gy);
 
         _gScore    [startIdx] = 0f;
         _cameFrom  [startIdx] = -1;
@@ -93,6 +95,11 @@ public sealed class AStar
 
             var cx = currentIdx % _width;
             var cy = currentIdx / _width;
+            if (allowPartialFallback)
+            {
+                var h = Heuristic(cx, cy, gx, gy);
+                if (h < bestH) { bestH = h; bestIdx = currentIdx; }
+            }
             var currentG = _gScore[currentIdx];
 
             foreach (var (dx, dy, baseCost) in Neighbors)
@@ -118,7 +125,8 @@ public sealed class AStar
             }
         }
 
-        return Path.NoPath;
+        return allowPartialFallback && bestIdx != startIdx
+            ? ReconstructPath(bestIdx, _gScore[bestIdx]) : Path.NoPath;
     }
 
     /// <summary>

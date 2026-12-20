@@ -280,7 +280,7 @@ public sealed class DisplayRules
         new DisplayRule
         {
             Name = "WaygateDevice", Categories = new() { "Tile" }, Match = new() { "WaygateDevice" },
-            Shape = "Eye", Color = "#F2E55A", Opacity = 1f, Size = 5f, Label = "WaygateDevice", Navigable = true,
+            Shape = "Eye", Color = "#F2E55A", Opacity = 1f, Size = 5f, Label = "WaygateDevice", Navigable = false,
         },
     };
 

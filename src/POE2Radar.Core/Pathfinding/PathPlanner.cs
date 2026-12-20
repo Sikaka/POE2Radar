@@ -28,7 +28,7 @@ public sealed class PathPlanner
     /// </summary>
     public IReadOnlyList<(int x, int y)> Plan(
         Poe2Live.TerrainData terrain, (int x, int y) start, (int x, int y) goal,
-        int maxNodes = 1_000_000)
+        int maxNodes = 1_000_000, bool allowPartialFallback = false)
     {
         if (terrain.Width <= 0 || terrain.Height <= 0) return Array.Empty<(int, int)>();
 
@@ -45,7 +45,7 @@ public sealed class PathPlanner
             new PathCell(start.x, start.y),
             new PathCell(goal.x, goal.y),
             maxNodes,
-            flatCost: true);
+            flatCost: true, allowPartialFallback: allowPartialFallback);
 
         if (!path.Found || path.Cells.Count == 0) return Array.Empty<(int, int)>();
 

@@ -32,6 +32,23 @@ public sealed class RadarSettings
     // ── Radar display toggles. ──
     public bool ShowMonsters { get; set; } = true;
     public bool ShowRoomLandmarks { get; set; }
+    public bool ShowCommunityLandmarks { get; set; }
+    public bool AutoRouteCommunityLandmarks { get; set; }
+    public bool AllowPartialRoutes { get; set; }
+    public bool CleanObjectiveMarkers { get; set; } = true;
+    public StashValueSettings StashValue { get; set; } = new();
+    private AutoRadarSettings _autoRadar = new();
+    private readonly object _settingsGate = new();
+    public AutoRadarSettings AutoRadar
+    {
+        get => Volatile.Read(ref _autoRadar);
+        set => Volatile.Write(ref _autoRadar, value ?? new AutoRadarSettings());
+    }
+
+    public void EditAutoRadar(Func<AutoRadarSettings, AutoRadarSettings> edit)
+    {
+        lock (_settingsGate) AutoRadar = edit(AutoRadar);
+    }
     public bool BattlefieldAdvisorEnabled { get; set; }
     public bool BattlefieldReserveSiege { get; set; }
     public bool ShowTerrain { get; set; } = true;
@@ -172,6 +189,7 @@ public sealed class RadarSettings
     // WaygateDevice waygate) into existing display_rules.json configs. Additive; set true after seeding so a
     // user who deletes the rule keeps it gone. Fresh configs get them via DisplayRules.BuildDefault.
     public bool BuiltInTileRulesSeeded { get; set; }
+    public bool CampaignRulesV1 { get; set; }
     public bool SupplyChestRuleSeeded { get; set; }
     public bool SupplyChestPathMigrated { get; set; }
     public bool SupplyEstimateRuleSeeded { get; set; }
@@ -219,6 +237,7 @@ public sealed class RadarSettings
     // ── Runeshape-monolith reward overlay: value-coloured map icon + N badge + nearby reward panel. ──
     public bool ExpeditionPricingResetV1 { get; set; }
     public MonolithSettings Monoliths { get; set; } = new();
+    public ItemHighlightSettings ItemHighlight { get; set; } = ItemHighlightSettings.CreateDefault();
 
     // ── Currency Exchange (Kalguur market) order-book depth overlay: top-right panel with the best
     //    offered/wanted ratios + depth. Mirrors the GroundItems/Monoliths settings pattern. ──
@@ -293,6 +312,10 @@ public sealed class RadarSettings
 
             var json = File.ReadAllText(FilePath);
             var loaded = JsonSerializer.Deserialize<RadarSettings>(json, Json) ?? new RadarSettings();
+            loaded.AutoRadar ??= new AutoRadarSettings();
+            loaded.StashValue = (loaded.StashValue ?? new StashValueSettings()).Sanitized();
+            loaded.ItemHighlight ??= ItemHighlightSettings.CreateDefault();
+            loaded.ItemHighlight.Sanitize();
             // Existing configs are loaded verbatim (never re-seeded from defaults), so repair stale
             // patterns shipped by older builds in place, then persist the upgrade.
             if (loaded.Migrate())
@@ -516,6 +539,38 @@ public sealed class CurrencyExchangeSettings
     public bool Enabled { get; set; } = true;
     public int MaxRows { get; set; } = 8;        // how many ladder rows to draw per side
     public bool Collapsed { get; set; } = false; // card shrunk to a small "expand" tab (click to toggle)
+}
+
+public sealed record StashValueSettings
+{
+    public bool Enabled { get; init; }
+    public bool ShowSlotLabels { get; init; } = true;
+    public bool ShowPanel { get; init; } = true;
+    public bool IncludeInventory { get; init; } = true;
+    public double MinLabelEx { get; init; } = 0.2;
+    public double HighlightMinEx { get; init; } = 10;
+    public int TopCount { get; init; } = 6;
+    public bool PanelCollapsed { get; init; }
+    public bool InventoryPanelCollapsed { get; init; }
+
+    public StashValueSettings Sanitized() => this with
+    {
+        MinLabelEx = double.IsFinite(MinLabelEx) ? Math.Max(0, MinLabelEx) : 0.2,
+        HighlightMinEx = double.IsFinite(HighlightMinEx) ? Math.Max(0, HighlightMinEx) : 10,
+        TopCount = Math.Clamp(TopCount, 1, 15),
+    };
+}
+
+/// <summary>Category-controlled automatic draw-only route selection.</summary>
+public sealed record AutoRadarSettings
+{
+    public bool Enabled { get; init; }
+    public bool Transitions { get; init; } = true;
+    public bool Bosses { get; init; } = true;
+    public bool Waypoints { get; init; } = true;
+    public bool Checkpoints { get; init; } = true;
+    public bool Rewards { get; init; } = true;
+    public bool Mechanics { get; init; }
 }
 
 public sealed class GroundItemSettings
