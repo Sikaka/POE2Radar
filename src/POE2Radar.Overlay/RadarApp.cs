@@ -1599,7 +1599,7 @@ public sealed class RadarApp : IDisposable
         _terrain ??= _live.Terrain(areaInstance);
         _entities = _live.Entities(areaInstance, localPlayer);
         _itemPanels.Update(areaInstance, _window.Width, _window.Height, _settings.ItemHighlight,
-            _settings.StashValue, _priceBook, _settings.GroundItems.MinQuantity);
+            _settings.StashValue, _priceBook, _settings.GroundItems.MinSupply);
         _live.AddSupplyChestPins(_entities, inGameState, areaInstance, player);
         // A confirmed or opened chest retires its terrain estimate even if the chest is filtered out.
         foreach (var entity in _entities)
@@ -2167,8 +2167,6 @@ public sealed class RadarApp : IDisposable
             else if (Down(ClearPathsVk))
             {
                 ClearPathTargets();
-                if (_settings.AutoRadar.Enabled)
-                    lock (_navLock) _campaignNav.Suspend();
                 _nextPathKeyAt = DateTime.UtcNow.AddMilliseconds(300);
             }
         }
