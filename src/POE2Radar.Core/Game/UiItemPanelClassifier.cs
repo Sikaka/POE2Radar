@@ -32,6 +32,7 @@ public static class UiItemPanelClassifier
         "Stash Tabs",
         "Stash",
         "Affinity",
+        "倉庫",   // zh-TW client: 倉庫 / 公會倉庫
     ];
 
     private static readonly string[] NpcKeywords =
@@ -45,7 +46,10 @@ public static class UiItemPanelClassifier
 
     internal static bool IsPotentialPanelLabel(string text, bool includeInventory = false) =>
         ContainsAny([text], StashKeywords) || ContainsAny([text], NpcKeywords) ||
-        (includeInventory && text.Equals("Inventory", StringComparison.OrdinalIgnoreCase));
+        (includeInventory && IsInventoryTitle(text));
+
+    private static bool IsInventoryTitle(string text) =>
+        text.Equals("Inventory", StringComparison.OrdinalIgnoreCase) || text == "背包";   // zh-TW client
 
     public static UiItemPanelKind Classify(
         IReadOnlyList<string>? windowTexts,
@@ -65,7 +69,7 @@ public static class UiItemPanelClassifier
         // Inventory valuation requires an actual multi-cell grid and inventory caption; equipped
         // gear and other right-hand panels must not contribute to the backpack total.
         if (gridX >= winW * 0.48f)
-            return inventoryGrid && windowTexts?.Any(t => t.Equals("Inventory", StringComparison.OrdinalIgnoreCase)) == true
+            return inventoryGrid && windowTexts?.Any(IsInventoryTitle) == true
                 ? UiItemPanelKind.Inventory : UiItemPanelKind.Unknown;
 
         // Reject bottom-HUD strips such as the flask bar or charm strip.

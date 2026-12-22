@@ -97,6 +97,11 @@ public sealed class PriceCheckHistory
     private const double SampleWeight = 0.35;                      // one seller's ask against a whole search's price
     private const int MinFitItems = 15;
     private const double HalfBand = 0.674;                         // ± this many sd holds half of the prices
+    // Prices inferred from other items stay low confidence. A walk-forward backtest on 331 checked items (2026-12-20)
+    // put them a median 4.3x off the checked price, no closer than the slot's median price; the "same tiers" and
+    // "similar" ones that rated medium or high were 7-8x off. Low confidence shows the guess without letting it
+    // decide whether an item is worth keeping.
+    private const double InferredMaxConfidence = 0.25;
 
     private readonly string _samplePath, _statMapPath;
     private readonly List<Sample> _samples = new();
@@ -462,12 +467,14 @@ public sealed class PriceCheckHistory
                 near.Add((it, it.Weight * like * like, it.Mods.Count == mine.Count && like > 0.999));
         // Same mods at the same tiers cost about the same whatever the rolls: those items alone decide when there are any.
         var same = near.Where(x => x.Same).ToList();
-        if (same.Count > 0) return Summarize(same.Select(x => (x.Item, x.W)).ToList(), Basis.Same, 0.5);
-        if (near.Count > 0) return Summarize(near.Select(x => (x.Item, x.W)).ToList(), Basis.Similar, 1.5);
+        if (same.Count > 0) return Inferred(Summarize(same.Select(x => (x.Item, x.W)).ToList(), Basis.Same, 0.5));
+        if (near.Count > 0) return Inferred(Summarize(near.Select(x => (x.Item, x.W)).ToList(), Basis.Similar, 1.5));
         // Nothing alike was checked or listed: what items wanted this much by builds were worth (a wide guess; the
         // learned mod combinations tested worse than this, so they stay on the dashboard only).
         return tiered ? ByFit(model, baseMeta, mine) : null;
     }
+
+    private static Estimate Inferred(Estimate e) => e with { Confidence = Math.Min(e.Confidence, InferredMaxConfidence) };
 
     private static Estimate? ByFit(Model model, string baseMeta, List<RareItemScorer.ValuedMod> mine)
     {

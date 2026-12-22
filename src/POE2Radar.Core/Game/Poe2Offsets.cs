@@ -54,13 +54,13 @@ public static class Poe2
     /// <summary>AreaInstance owns a row reference and its WorldAreas.dat file holder.</summary>
     public static class AreaInstance
     {
-        public const int AreaGraphs       = 0x4D8; // ✓ Steam 27491293: validated Shoreline Hideout room graph
+        public const int AreaGraphs = 0x4D8; // ✓ Steam 27491293: validated Shoreline Hideout room graph (PR #15)
         public const int WorldAreasFile   = 0x0B0;
         public const int AreaInfoPtr      = 0x0A8;  // 1.0 Steam: row pointer consumed by the area transition logger
         public const int LocalPlayers     = 0x5D0;  // 1.0 Steam: vector of local-player entities; first inline entry at +0x5E8
         public const int ServerDataPtr    = 0x5C8;  // 1.0 Steam: server-data accessors read this field
         public const int AwakeEntities    = 0x750;  // Steam 27464856: awake entities, including the local player
-        public const int SleepingEntities = 0x760;  // 1.0 Steam candidate: second entity-tree sentinel
+        public const int SleepingEntities = 0x760;  // ✓ Steam 27491293: 2445 nodes, 256/256 sampled keys match entity IDs
         public const int TerrainMetadata  = 0x940;  // 1.0 Steam: inline terrain constructor; grid vectors retain 0xD0..0x118
         public const int CurrentAreaLevel = 0x0CC;  // 1.0 Steam: byte read by the "Generating level" log
         public const int InstanceSequence = 0x8E0;  // 1.0 Steam: incrementing client counter copied by the area constructor
@@ -201,8 +201,8 @@ public static class Poe2
         public const int HoleCount   = 0x38; // ✓ int N — the authoritative recipe hole count ("slots")
         public const int AnchorPos   = 0x3c; // ✓ int — anchor hole index (0-based)
         public const int ListenerSub = 0xA0; // ✓ listener node ptr = station + 0xA0 (2026-06-25 patch shifted +0x08, was 0x98; re-validated live: N=4 Tidal @ hole 3)
-        public const int RuneStride  = 0x7C; // ✓ Expedition2Runes row stride (anchorIdx = (rowPtr-base)/stride) = the .datc64 row size. 2026-06-25 patch: 0x6c→0x68; 2026-12 patch: 0x68→0x7C (balance/expedition2runes.datc64: 34 rows × 124 B; live deltas 0xD14/0x7C=27, 0xA2C/0x7C=21)
-        public const int RowNamePtr     = 0x00; // Expedition2Runes row → UTF-16 rune name
+        public const int RuneStride  = 0x7C; // 1.0 Steam 27464856: 34 rows × 124 bytes (PR #24)
+        public const int RowNamePtr = 0x00; // Expedition2Runes row → UTF-16 rune name (PR #19)
         public const int TableVectorPtr = 0x28; // AnchorHolder → StdVector of rune rows
         public const int RuneCount   = 34;   // ✓ Expedition2Runes rows 0..33
     }
@@ -262,6 +262,7 @@ public static class Poe2
     /// sub-struct is at +0x00, so rarity = +0x94). Enum 0=Normal,1=Magic,2=Rare,3=Unique.</summary>
     public static class ModsComponent
     {
+        public const int ItemLevel = 0x240; // ✓ Steam 27491293: body armour 80, Gothic Quarterstaff 25
         public const int Rarity = 0x94;     // ✓ int (0=Normal,1=Magic,2=Rare,3=Unique)
         public const int Identified = 0x90; // ✓ int — 1 = identified, 0 = unidentified. Validated live
                                             // 2026-06-12 by diffing an identified unique (Earthbound=1) vs
@@ -274,11 +275,10 @@ public static class Poe2
         public const int ImplicitMods = 0xA0; // ✓ StdVector<ModArrayStruct>
         public const int ExplicitMods = 0xB8; // ✓ StdVector<ModArrayStruct>
         public const int EnchantMods  = 0xD0; // ✓ StdVector<ModArrayStruct>
-        public const int ItemLevel     = 0x240; // ⚠ int — validated 2026-12-14 on inventory items (maps 80–82,
-                                                // gear 60–81); +0x244 next to it is the required level.
         public const int ModArrayStride = 0x40; // ✓ sizeof(ModArrayStruct)
         public const int ModRecordPtr   = 0x28; // ✓ element + this → Mods.dat row
         public const int ModRecordIdPtr = 0x00; // ✓ row's first qword → UTF-16 internal mod id
+        public const int ModRowStat1File = 0x26; // ✓ Steam live 2026-12-20: Mods.dat row → Stats.dat file (its first stat's row is at +0x1E)
     }
 
     /// <summary>Stack component (on stackable items) — current stack count. ✓ validated live 2026-06-16
@@ -356,6 +356,9 @@ public static class Poe2
         public const int ItemLocalStatsVec = 0x20;  // ⚠ (one observation)
         public const int StatsChangedByItemsPtr = 0x160; // (GH2) → StatsStructInternal
         public const int StatsStructStatsVec     = 0xF8;  // (GH2) StdVector<StatArrayStruct>
+        // ✓ Steam live 2026-12-20: the character's totals (level, life, item rarity 29% = the worn 12% + 17%).
+        public const int CharacterTotalsPtr = 0x1C8; // → StatsStructInternal
+        public const int StatRowStride      = 0x6A;  // ✓ Stats.dat row; first qword → UTF-16 stat id; key = row index + 1
     }
 
     /// <summary>Chest component. ✓ OpenState @ +0x168 — the offset is stable, but the 2026-06-06 patch
@@ -472,15 +475,15 @@ public static class Poe2
     public static class AreaGraph
     {
         public const int Stride = 0x98;
-        public const int Rooms  = 0x58;
+        public const int Rooms = 0x58;
     }
 
     public static class AreaGraphRoom
     {
-        public const int Stride         = 0x38;
-        public const int Descriptor     = 0x00;
-        public const int MinTile        = 0x08;
-        public const int MaxTile        = 0x10;
+        public const int Stride = 0x38;
+        public const int Descriptor = 0x00;
+        public const int MinTile = 0x08;
+        public const int MaxTile = 0x10;
         public const int DescriptorName = 0x08;
     }
 
@@ -610,21 +613,21 @@ public static class Poe2
     /// <c>--tooltip-capture</c>): all 5 offered rewards read as full item entities with no hover needed.</summary>
     public static class Ritual
     {
-        public const int TileSlotItem = 0x4E0; // ✓ 2026-12 patch: was 0x4F8 (re-discover: Research --itemslots). item-slot UiElement → reward item Entity (also the flask-bar slot field)
+        public const int TileSlotItem = 0x4E0; // ✓ Steam 27491293: visible inventory slots resolve actual hovered items
         public const int AlternateTileSlotItem = 0x4F8; // previous layout; validate RenderItem before use
     }
 
     /// <summary>Conquerors troop portraits and packed troop table (Steam 27464856, davidgao93 fork).</summary>
     public static class Battlefield
     {
-        public const int TroopRow         = 0x2D8;
-        public const int TroopHolder      = 0x2E0;
-        public const int TroopStride      = 0x136;
-        public const int TroopId          = 0x000;
-        public const int TroopName        = 0x01D;
-        public const int TroopProperties  = 0x02D;
+        public const int TroopRow = 0x2D8;
+        public const int TroopHolder = 0x2E0;
+        public const int TroopStride = 0x136;
+        public const int TroopId = 0x000;
+        public const int TroopName = 0x01D;
+        public const int TroopProperties = 0x02D;
         public const int TroopDescription = 0x0B5;
-        public const int TroopTags        = 0x0DD;
+        public const int TroopTags = 0x0DD;
         public const int TroopResistances = 0x101;
     }
 
@@ -679,9 +682,9 @@ public static class Poe2
     /// <summary>Steam 27464856. Validated all 1,007 source/target pairs against the live node grids.</summary>
     public static class AtlasGraph
     {
-        public const int ConnectionsVec           = 0x5F8;
+        public const int ConnectionsVec = 0x5F8;
         public const int StandaloneConnectionsVec = 0x5F0;
-        public const int EarlierConnectionsVec    = 0x5E8;
+        public const int EarlierConnectionsVec = 0x5E8;
         public const int EdgeStride     = 20;
         public const int EdgeSourceOff  = 0x04;  // StdTuple2D<int>
         public const int EdgeTargetOff  = 0x0C;  // StdTuple2D<int>
@@ -714,5 +717,22 @@ public static class Poe2
         public const int FromUiRoot   = 0x7D8; // *(UiRoot + 0x7D8) → tracker container
         public const int WorldTracker = 0x630; // + 0x630 → world hover tracker
         public const int HoveredEntity = 0x18; // + 0x18 → hovered entity/element
+    }
+
+    /// <summary>Animated component — holds the spawned animated object entity (e.g. ExpeditionMarker's
+    /// elitemarker.ao / ChestCurrency.ao). ✓ validated live 2026-12-18 in Frigid Bluffs Logbook.</summary>
+    public static class Animated
+    {
+        public const int BaseAnimatedEntity = 0x288; // ✓ → Entity whose EntityDetails.Name is the .ao path
+    }
+
+    /// <summary>Classic Expedition (Detonator / Remnants / Markers / Logbooks) HUD and base geometry.
+    /// ✓ validated live 2026-12-18 in Frigid Bluffs Logbook (19 explosives).</summary>
+    public static class Expedition
+    {
+        public const int MapInfoUiChildIndex = 6;    // ✓ UiRoot[6] — area info & map mods list
+        public const int HudUiChildIndex     = 103;  // ✓ UiRoot[102..103] — HUD container (shifts ±1 with active league UI; scanned dynamically)
+        public const float BaseRadiusGrid    = 30f;  // base explosive blast radius in grid cells
+        public const float BaseRangeGrid     = 87f;  // base explosive placement range in grid cells
     }
 }

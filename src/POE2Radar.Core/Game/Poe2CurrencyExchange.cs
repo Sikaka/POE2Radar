@@ -147,7 +147,8 @@ public sealed class Poe2CurrencyExchange
     /// <summary>True when the std::vector at <paramref name="vecAddr"/> is a real stock list: a clean stride-0x10
     /// array of at most <see cref="MaxBookRows"/> rows where every row but the last is a priced order
     /// (Get&gt;0, Give&gt;0, 0 &lt; ListedCount &lt; 100M) and the last is the {0,0,n} "&lt; rest" bucket. Strict on
-    /// purpose: another always-visible UiRoot child carries unrelated arrays at the same offsets.</summary>
+    /// purpose: another always-visible UiRoot child carries unrelated arrays at the same offsets, and the old
+    /// "any priced row among the first 4" check accepted it (garbage ratios drawn as "0:1").</summary>
     private const int MaxBookRows = 400;
 
     private bool IsStockVec(nint vecAddr)

@@ -1,5 +1,44 @@
 # PoE2 1.0 launch recovery
 
+## Steam build 27491293, December 18
+
+Read-only validation on `PathOfExileSteam.exe`, SHA-256
+`E2631A38D0F60BF6B09A65322FE89832E179E72BC1446BE235A2BED27292CB8E`.
+The loaded character was in Early Access league, in Shoreline Hideout. Both the previous
+and newly integrated readers were checked against this process before adjusting offsets.
+
+| Read | Live result |
+| --- | --- |
+| State and map | Core smoke passed. AreaInfo `+0xA8`, level `+0xCC`, instance counter `+0x8E0`, terrain `+0x940`, GameUi `+0x308`, camera `+0x328`; 898 × 1035 walkable grid. Two map elements at zoom 0.5. |
+| Entities and vitals | Awake `+0x750`, sleeping `+0x760`; 2,445 dormant records, 256/256 sampled live IDs matched map keys. An eight-second distant-reader sample in the hideout returned zero false monster/chest markers. Health `Life+0x1B0` 2,137/2,137, mana `+0x208` 637/637, ES `+0x248` 1,031/1,031. |
+| Atlas | World panel child 23 with 21 children; 561/561 nodes named, grid `+0x348`, connection vector `+0x5F8`, 862 edges, all sampled endpoints valid, 559 graph vertices. The Early Access Atlas had no loaded Conquerors castles, Recruitment Outposts or player-hideout nodes. |
+| AreaGraph | `AreaInstance+0x4D8`, graph stride `0x98`, room vector `+0x58`, room stride `0x38`; one room resolved to `shoreline_hideout.arm` with bounds (4,4)–(35,41). `TgtFile+0x28` → short detail StdWString at `+0x00` resolved `Hideout` for `Shoreline_Hideout.tdt`. Campaign target matching still needs a corresponding campaign zone. |
+| Item slots | Inventory hover identified Gothic Quarterstaff at `UiElement+0x4E0` (one visible matching reference); `+0x4F8` had none. Prefer `0x4E0`, retain `0x4F8` as a validated-item fallback for older layouts. |
+| Gear | Equipped Hawker's Jacket: Mods `+0x240` item level 80, six explicit mods; Sockets `+0x18` inline types returned one socket, matching the socketed RuneEnhance entity at `+0x30`. Hovered quarterstaff item level 25 with four explicit mods and one socket on the socketed sample. |
+| Exchange | The structural panel matcher resolved the open exchange with `HaveQty=1` from child 8. Offered stock `+0x490` had five priced rows (top 182:1) and a remainder. Wanted stock `+0x478` had a valid single priced row (1:5000, count 11), without a remainder. Keep support for one-row and one-sided markets. |
+| League | ServerData `+0x22E0` still reads the active league, Early Access. |
+
+The `--verify-new-offsets` probe reports the sleeping map, AreaGraph, hover-slot references,
+gear inspection and any visible reward or battlefield panels. League-specific encounter offsets
+need a corresponding loaded encounter for independent confirmation on this build.
+
+## v0.20.0 feature integration
+
+- PR #27 (davidgao93) supplied the Expedition animated marker `+0x288`, HUD child 102 and map-info
+  child 6, with a live 19-explosive Grand Expedition Logbook capture. The optional planner validates
+  the detected HUD counter, marker paths, walkable terrain, placement range and selected warnings.
+- PR #15 (Sunkyoku) supplies community tile/detail and entity targets. The existing short tile-name
+  and AreaGraph validation above supports the expanded catalog.
+- PR #17 (Sunkyoku) supplies vendor/stash panel classification and item rules. The new reader uses
+  the shared validated item-slot and inspection paths, including `+0x4E0` and the `+0x4F8` fallback.
+- PR #25 (xmrea / shanhq96) supplies persistent Abyss observations, optional price tiers, localized
+  item-name aliases and the bundled rare gear fit tables.
+
+`--verify-new-offsets --sample-expedition --sample-ui-items --sample-community` prints read-only
+observations for the corresponding active encounter, open panel and area. Build and fixture checks
+cover the new readers' structural classification and planner behavior. A live game session was
+unavailable when this release's additional features were integrated.
+
 ## Steam build 27464856, December 17
 
 Compared [poe2-helper at 7b916ea](https://github.com/mooltik/poe2-helper/blob/7b916ea35676e193ae8a2a9302f1a7468505321c/src/memory/offsets.rs)
@@ -137,6 +176,25 @@ limited rate and do not edit the offset table.
 
 If Steam installs another executable before first login, rerun the root check against the
 running client and record the new build and hash before using these offsets.
+
+### Campaign navigation validation (2026-12-19)
+
+The v0.20.1 campaign marker work reuses the existing read-only AreaGraph and terrain readers.
+In Ziggurat Encampment (`G3_town`), the live probe found three AreaGraphs with 33 rooms,
+18 valid `.arm` room records and 16 of 25 sampled tile-detail names, including an area transition.
+All 256 sampled sleeping-entity map keys matched their entity IDs. The town had no applicable
+community objectives, so catalog precedence, marker snapping, completion and live-target handoff
+were also checked with the campaign navigation regression fixtures in `tests/MarketAndAtlas`.
+
+### Atlas and item panel follow-up (v0.20.2, PR #30)
+
+The Atlas reader now bulk-reads canvas pointers and node fields, with a bounded full scan cadence
+and deduplicated per-frame position reads. The Shrine component's `+0x24` consumed byte and
+Targetable `+0x69` were reported by the contributor from before/after live interaction samples.
+The Expedition counter discovery now checks visible HUD branches for the known detonator layout.
+The live core probe in Shoreline Hideout passed all six core checks; the optional valuation scan
+identified 17 backpack items, verified visible slot references and read stack counts, including a
+36-stack of Scrolls of Wisdom. Stash valuation shares the existing bounded background panel scan.
 
 ## Community fork comparison
 

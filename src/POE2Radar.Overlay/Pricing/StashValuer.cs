@@ -29,13 +29,14 @@ public sealed class StashValuer
         public bool Normal;
         public string? Name;   // the tab's name, once it was seen selected
         public nint Ptr;       // the game inventory it was last read from
+        public DateTime Seen;  // when it was last read from the game
         public Dictionary<nint, Entry> Items = new();
     }
 
     /// <summary>One history point: when, the divine rate then, and per item [count, unit price in ex] at that time.</summary>
     public sealed record Snapshot(DateTime Utc, double ExPerDivine, Dictionary<string, double[]> Items);
 
-    private sealed record SavedTab(int Cols, int Rows, bool Normal, Dictionary<string, int> Fixed, Dictionary<string, int> Other, string? Name = null);
+    private sealed record SavedTab(int Cols, int Rows, bool Normal, Dictionary<string, int> Fixed, Dictionary<string, int> Other, string? Name = null, DateTime Seen = default);
     private sealed record Saved(int Version, List<SavedTab> Tabs);
     private const int SavedVersion = 2;
 
@@ -50,20 +51,23 @@ public sealed class StashValuer
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = false };
     private static readonly TimeSpan MinSnapGap = TimeSpan.FromMinutes(5), MaxSnapGap = TimeSpan.FromMinutes(30),
         QuietAfterClear = TimeSpan.FromMinutes(10);
-    private const double SameTabLikeness = 0.5;
+    private const double SameTabLikeness = 0.5, CopyLikeness = 0.85, NameTabLikeness = 0.2;
+    private const int MinCopyNames = 3;
+    private Poe2Live.StashTabView? _lastView;
 
     public StashValuer(string? configDir = null)
     {
         if (configDir == null) return;
         _cachePath = Path.Combine(configDir, "stash_cache.json");
         // v2: the first history counted tabs that came back under a new id twice; its points are dropped.
-        _historyPath = Path.Combine(configDir, "stash_history_v2.ndjson");
+        // v3: v2 counted one tab several times when the game showed it at another grid size; its points are dropped.
+        _historyPath = Path.Combine(configDir, "stash_history_v3.ndjson");
         try
         {
             if (File.Exists(_cachePath) && JsonSerializer.Deserialize<Saved>(File.ReadAllText(_cachePath)) is { Version: SavedVersion, Tabs: { } tabs })
                 foreach (var t in tabs)
                 {
-                    var tab = new Tab { Cols = t.Cols, Rows = t.Rows, Normal = t.Normal, Name = t.Name };
+                    var tab = new Tab { Cols = t.Cols, Rows = t.Rows, Normal = t.Normal, Name = t.Name, Seen = t.Seen };
                     foreach (var (name, n) in t.Fixed ?? new()) tab.Items[_nextRestoredKey--] = new Entry(name, n, true);
                     foreach (var (name, n) in t.Other ?? new()) tab.Items[_nextRestoredKey--] = new Entry(name, n, false);
                     _tabs.Add(tab);
@@ -73,6 +77,7 @@ public sealed class StashValuer
                     try { if (JsonSerializer.Deserialize<Snapshot>(line) is { Items: not null } x) _history.Add(x); }
                     catch (JsonException) { }
             if (_history.Count > 0) _lastSnapUtc = _history[^1].Utc;
+            DropCopies();
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { }
     }
@@ -133,39 +138,75 @@ public sealed class StashValuer
             Add(new Tab { Cols = inv.Cols, Rows = inv.Rows, Normal = inv.Id < 0, Ptr = inv.Ptr, Items = Named(inv.Items),
                 Name = view is { } v && v.Inventory == inv.Ptr ? v.Name : null });
 
+        // Trust a name only when the same tab was on screen for two scans in a row: while the player switches tabs
+        // the selected button and the page shown can briefly disagree.
+        var stableView = view is { } cur && _lastView is { } last && cur == last ? view : null;
+        _lastView = view;
+        if (stableView == null) foreach (var t in seen) t.Name = null;
+
+        var now = DateTime.UtcNow;
         lock (_gate)
+        {
+            var matched = new HashSet<Tab>();
             foreach (var t in seen)
             {
-                // The stored tab this is: one holding any of these very items, else the most alike of the same kind
-                // and size (a restored tab has no entities, and the game rebuilds a tab's items when it reloads it).
-                bool Same(Tab s) => s.Normal == t.Normal && s.Cols == t.Cols && s.Rows == t.Rows;
+                // Grid size and kind are not stable (the same items have been seen in a 53x4 and a 12x12 inventory),
+                // so a tab is found by its name when on screen, else by any of these very items, else by content.
+                // A name only confirms a match: one read while switching tabs can sit on the wrong tab, and matching by
+                // it alone replaced that tab's items with another tab's.
                 bool NameFits(Tab s) => s.Name == null || t.Name == null || s.Name == t.Name;
-                // By name when the tab is on screen; else the inventory it was last read from, while its items
-                // stay the same entities; else by content.
-                var match = (t.Name != null ? _tabs.FirstOrDefault(s => s.Name == t.Name && Same(s)) : null)
-                    ?? _tabs.FirstOrDefault(s => NameFits(s) && s.Items.Keys.Any(t.Items.ContainsKey))
-                    ?? _tabs.Where(s => Same(s) && NameFits(s))
+                var match = _tabs.FirstOrDefault(s => s.Items.Keys.Any(t.Items.ContainsKey))
+                    ?? (t.Name != null ? _tabs.FirstOrDefault(s => s.Name == t.Name && !matched.Contains(s)
+                        && s.Cols == t.Cols && s.Rows == t.Rows && Likeness(s.Items, t.Items) >= NameTabLikeness) : null)
+                    ?? _tabs.Where(s => NameFits(s) && !matched.Contains(s))
                         .Select(s => (Tab: s, Like: Likeness(s.Items, t.Items))).Where(x => x.Like >= SameTabLikeness)
                         .OrderByDescending(x => x.Like).Select(x => x.Tab).FirstOrDefault();
                 // A special tab whose contents changed a lot (a currency tab after crafting) is still the one tab of
                 // its size, when only one is stored and only one is shown.
                 if (match == null && !t.Normal
-                    && _tabs.Where(s => !s.Normal && s.Cols == t.Cols && s.Rows == t.Rows && NameFits(s)).ToList() is [var only]
+                    && _tabs.Where(s => !s.Normal && s.Cols == t.Cols && s.Rows == t.Rows && NameFits(s) && !matched.Contains(s)).ToList() is [var only]
                     && seen.Count(s => !s.Normal && s.Cols == t.Cols && s.Rows == t.Rows) == 1)
                     match = only;
-                if (match == null) { match = new Tab { Cols = t.Cols, Rows = t.Rows, Normal = t.Normal }; _tabs.Add(match); }
-                match.Items = t.Items; match.Ptr = t.Ptr;
+                if (match == null) { match = new Tab(); _tabs.Add(match); }
+                match.Items = t.Items; match.Ptr = t.Ptr; match.Seen = now;
+                match.Cols = t.Cols; match.Rows = t.Rows; match.Normal = t.Normal;
+                matched.Add(match);
                 if (t.Name != null)
                 {
                     match.Name = t.Name;
-                    // A tab of this name read before under its old inventory, unrecognised then: the same tab.
-                    _tabs.RemoveAll(s => !ReferenceEquals(s, match) && s.Name == t.Name && Same(s));
+                    // Another stored tab holding this name got it by mistake; it keeps its items (a real copy of this
+                    // tab is dropped below by its contents).
+                    foreach (var s in _tabs)
+                        if (!ReferenceEquals(s, match) && s.Name == t.Name) s.Name = null;
                 }
                 // Items that moved here from another tab leave it.
                 foreach (var other in _tabs)
                     if (!ReferenceEquals(other, match))
                         foreach (var k in t.Items.Keys) other.Items.Remove(k);
             }
+            // A stored copy of a tab just read (same items, under another size or id), not itself on screen now.
+            _tabs.RemoveAll(s => !matched.Contains(s) && matched.Any(m => IsCopy(s, m)));
+        }
+    }
+
+    /// <summary>Two stored tabs holding (almost) the same items are one tab read twice, whatever names they got
+    /// (an older build could give a tab the name of the one beside it while switching); tiny tabs (a single
+    /// waystone) are left alone, as two real tabs can hold the same one or two things.</summary>
+    private static bool IsCopy(Tab a, Tab b)
+        => a.Items.Values.Select(e => e.Name).Distinct().Count() >= MinCopyNames
+           && b.Items.Values.Select(e => e.Name).Distinct().Count() >= MinCopyNames
+           && Likeness(a.Items, b.Items) >= CopyLikeness;
+
+    /// <summary>Drop stored copies, keeping the most recently read (named first).</summary>
+    private void DropCopies()
+    {
+        lock (_gate)
+        {
+            var keep = new List<Tab>();
+            foreach (var t in _tabs.OrderByDescending(t => t.Name != null).ThenByDescending(t => t.Seen))
+                if (!keep.Any(k => IsCopy(k, t))) keep.Add(t);
+            _tabs.RemoveAll(t => !keep.Contains(t));
+        }
     }
 
     /// <summary>Counted item totals by name, over every tab collected.</summary>
@@ -190,7 +231,7 @@ public sealed class StashValuer
         static Dictionary<string, int> Sum(IEnumerable<Entry> e) => e.GroupBy(x => x.Name).ToDictionary(g => g.Key, g => g.Sum(x => x.Stack));
         lock (_gate)
             saved = new Saved(SavedVersion, _tabs.Where(t => t.Items.Count > 0)
-                .Select(t => new SavedTab(t.Cols, t.Rows, t.Normal, Sum(t.Items.Values.Where(e => e.Fixed)), Sum(t.Items.Values.Where(e => !e.Fixed)), t.Name))
+                .Select(t => new SavedTab(t.Cols, t.Rows, t.Normal, Sum(t.Items.Values.Where(e => e.Fixed)), Sum(t.Items.Values.Where(e => !e.Fixed)), t.Name, t.Seen))
                 .ToList());
         var key = JsonSerializer.Serialize(saved, Json);
         if (key != _savedKey)

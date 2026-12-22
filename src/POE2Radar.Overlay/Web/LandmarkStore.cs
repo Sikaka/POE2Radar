@@ -83,8 +83,7 @@ public sealed class LandmarkStore
             if (clean.Length == 0) continue;
             if (WildcardMatcher.HasWildcard(clean)
                 ? WildcardMatcher.IsLikeMatch(normalized, clean) || (detailName != null && WildcardMatcher.IsLikeMatch(detailName, clean))
-                : normalized.Contains(clean, StringComparison.OrdinalIgnoreCase) ||
-                  (detailName != null && detailName.Contains(clean, StringComparison.OrdinalIgnoreCase)))
+                : normalized.Contains(clean, StringComparison.OrdinalIgnoreCase) || path.Contains(pattern, StringComparison.OrdinalIgnoreCase))
             { label = value; return true; }
         }
         return false;

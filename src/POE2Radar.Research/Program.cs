@@ -35,7 +35,8 @@ if (HasFlag(args, "--verify-fields"))
     return POE2Radar.Research.RecoveryVerify.Run(process, reader);
 
 if (HasFlag(args, "--verify-new-offsets"))
-    return LiveFeatureCheck.Run(process, reader, HasFlag(args, "--sample-distant"));
+    return LiveFeatureCheck.Run(process, reader, HasFlag(args, "--sample-distant"),
+        HasFlag(args, "--sample-expedition"), HasFlag(args, "--sample-ui-items"), HasFlag(args, "--sample-community"));
 
 if (HasFlag(args, "--smoke"))
     return RecoveryVerify.Smoke(process, reader, HasFlag(args, "--core-only"));
@@ -213,7 +214,7 @@ if (HasFlag(args, "--ground-tags"))
     var drops = liveG.Entities(areaG, playerG).Where(e => e.ItemName is { Length: > 0 } || e.ItemArt is { Length: > 0 }).ToList();
     var byAddr = drops.ToDictionary(e => e.Address);
     Console.WriteLine($"{drops.Count} dropped items");
-    foreach (var (el0, _, _) in liveG.ScanLootLabels(igsG))
+    foreach (var (el0, _) in liveG.ScanLootLabels(igsG))
     {
         var rect = liveG.TryUiElementRect(el0, 2560, 1440, out var rx, out var ry, out var rw, out var rh) ? $"({rx:0},{ry:0} {rw:0}x{rh:0})" : "(no rect)";
         Console.WriteLine($"0x{el0:X} {rect} \"{ReadStdWString(reader, el0 + Poe2.UiElement.Text).Replace("\n", " / ")}\"");
@@ -607,7 +608,7 @@ Console.WriteLine("  --serverdata               dump ServerData (AreaInstance+0x
 Console.WriteLine("  --league [--needle <str>]  find the league-name string (HC/SC) in ServerData for price auto-detect");
 Console.WriteLine("  --recover [--deep | --root-only]  search for the game state and recover the in-zone chain");
 Console.WriteLine("  --smoke [--core-only]      check radar data; core-only gates on player, entities and map projection");
-Console.WriteLine("  --verify-new-offsets [--sample-distant]  validate room, sleeping-map, item and league readers");
+Console.WriteLine("  --verify-new-offsets [--sample-distant]  validate room, sleeping-map, item and league readers; optionally sample distant markers for up to 8 seconds");
 Console.WriteLine("  --wait-area [--secs N]     wait for the local-player chain in this game process");
 Console.WriteLine("  --monitor-areas [--secs N] log core checks on area changes while playing");
 Console.WriteLine("  --map-probe                report the map candidates, geometry, and projection");
@@ -4023,8 +4024,8 @@ static int RunMonolith(ProcessHandle process, MemoryReader reader)
             : m.AnchorIdx >= 0 ? $"anchor={catalog.RuneName(m.AnchorIdx)} (idx {m.AnchorIdx}) @ hole {m.AnchorPos + 1}"
             : "anchor decode FAILED";
         Console.WriteLine($"   ✓ N={m.HoleCount} holes   {kind}   collected={m.Collected}");
-        Console.WriteLine($"   raw: {live.DescribeMonolithAnchor(device)}");
         if (m.AnchorIdx < 0 && !m.IsUnique) DumpMonolithAnchor(reader, device);
+        Console.WriteLine($"   raw: {live.DescribeMonolithAnchor(device)}");
 
         var offers = catalog.Offers(m.AnchorIdx, m.AnchorPos, m.HoleCount, m.IsUnique, areaLevel);
         Console.WriteLine($"   offers {offers.Count} recipe(s):");
@@ -4982,7 +4983,7 @@ static int RunItemHover(ProcessHandle process, MemoryReader reader, int secs)
     var uiRoot = SafePtr(reader, igs + Poe2.InGameState.UiRoot);
     if (uiRoot == 0) { Console.Error.WriteLine("no UiRoot."); return 1; }
 
-    const int SlotItemOff = Poe2.Ritual.TileSlotItem; // item-slot UiElement → item entity (flask bar / ritual tiles)
+    const int SlotItemOff = Poe2.Ritual.TileSlotItem; // validated item-slot UiElement → item entity
     const uint VisMask = 1u << Poe2.UiElement.FlagVisibleBit;
 
     // Resolve a qword to a Metadata/Items entity — directly, or via one dereference.
@@ -5083,7 +5084,7 @@ static int RunItemHover(ProcessHandle process, MemoryReader reader, int secs)
                     var q = (nint)BitConverter.ToInt64(sbody, o);
                     if (AsItem(q) is { } di) lineB = $"sub+0x{o:X} → item 0x{di.item:X}  {Identity(di.item)}";
                     else if (q != 0 && SafePtr(reader, q + SlotItemOff) is var sd && sd != 0 && ResolveComponentAddr(reader, sd, "RenderItem") != 0)
-                        lineB = $"sub+0x{o:X} → elem 0x{q:X}(+0x4F8)→ 0x{sd:X}  {Identity(sd)}";
+                        lineB = $"sub+0x{o:X} → elem 0x{q:X}(+0x{SlotItemOff:X})→ 0x{sd:X}  {Identity(sd)}";
                 }
         }
 

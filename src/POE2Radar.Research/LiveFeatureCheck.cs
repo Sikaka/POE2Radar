@@ -6,7 +6,8 @@ namespace POE2Radar.Research;
 /// <summary>Read-only checks of the newly integrated encounter, room and gear readers on a loaded area.</summary>
 internal static class LiveFeatureCheck
 {
-    public static int Run(ProcessHandle process, MemoryReader reader, bool sampleDistant = false)
+    public static int Run(ProcessHandle process, MemoryReader reader, bool sampleDistant,
+        bool sampleExpedition = false, bool sampleItems = false, bool sampleCommunity = false)
     {
         var slot = AobScanner.FindGameStateSlots(process, reader)
             .FirstOrDefault(s => new Poe2Live(reader, s).TryResolve(out _, out _, out _));
@@ -15,7 +16,14 @@ internal static class LiveFeatureCheck
         var hash = live.AreaHash(area);
         var terrain = live.Terrain(area);
         var awake = live.Entities(area, player);
-        Console.WriteLine($"Area {live.AreaCode(area)} / {live.AreaName(area)}, instance {hash}; entity dots={awake.Count}");
+        Console.WriteLine($"Area {live.AreaCode(area)} / {live.AreaName(area)}, instance {hash}; awake dots={awake.Count}");
+        var shrines = awake.Where(e => e.Metadata.StartsWith("Metadata/Shrines/", StringComparison.OrdinalIgnoreCase)).ToArray();
+        Console.WriteLine($"  Shrine sample: {shrines.Length} visible shrine entities");
+        foreach (var entity in shrines.Take(8))
+        {
+            var used = live.ReadShrineUsedState(entity.Address);
+            Console.WriteLine($"    {entity.Metadata}, used={used?.ToString() ?? "unreadable"}, icon complete={entity.IconComplete}");
+        }
         VerifySleepingMap(reader, area, live.AwakeOffset);
         VerifyRoomGraph(reader, area, terrain);
         VerifyTileDetails(reader, area + live.TerrainOffset);
@@ -26,6 +34,26 @@ internal static class LiveFeatureCheck
             Console.WriteLine($"  Landmarks: {tiles.Count} original, {rooms.Count - tiles.Count} additional room markers");
             foreach (var room in rooms.Where(r => r.Path.EndsWith(".arm", StringComparison.OrdinalIgnoreCase)).Take(12))
                 Console.WriteLine($"    {room.CuratedName} @ {room.Center}: {room.Path}");
+            if (sampleCommunity)
+            {
+                var community = live.Landmarks(area, terrain, includeRooms: true, includeCommunity: true);
+                var onWalkable = community.Count(m =>
+                {
+                    int x = (int)m.Center.X, y = (int)m.Center.Y;
+                    return x >= 0 && y >= 0 && x < terrain.Width && y < terrain.Height && terrain.Walkable[y * terrain.Width + x] != 0;
+                });
+                Console.WriteLine($"    Expanded landmarks: {community.Count} markers, {onWalkable} on walkable cells, {community.Count(m => m.Community)} community objectives");
+                foreach (var marker in community.Where(m => m.Community).Take(16))
+                    Console.WriteLine($"    Community: {marker.CuratedName} @ {marker.Center}: {marker.Path}");
+            }
+        }
+        if (sampleExpedition)
+        {
+            var expedition = new Poe2Expedition(reader);
+            var snapshot = expedition.Read(live, state, area, live.AreaCode(area), awake);
+            Console.WriteLine($"  Expedition: encountered={snapshot.HasEncounter}, detonated={snapshot.Detonated}, counter={snapshot.CounterVerified}, explosives={snapshot.RemainingExplosives}/{snapshot.TotalExplosives}");
+            Console.WriteLine($"    Remnants={snapshot.Remnants.Count}, readable mods={snapshot.Remnants.Count(r => r.Mods.Count > 0)}, markers={snapshot.Targets.Count}, placed={snapshot.PlacedExplosives.Count}, radius={snapshot.AutoRadiusGrid:F1}, range={snapshot.AutoRangeGrid:F1}");
+            foreach (var target in snapshot.Targets.Take(12)) Console.WriteLine($"    {target.Kind} @ {target.Grid}: {target.SubMeta}");
         }
 
         // Check the actual hover reader, and compare its item identity against both candidate UiElement slots.
@@ -35,6 +63,18 @@ internal static class LiveFeatureCheck
         {
             var width = rect.right - rect.left;
             var height = rect.bottom - rect.top;
+            if (sampleItems)
+            {
+                var panels = live.ReadOpenItemPanels(state, width, height);
+                Console.WriteLine($"  Vendor/stash: {panels.Count} verified slots, {panels.Count(s => s.Item.Mods.Count > 0)} with readable affixes");
+                foreach (var item in panels.Take(12))
+                    Console.WriteLine($"    {item.Panel}: {item.Item.BaseName} ({item.Item.Rarity}), sockets={item.Item.Sockets}, mods={item.Item.Mods.Count}, current={live.ItemSlotStillVisible(item.Element, item.Item.ItemAddr)}");
+                var valuation = live.ScanOpenItemPanels(state, width, height, valuation: true, includeInventory: true, inspectMods: false);
+                var valueSlots = valuation.Slots.Where(s => s.InViewport && s.Panel is UiItemPanelKind.Stash or UiItemPanelKind.Inventory).ToArray();
+                Console.WriteLine($"  Stash valuation: {valueSlots.Length} visible slots, complete={valuation.Complete}");
+                foreach (var item in valueSlots.Take(12))
+                    Console.WriteLine($"    {item.Panel}: {item.Item.BaseName} ×{item.Item.Stack} ({item.Item.Rarity}), current={live.ItemSlotStillVisible(item.Element, item.Item.ItemAddr)}");
+            }
             if (Win.GetCursorPos(out var cursor) && Win.ScreenToClient(hwnd, ref cursor))
             {
                 var hover = live.ReadHoveredItem(state, width, height, cursor.X, cursor.Y);
@@ -64,9 +104,23 @@ internal static class LiveFeatureCheck
             var monolith = live.ReadMonolith(entity.Address);
             Console.WriteLine($"  Expedition: resolved={monolith.Resolved}, unique={monolith.IsUnique}, holes={monolith.HoleCount}, anchor={monolith.AnchorIdx}, position={monolith.AnchorPos}");
         }
-        if (sampleDistant)
+        if (sampleDistant && terrain != null)
         {
-            Console.WriteLine($"  Entities (incl. sleeping scan): {awake.Count} total, {awake.Count(e => e.Category == Poe2Live.EntityCategory.Monster)} monsters, {awake.Count(e => e.Category == Poe2Live.EntityCategory.Chest)} chests");
+            Console.WriteLine("  Sampling bounded distant-entity reader for up to eight seconds…");
+            var until = Environment.TickCount64 + 8000;
+            var best = new List<Poe2Live.EntityDot>();
+            while (Environment.TickCount64 < until)
+            {
+                if (!live.TryResolve(out _, out var current, out _) || current != area || live.AreaHash(current) != hash) break;
+                var dots = new List<Poe2Live.EntityDot>(awake);
+                live.AppendDistantEntities(dots, area, hash, terrain, true);
+                var distant = dots.Where(e => e.Address == 0).ToList();
+                if (distant.Count > best.Count) best = distant;
+                if (distant.Count > 0) break;
+                Thread.Sleep(20);
+            }
+            Console.WriteLine($"  Distant reader: {best.Count} published markers, {best.Count(e => e.Category == Poe2Live.EntityCategory.Monster)} monsters, {best.Count(e => e.Category == Poe2Live.EntityCategory.Chest)} chests");
+            foreach (var dot in best.Take(6)) Console.WriteLine($"    {dot.Metadata} at {dot.Grid}, HP={dot.HpCur}/{dot.HpMax}");
         }
         return live.TryResolve(out _, out var endArea, out _) && endArea == area && live.AreaHash(endArea) == hash ? 0 : 1;
     }

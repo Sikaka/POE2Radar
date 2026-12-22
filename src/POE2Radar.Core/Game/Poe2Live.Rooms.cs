@@ -25,7 +25,6 @@ public sealed partial class Poe2Live
         _roomRetryAt = now + 2000;
         var areaCode = AreaCode(area);
         var rules = RoomLandmarkCatalog.ForArea(areaCode);
-
         if (!RoomVector(area + Poe2.AreaInstance.AreaGraphs, Poe2.AreaGraph.Stride, 64, out var graphFirst, out var graphCount))
             return tiles;
         var candidates = new List<RoomLandmarkMerger.Candidate>();

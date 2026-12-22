@@ -16,7 +16,7 @@ internal static class DashboardHtml
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>POE2Radar — Console</title>
+<title>POE2Radar 繁中增強版</title>
 <!-- Self-contained: no external fonts/CDNs. Falls back to local system serif/mono fonts. -->
 <style>
   :root{
@@ -169,6 +169,18 @@ internal static class DashboardHtml
   .shTip{position:absolute; pointer-events:none; background:var(--bg2); border:1px solid var(--line); border-radius:3px; padding:8px 10px; font-size:11px; color:var(--ink); white-space:nowrap; display:none; z-index:2}
   .shTip .tt{color:var(--ink-dim); margin-bottom:4px}
   .shTip .tv{color:var(--gold-bright); font-size:13px; margin-bottom:4px}
+  .view[data-view=maps] [hidden]{display:none}
+  #mpRel th,#mpRel td:not(:first-child){white-space:nowrap}
+  .mpKpis{display:flex; flex-wrap:wrap; gap:10px 28px; margin:6px 0 10px}
+  .mpKpi .v{font-size:20px; color:var(--gold-bright)}
+  .mpKpi .l{font-size:11px; color:var(--ink-dim); margin-top:2px}
+  .mpCols{display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:6px 28px; padding:8px 0}
+  .mpMod{font-size:12px; color:var(--ink-dim); padding:2px 0}
+  .mpRun{border-bottom:1px dotted var(--line-soft)}
+  .mpRun summary{cursor:pointer; display:flex; flex-wrap:wrap; gap:4px 16px; padding:7px 0; font-size:12px; color:var(--ink)}
+  .mpRun summary .dim{color:var(--ink-dim)}
+  .mpRun summary .nm{flex:1; min-width:140px}
+  .mpRun summary .val{color:var(--gold-bright); min-width:80px; text-align:right}
   .shTable{width:100%; border-collapse:collapse; font-size:12px; margin-top:6px}
   .shTable th{color:var(--ink-faint); font-weight:400; text-align:right; padding:4px 6px; border-bottom:1px solid var(--line-soft)}
   .shTable th:first-child,.shTable td:first-child{text-align:left}
@@ -374,7 +386,7 @@ internal static class DashboardHtml
 <div class="shell">
   <header>
     <div class="mark">
-      <h1>POE2RADAR</h1>
+      <h1>POE2RADAR <small style="font-size:.5em;font-weight:600;opacity:.7;letter-spacing:0">繁中增強版</small></h1>
     </div>
     <div class="hgap"></div>
     <div class="area-chip" id="areaChip">— <b>·</b></div>
@@ -425,8 +437,10 @@ internal static class DashboardHtml
         <button class="tab on" data-tab="filters">Rules</button>
         <button class="tab" data-tab="landmarks">Landmarks</button>
         <button class="tab" data-tab="atlas">Atlas</button>
+        <button class="tab" data-tab="expedition">Expedition</button>
         <button class="tab" data-tab="value">Item Value</button>
         <button class="tab" data-tab="stash">Stash Value</button>
+        <button class="tab" data-tab="maps">Map Statistics</button>
         <button class="tab" data-tab="settings">Settings</button>
       </div>
 
@@ -552,6 +566,101 @@ internal static class DashboardHtml
         </div>
       </section>
 
+      <section class="view" data-view="expedition" hidden>
+        <div class="panel-grid">
+          <div class="card" style="grid-column:1/-1">
+            <h3 style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">Expedition Explosive Planner
+              <span class="tag" id="expStatus">no encounter</span>
+              <span style="flex:1"></span>
+              <button class="addbtn" id="expStart" style="width:auto;margin:0;padding:7px 14px">&#9654; Start Search</button>
+              <button class="chip" id="expStop" style="padding:7px 12px" hidden>&#9632; Stop</button>
+              <button class="chip" id="expClear" style="padding:7px 12px">&#10005; Clear</button>
+            </h3>
+            <div class="row"><div class="rl hint-row">All Expedition settings and scoring live here in the web app. The in-game overlay strictly renders <b>explosive blast circles, pathing lines (#1&ndash;#N), and red X markers on avoided remnants</b>.</div></div>
+            <div id="expSummary" class="controls" style="margin:6px 0 10px;gap:10px;flex-wrap:wrap"></div>
+            <div id="expStepsWrap" hidden>
+              <div style="font-size:12px;opacity:.75;margin:6px 0 4px" id="expScoreHdr"></div>
+              <div style="overflow-x:auto"><table id="expStepsTbl" style="width:100%;border-collapse:collapse;font-size:12px;font-family:monospace"></table></div>
+            </div>
+            <div id="expRemnantsWrap" hidden style="margin-top:10px">
+              <div style="font-size:12px;opacity:.75;margin-bottom:4px">Detected Remnants in Area</div>
+              <div id="expRemnantsList" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:6px;font-size:11px"></div>
+            </div>
+          </div>
+
+          <div class="card" style="grid-column:1/-1">
+            <h3>Bricking / Danger Remnants <span class="tag">&middot; avoided by planner &amp; marked with a red X</span></h3>
+            <div class="row"><div class="rl hint-row">Toggle mods that brick or threaten your build. Highlighted with a dot when present in your current Expedition.</div></div>
+            <div id="expDangerChips" class="controls" style="flex-wrap:wrap;gap:6px;margin-top:6px"></div>
+          </div>
+
+          <div class="card">
+            <h3>Overlay &amp; Explosives</h3>
+            <div class="row"><div class="rl">Enable Expedition overlay</div>
+              <label class="sw"><input type="checkbox" data-exp="enabled"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Planned explosive circles<small>purple blast rings for suggested placements</small></div>
+              <span class="trow-ctl"><input type="color" class="i-color" data-expc="plannedCircleColor"><label class="sw"><input type="checkbox" data-exp="showPlannedCircles"><span class="track"></span><span class="knob"></span></label></span></div>
+            <div class="row"><div class="rl">Placed explosive circles<small>live blast rings for charges you placed</small></div>
+              <span class="trow-ctl"><input type="color" class="i-color" data-expc="placedCircleColor"><label class="sw"><input type="checkbox" data-exp="showPlacedCircles"><span class="track"></span><span class="knob"></span></label></span></div>
+            <div class="row"><div class="rl">Merge overlapping circles<small>draw outer perimeter only</small></div>
+              <label class="sw"><input type="checkbox" data-exp="mergeOverlappingCircles"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Pathing in 3D world<small>connect Detonator &rarr; #1 &rarr; #N</small></div>
+              <span class="trow-ctl"><input type="color" class="i-color" data-expc="worldPathColor"><label class="sw"><input type="checkbox" data-exp="showPathInWorld"><span class="track"></span><span class="knob"></span></label></span></div>
+            <div class="row"><div class="rl">Pathing on large map</div>
+              <span class="trow-ctl"><input type="color" class="i-color" data-expc="mapPathColor"><label class="sw"><input type="checkbox" data-exp="showPathOnMap"><span class="track"></span><span class="knob"></span></label></span></div>
+            <div class="row"><div class="rl">Red X on bricking remnants<small>shows why the path curves away</small></div>
+              <label class="sw"><input type="checkbox" data-exp="showWarningRemnants"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Hide A* nav lines in Grand Expeditions<small>keeps monolith reward values visible without path clutter</small></div>
+              <label class="sw"><input type="checkbox" data-exp="hideNavPathsInExpedition"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Calculate path hotkey<small>starts the read-only explosive planner during an active Expedition</small></div>
+              <select class="numin" style="width:100px" data-exps="calculateHotkey">
+                <option value="None">None</option><option value="F1">F1</option><option value="F2">F2</option>
+                <option value="F3">F3</option><option value="F4">F4</option><option value="F5">F5</option>
+                <option value="Insert">Insert</option><option value="Home">Home</option><option value="End">End</option>
+                <option value="PageUp">PageUp</option><option value="PageDown">PageDown</option><option value="Pause">Pause</option>
+                <option value="Numpad0">Numpad0</option><option value="Numpad1">Numpad1</option><option value="Numpad2">Numpad2</option>
+                <option value="Numpad3">Numpad3</option><option value="Numpad4">Numpad4</option><option value="Numpad5">Numpad5</option>
+                <option value="Numpad6">Numpad6</option><option value="Numpad7">Numpad7</option><option value="Numpad8">Numpad8</option><option value="Numpad9">Numpad9</option>
+              </select></div>
+            <div class="row"><div class="rl">Explosives override<small>0 = auto-read from HUD</small></div>
+              <input class="numin" type="number" step="1" min="0" max="40" data-expn="explosivesOverride"></div>
+            <div class="row"><div class="rl">Radius override (grid)<small>0 = auto (30 + area %)</small></div>
+              <input class="numin" type="number" step="1" min="0" max="200" data-expn="radiusOverrideGrid"></div>
+            <div class="row"><div class="rl">Range override (grid)<small>0 = auto (87 + area %)</small></div>
+              <input class="numin" type="number" step="1" min="0" max="300" data-expn="rangeOverrideGrid"></div>
+            <div class="row"><div class="rl">Search time (seconds)</div>
+              <input class="numin" type="number" step="0.5" min="0.5" max="30" data-expn="maxSearchSeconds"></div>
+            <div class="row"><div class="rl">Search threads</div>
+              <input class="numin" type="number" step="1" min="1" max="4" data-expn="searchThreads"></div>
+          </div>
+
+          <div class="card">
+            <h3>Target Weights</h3>
+            <div class="row"><div class="rl">Monolith value weight (per 1 ex)<small>high-value monoliths (e.g. 222 ex) pull the explosive path</small></div><input class="numin" type="number" step="0.1" min="0" max="10" data-expn="monolithExWeight"></div>
+            <div class="row"><div class="rl">Runic Monster (map)</div><input class="numin" type="number" step="0.1" min="0" max="20" data-expn="runicMonsterWeight"></div>
+            <div class="row"><div class="rl">Runic Monster (logbook)</div><input class="numin" type="number" step="0.1" min="0" max="20" data-expn="runicMonsterLogbookWeight"></div>
+            <div class="row"><div class="rl">Normal Monster</div><input class="numin" type="number" step="0.1" min="0" max="10" data-expn="normalMonsterWeight"></div>
+            <div class="row"><div class="rl">Currency Chest</div><input class="numin" type="number" step="0.1" min="0" max="20" data-expn="chestCurrencyWeight"></div>
+            <div class="row"><div class="rl">League / Artifact Chest</div><input class="numin" type="number" step="0.1" min="0" max="20" data-expn="chestLeagueWeight"></div>
+            <div class="row"><div class="rl">Waystone / Map Chest</div><input class="numin" type="number" step="0.1" min="0" max="20" data-expn="chestMapsWeight"></div>
+            <div class="row"><div class="rl">Unique Chest</div><input class="numin" type="number" step="0.1" min="0" max="20" data-expn="chestUniquesWeight"></div>
+            <div class="row"><div class="rl">Other Chests</div><input class="numin" type="number" step="0.1" min="0" max="20" data-expn="chestOtherWeight"></div>
+            <div class="row"><div class="rl">Logbook Cave (Runic &times; / Artifact &times;)</div>
+              <span class="trow-ctl"><input class="numin" type="number" step="1" min="0" max="20" data-expn="logbookCaveRunicMul" style="width:54px"><input class="numin" type="number" step="1" min="0" max="20" data-expn="logbookCaveArtifactMul" style="width:54px"></span></div>
+            <div class="row"><div class="rl">Logbook Boss (Runic &times;)</div><input class="numin" type="number" step="1" min="0" max="30" data-expn="logbookBossRunicMul"></div>
+            <div class="controls" style="margin-top:10px">
+              <button class="chip" id="expReset">Reset Defaults</button>
+              <span class="saved" id="savedMsgExp">&#10003; saved</span>
+            </div>
+          </div>
+
+          <div class="card" style="grid-column:1/-1">
+            <h3>Remnant Upside Modifiers <span class="tag">&middot; Multiplier &times; (1 + Increase) applied to same &amp; later explosives</span></h3>
+            <div id="expUpsideTable" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:8px;margin-top:6px"></div>
+          </div>
+        </div>
+      </section>
+
       <section class="view" data-view="settings" hidden>
         <div class="panel-grid">
           <div class="card">
@@ -563,6 +672,10 @@ internal static class DashboardHtml
               </select></div>
             <div class="row"><div class="rl">Show terrain<small>walkable-terrain bitmap</small></div>
               <label class="sw"><input type="checkbox" data-set="showTerrain"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Distant entities<small>Read the sleeping entity map for far monsters, chests and Abyss markers (experimental)</small></div>
+              <label class="sw"><input type="checkbox" data-set="showDistantEntities"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Remember Abyss markers<small>retain observed pits, cracks and depths entrances until leaving the area; display rules still apply</small></div>
+              <label class="sw"><input type="checkbox" data-set="rememberAbyssMarkers"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Room landmarks<small>Discover campaign objectives from AreaGraph rooms (experimental)</small></div>
               <label class="sw"><input type="checkbox" data-set="showRoomLandmarks"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Community landmarks<small>additional area-scoped tile and live entity targets</small></div>
@@ -665,11 +778,11 @@ internal static class DashboardHtml
                 <option value="Either">Either (HP or ES)</option>
               </select></div>
             <div class="row"><div class="rl">Life threshold %<small>tap life flask below this Life %</small></div>
-              <input class="numin" type="number" step="1" min="0" max="100" data-set="lifeThresholdPct"></div>
+              <input class="numin" type="number" step="1" min="0" max="300" data-set="lifeThresholdPct"></div>
             <div class="row"><div class="rl">ES threshold %<small>tap life flask below this Energy Shield % (ES / Either modes)</small></div>
               <input class="numin" type="number" step="1" min="0" max="100" data-set="esThresholdPct"></div>
             <div class="row"><div class="rl">Mana threshold %<small>tap mana flask below this Mana %</small></div>
-              <input class="numin" type="number" step="1" min="0" max="100" data-set="manaThresholdPct"></div>
+              <input class="numin" type="number" step="1" min="0" max="300" data-set="manaThresholdPct"></div>
             <div class="row"><div class="rl">Life flask key</div>
               <input class="numin keyin" type="text" maxlength="1" data-set="lifeKey"></div>
             <div class="row"><div class="rl">Mana flask key</div>
@@ -709,6 +822,39 @@ internal static class DashboardHtml
               <table class="shTable" id="shItems"></table>
               <details style="margin-top:12px"><summary style="cursor:pointer;color:var(--ink-dim);font-size:11px">Data table</summary><table class="shTable" id="shPoints"></table></details>
             </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="view" data-view="maps" hidden>
+        <div class="panel-grid">
+          <div class="card" style="grid-column:1/-1">
+            <h3>This Map <span class="tag" id="mpNowName" data-noi18n-text></span></h3>
+            <div class="row"><div class="rl hint-row" id="mpNone">Not in a map. Recording starts by itself when you enter one.</div></div>
+            <div class="mpKpis" id="mpNow" hidden></div>
+            <details id="mpNowMore" hidden style="margin-top:8px"><summary style="cursor:pointer;color:var(--ink-dim);font-size:11px">Bonuses and drops</summary><div id="mpNowBody" data-noi18n-text></div></details>
+          </div>
+          <div class="card" style="grid-column:1/-1">
+            <h3>All Maps</h3>
+            <div class="row"><div class="rl hint-row">Counts currency, runes, omens and everything else priced by name that drops near you, also what the loot filter hides or you don&rsquo;t pick up. Gear, waystones, tablets and items bought at a ritual altar are not counted. Prices are those of the moment the map was played.</div></div>
+            <div class="mpKpis" id="mpAll"></div>
+            <div class="row"><div class="rl">Measure drops by</div>
+              <select class="numin" id="mpMetric" style="width:240px">
+                <option value="value">Value per map (ex)</option><option value="perMin">Value per minute (ex)</option><option value="perKill">Value per 100 kills (ex)</option><option value="count">Items per map</option><option value="gold">Gold per map</option></select></div>
+            <div class="row"><div class="rl">Only finished maps<small>leave out maps you left before the game called them complete</small></div>
+              <input type="checkbox" id="mpDone"></div>
+          </div>
+          <div class="card" style="grid-column:1/-1">
+            <h3>Bonus Against Drops</h3>
+            <div class="row"><div class="rl">Bonus</div><select class="numin" id="mpX" data-noi18n-text style="width:420px"></select></div>
+            <div id="mpEmpty" class="row"><div class="rl hint-row">No finished maps yet.</div></div>
+            <div class="shWrap" id="mpPlot" hidden><svg id="mpChart" role="img" aria-label="Bonus against drops, one dot per map"></svg><div class="shTip" id="mpTip" data-noi18n-text></div></div>
+            <div class="row"><div class="rl hint-row">The link runs from &minus;1 to +1: near +1, maps with more of the bonus dropped more; near 0, no visible link. It compares ranks, so one lucky drop can&rsquo;t decide it. It is not proof: bonuses often come together, and with few maps chance looks like a pattern.</div></div>
+            <table class="shTable" id="mpRel"></table>
+          </div>
+          <div class="card" style="grid-column:1/-1">
+            <h3>Recorded Maps</h3>
+            <div id="mpRuns"></div>
           </div>
         </div>
       </section>
@@ -758,6 +904,7 @@ internal static class DashboardHtml
             <div class="chips" id="giCats">
               <span class="chip" data-gicat="Uniques">Uniques</span>
               <span class="chip" data-gicat="Currency">Currency</span>
+              <span class="chip" data-gicat="Forgemarks">Forgemarks</span>
               <span class="chip" data-gicat="Runes">Runes</span>
               <span class="chip" data-gicat="SoulCores">Soul Cores</span>
               <span class="chip" data-gicat="UncutGems">Uncut Gems</span>
@@ -780,8 +927,12 @@ internal static class DashboardHtml
               <input class="numin" type="number" step="0.1" min="0" data-gi="otherMinEx"></div>
             <div class="row"><div class="rl">Ritual altar min<small>hide prices under this in the ritual reward window (Ex), 0 = show all</small></div>
               <input class="numin" type="number" step="0.1" min="0" data-gi="ritualMinEx"></div>
+            <div class="row"><div class="rl">Ritual altar jackpot<small>rewards worth at least this many Divine Orbs get a pulsing frame and a large chip, 0 = off</small></div>
+              <input class="numin" type="number" step="0.1" min="0" data-gi="ritualJackpotMinDiv"></div>
             <div class="row"><div class="rl">Highlight threshold<small>border/emphasis at or above this value (Ex)</small></div>
               <input class="numin" type="number" step="1" min="0" data-gi="highlightMinEx"></div>
+            <div class="row"><div class="rl">Currency-relative price colours<small>gray, green, yellow, cyan and magenta using Chaos and Divine exchange rates</small></div>
+              <label class="sw"><input type="checkbox" data-gi="useCurrencyPriceTiers"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl hint-row">Unidentified uniques reveal their NAME + value; everything else (identified uniques, currency, runes, essences, …) shows the value only.</div></div>
           </div>
 
@@ -890,7 +1041,6 @@ async function initI18n(){
             patterns:((r.ui&&r.ui.patterns)||[]).map(([p,x])=>[new RegExp(p),x])};
       for(const [k,v] of Object.entries((r.ui&&r.ui.text)||{})) I18N.text[_ws(k)]=v;
       document.documentElement.lang=r.lang;
-      document.title=T('POE2Radar — Console');
       i18nNode(document.body);
       new MutationObserver(ms=>{ for(const m of ms){
         if(m.type==='characterData') i18nNode(m.target);
@@ -915,7 +1065,9 @@ $$('.tab').forEach(t=>t.onclick=()=>{
   if(activeTab==='filters') loadFilters();
   if(activeTab==='landmarks') loadLandmarks();
   if(activeTab==='atlas'){ if(!atlasData) loadAtlas(); else renderAtlas(); }
+  if(activeTab==='expedition') pollExpedition(true);
   if(activeTab==='stash'){ pollStash(); shKey=''; pollStashHistory(); }
+  if(activeTab==='maps'){ mpKey=''; pollMaps(); }
 });
 
 /* ── polling (left rail vitals/zone/census) ── */
@@ -929,7 +1081,9 @@ async function tick(){
     try{ zone = await getJSON('/api/zone'); }catch(e){ zone=null; }
     renderState();
     if(activeTab==='stash'){ pollStash(); if(Date.now()-shPolled>30000){ shPolled=Date.now(); pollStashHistory(); } }
+    if(activeTab==='maps'&&Date.now()-mpPolled>3000) pollMaps();
     if(activeTab==='value'){ pollPrices(); pollLearned(); }   // keep the league/status live (prices load a few s after launch)
+    if(activeTab==='expedition') pollExpedition(false);
     if(activeTab==='settings') pollAutoRadar();
   }catch(e){ setConn(false); }
 }
@@ -1192,6 +1346,83 @@ function drawStashChart(pts){
   };
   hit.onmouseleave=()=>{ tip.style.display='none'; cross.setAttribute('visibility','hidden'); dot.setAttribute('visibility','hidden'); };
 }
+/* ── map statistics ── */
+let mpData=null, mpKey='', mpPolled=0, mpX='@mapRarity', mpAllRel=null;
+const MP_NAMES={'@playerRarity':'Your item rarity %','@mapRarity':'Map item rarity in total %','@packSize':'Pack size in total %','@level':'Area level'};
+const mpName=f=>MP_NAMES[f]?T(MP_NAMES[f]):f;
+const mpNum=v=>v==null?'—':Math.abs(v)>=1000?Math.round(v).toLocaleString('en-US'):String(+v.toFixed(Math.abs(v)>=100?0:Math.abs(v)>=10?1:2));
+const mpEx=v=>v>0?mpNum(v)+' ex':'—';
+const mpEl=(tag,txt,cls)=>{ const n=document.createElement(tag); if(txt!=null) n.textContent=txt; if(cls) n.className=cls; return n; };
+$('#mpMetric').onchange=()=>{ mpKey=''; pollMaps(); }; $('#mpDone').onchange=()=>{ mpKey=''; pollMaps(); };
+$('#mpX').onchange=()=>{ mpX=$('#mpX').value; if(mpData) drawMapChart(mpData.runs); };
+window.addEventListener('resize',()=>{ if(mpData&&activeTab==='maps') drawMapChart(mpData.runs); });
+function mpKpis(box,list){ box.textContent=''; for(const [label,val] of list){ const d=mpEl('div',null,'mpKpi'); d.append(mpEl('div',val,'v'),mpEl('div',T(label),'l')); d.firstChild.setAttribute('data-noi18n-text',''); box.append(d); } }
+function mpDetail(box,r){
+  box.textContent=''; const g=mpEl('div',null,'mpCols'), a=mpEl('div'), b=mpEl('table',null,'shTable');
+  for(const m of r.mods) a.append(mpEl('div',m,'mpMod')); if(!r.mods.length) a.append(mpEl('div',T('No bonuses read'),'mpMod'));
+  for(const d of r.drops){ const tr=mpEl('tr'); tr.append(mpEl('td',d.name),mpEl('td','×'+d.count,'dim'),mpEl('td',mpEx(d.ex))); b.append(tr); }
+  g.append(a,b); box.append(g);
+}
+async function pollMaps(){
+  mpPolled=Date.now();
+  let d; try{ d=await getJSON('/api/maps?metric='+$('#mpMetric').value+($('#mpDone').checked?'&done=1':'')); }catch(e){ return; }
+  const c=d.current; $('#mpNone').parentElement.hidden=!!c; $('#mpNow').hidden=!c; $('#mpNowMore').hidden=!c; $('#mpNowName').textContent=c?'· '+c.name+' · '+c.level:'';
+  if(c){
+    const f=c.factors, kills=c.kills.reduce((x,y)=>x+y,0);
+    mpKpis($('#mpNow'),[['Drops so far',mpEx(c.valueEx)],['Your item rarity %',c.rarity==null?'—':mpNum(c.rarity)],['Map item rarity in total %',mpNum(f['@mapRarity'])],['Pack size in total %',mpNum(f['@packSize'])],['Kills',mpNum(kills)],['Gold',mpNum(c.gold)],['Minutes',mpNum(c.minutes)]]);
+    if($('#mpNowMore').open) mpDetail($('#mpNowBody'),c);
+  }
+  const key=JSON.stringify([d.runs,d.relations]); if(key===mpKey) return; mpKey=key; mpData=d;
+  const n=d.runs.length, sum=k=>d.runs.reduce((a,r)=>a+(+r[k]||0),0), mins=sum('minutes'), vals=d.runs.map(r=>r.valueEx).sort((a,b)=>a-b);
+  const med=n?(vals[(n-1)>>1]+vals[n>>1])/2:null;
+  mpKpis($('#mpAll'),[['Maps',String(n)],['Average per map (ex)',n?mpNum(sum('valueEx')/n):'—'],['Median per map (ex)',mpNum(med)],['Per hour (div)',mins>0?mpNum(sum('valueDiv')/mins*60):'—'],['Gold per map',n?mpNum(sum('gold')/n):'—'],['Minutes per map',n?mpNum(mins/n):'—']]);
+  const sel=$('#mpX'); sel.textContent=''; for(const r of d.relations){ const o=mpEl('option',mpName(r.factor)); o.value=r.factor; sel.append(o); }
+  if(!d.relations.some(r=>r.factor===mpX)&&d.relations.length) mpX=d.relations[0].factor; sel.value=mpX;
+  drawMapChart(d.runs);
+  const t=$('#mpRel'); t.textContent='';
+  if(d.relations.length){
+    const h=mpEl('tr'); ['Bonus','Range','Maps with it','Average with','Average without','Link',''].forEach(x=>h.append(mpEl('th',x?T(x):''))); t.append(h);
+    for(const r of d.relations){
+      const tr=mpEl('tr'), tag=['Too few maps','No visible link','Maybe','Strong link'][r.strength]; tr.style.cursor='pointer';
+      const name=mpEl('td',mpName(r.factor)); name.setAttribute('data-noi18n-text','');
+      tr.append(name,mpEl('td',r.min===r.max?mpNum(r.min):mpNum(r.min)+'–'+mpNum(r.max),'dim'),mpEl('td',String(r.with),'dim'),mpEl('td',mpNum(r.avgWith)),mpEl('td',mpNum(r.avgWithout),'dim'),
+        mpEl('td',r.rho==null?'—':(r.rho>0?'+':r.rho<0?'−':'')+Math.abs(r.rho).toFixed(2)),mpEl('td',T(tag),r.strength>=2?'':'dim'));
+      tr.onclick=()=>{ mpX=r.factor; sel.value=mpX; drawMapChart(d.runs); $('#mpPlot').scrollIntoView({block:'nearest'}); }; t.append(tr);
+    }
+  }
+  const open=new Set([...$$('#mpRuns details[open]')].map(x=>x.dataset.id)), box=$('#mpRuns'); box.textContent='';
+  for(const r of d.runs.slice().reverse()){
+    const x=mpEl('details',null,'mpRun'); x.dataset.id=r.id; const s=mpEl('summary'); s.setAttribute('data-noi18n-text','');
+    s.append(mpEl('span',shTime(r.start),'dim'),mpEl('span',r.name+' '+r.level+(r.complete?' ✓':''),'nm'),mpEl('span',T('Rarity')+' '+(r.rarity==null?'—':mpNum(r.rarity)+'%')+' + '+mpNum(r.factors['@mapRarity'])+'%','dim'),mpEl('span',mpNum(r.minutes)+' min','dim'),mpEl('span',mpEx(r.valueEx),'val'));
+    const body=mpEl('div'); body.setAttribute('data-noi18n-text',''); x.append(s,body);
+    const fill=()=>{ mpDetail(body,r); const del=mpEl('button',T('Delete this map'),'addbtn'); del.style.cssText='width:auto;margin:8px 0;padding:6px 14px';
+      del.onclick=async()=>{ if(!confirm(T('Delete this map from the statistics?'))) return; try{ await fetch('/api/maps?delete='+encodeURIComponent(r.id),{method:'POST'}); }catch(e){} mpKey=''; pollMaps(); }; body.append(del); };
+    x.ontoggle=()=>{ if(x.open&&!body.firstChild) fill(); }; if(open.has(r.id)){ x.open=true; fill(); } box.append(x);
+  }
+}
+function drawMapChart(runs){
+  const pts=runs.filter(r=>r.y!=null&&r.mods.length&&(mpX!=='@playerRarity'||r.factors[mpX]!=null)).map(r=>({x:r.factors[mpX]||0,y:r.y,r}));
+  $('#mpEmpty').hidden=pts.length>0; $('#mpPlot').hidden=!pts.length; if(!pts.length) return;
+  const svg=$('#mpChart'), W=svg.clientWidth||800, H=240, L=64, R=18, Tp=22, B=28, NS='http://www.w3.org/2000/svg';
+  svg.setAttribute('viewBox',`0 0 ${W} ${H}`); svg.textContent='';
+  const el=(n,a,t)=>{ const e=document.createElementNS(NS,n); for(const k in a) e.setAttribute(k,a[k]); if(t!=null) e.textContent=t; return e; };
+  const scale=(lo,hi,n)=>{ if(hi===lo){ hi+=1; lo=lo>=1?lo-1:0; } const st=Math.pow(10,Math.floor(Math.log10((hi-lo)/n))); const s=[1,2,2.5,5,10].map(m=>m*st).find(v=>(hi-lo)/v<=n)||st*10; return [Math.floor(lo/s)*s,Math.ceil(hi/s)*s,s]; };
+  const [y0,y1,ys]=scale(0,Math.max(...pts.map(p=>p.y)),4), [x0,x1,xs]=scale(Math.min(...pts.map(p=>p.x)),Math.max(...pts.map(p=>p.x)),7);
+  const X=v=>L+(v-x0)/(x1-x0)*(W-L-R), Y=v=>Tp+(1-(v-y0)/(y1-y0))*(H-Tp-B);
+  for(let v=y0;v<=y1+1e-9;v+=ys){ svg.append(el('line',{x1:L,x2:W-R,y1:Y(v),y2:Y(v),stroke:'#271f14','stroke-width':1}),el('text',{x:L-8,y:Y(v)+4,'text-anchor':'end',fill:'#9c8e72','font-size':10},mpNum(v))); }
+  for(let v=x0;v<=x1+1e-9;v+=xs) svg.append(el('text',{x:X(v),y:H-8,'text-anchor':'middle',fill:'#9c8e72','font-size':10},mpNum(+v.toFixed(6))));
+  svg.append(el('text',{x:4,y:12,fill:'#9c8e72','font-size':10},$('#mpMetric').selectedOptions[0].textContent));
+  const tip=$('#mpTip'); tip.style.display='none';
+  for(const p of pts){
+    const c=el('circle',{cx:X(p.x),cy:Y(p.y),r:5,fill:'#c8a049',stroke:'#15110b','stroke-width':2}), h=el('circle',{cx:X(p.x),cy:Y(p.y),r:13,fill:'transparent'});
+    svg.append(c); h.onmouseenter=()=>{ c.setAttribute('fill','#ecca7e'); c.setAttribute('r',6); tip.textContent='';
+      tip.append(mpEl('div',p.r.name+' · '+shTime(p.r.start),'tt'),mpEl('div',mpNum(p.y),'tv'),mpEl('div',mpName(mpX)+': '+mpNum(p.x)));
+      for(const d of p.r.drops.slice(0,3)) tip.append(mpEl('div',d.name+' ×'+d.count+(d.ex>0?'  '+mpEx(d.ex):'')));
+      tip.style.display='block'; const b=svg.getBoundingClientRect(), sx=X(p.x)*b.width/W; tip.style.left=(sx+14+tip.offsetWidth>b.width?sx-14-tip.offsetWidth:sx+14)+'px'; tip.style.top=Math.max(0,Y(p.y)*b.height/H-20)+'px'; };
+    h.onmouseleave=()=>{ c.setAttribute('fill','#c8a049'); c.setAttribute('r',5); tip.style.display='none'; }; p.h=h;
+  }
+  for(const p of pts) svg.append(p.h);
+}
 let stKey='';
 async function stashAct(a){ try{ await fetch('/api/stash?action='+a,{method:'POST'}); }catch(e){} pollStash(); }
 $('#stClear').onclick=()=>stashAct('clear');
@@ -1305,7 +1536,7 @@ const ICON_KEYS=[
   ['monsterNormal','Monster · Normal'],['monsterMagic','Monster · Magic'],
   ['monsterRare','Monster · Rare'],['monsterUnique','Monster · Unique'],
   ['player','Player'],['npc','NPC'],['chestRare','Chest · Rare'],
-  ['chestUnique','Chest · Unique'],['transition','Transition'],
+  ['chestUnique','Chest · Unique'],['chestMagic','Chest · Magic'],['chestNormal','Chest · Normal'],['transition','Transition'],
   ['poi','Point of Interest'],['landmark','Landmark']];
 const esc=s=>(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 const pct=o=>Math.round((o==null?1:o)*100);
@@ -1487,6 +1718,8 @@ async function loadModVocab(){
   modLabelMap=new Map(entries.map(m=>[m.id.toLowerCase(),m.label]));
 }
 function modLabel(term){ return modLabelMap.get(term.toLowerCase())||term; }
+// Return null for a malformed saved expression. Its raw editor remains available and other edits
+// leave the expression intact, preserving the matcher's fail-closed semantics.
 function parseModGroups(mods){
   const clauses=(mods||[]).filter(s=>s!=='');
   if(clauses.some(s=>typeof s!=='string')) return null;
@@ -2054,7 +2287,167 @@ async function checkVersion(){
   }catch(e){}
 }
 
-wireSettings(); wireHpBars(); wireTerrain(); wireGround(); wireHover(); wireStashValue(); wireMono(); wireExchange();
+/* ── expedition planner tab ── */
+let expData=null, expSettings=null, expWired=false;
+async function pollExpedition(forceControls){
+  try{
+    expData = await getJSON('/api/expedition');
+    if(!expSettings || forceControls){
+      expSettings = JSON.parse(JSON.stringify(expData.settings || {}));
+      renderExpeditionControls();
+    }
+    renderExpeditionLive();
+  }catch(e){}
+}
+async function saveExpedition(payload){
+  try{
+    const r = await fetch('/api/expedition/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload||expSettings)});
+    const j = await r.json();
+    if(j && j.settings){ expSettings = j.settings; }
+    const el=$('#savedMsgExp'); if(el){ el.classList.add('show'); clearTimeout(el._t); el._t=setTimeout(()=>el.classList.remove('show'),1400); }
+    pollExpedition(false);
+  }catch(e){}
+}
+async function expAction(act){
+  try{
+    const r=await fetch('/api/expedition/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:act})});
+    const j=await r.json();
+    await pollExpedition(false);
+    if(!j.ok && j.error) $('#expStatus').textContent=j.error;
+  }catch(e){}
+}
+function renderExpeditionControls(){
+  if(!expSettings || !expData) return;
+  $$('[data-exp]').forEach(el=>{ el.checked = !!expSettings[el.dataset.exp]; });
+  $$('[data-expc]').forEach(el=>{ if(expSettings[el.dataset.expc]) el.value = expSettings[el.dataset.expc]; });
+  $$('[data-expn]').forEach(el=>{ const v=expSettings[el.dataset.expn]; if(v!==undefined) el.value = v; });
+  $$('[data-exps]').forEach(el=>{ const v=expSettings[el.dataset.exps]; if(v!==undefined) el.value = v; });
+
+  const present = new Set(expData.presentDangerKeys || []);
+  const warns = new Set(expSettings.warnKeys || []);
+  const dc = $('#expDangerChips');
+  if(dc && expData.dangerCatalog){
+    dc.innerHTML = expData.dangerCatalog.map(d=>{
+      const on = warns.has(d.key);
+      const here = present.has(d.key);
+      const style = on ? 'border-color:#e05252;background:rgba(224,82,82,.22);color:#ffaaaa' : '';
+      const dot = here ? '<span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:#ff5555;margin-right:5px" title="Present in current area"></span>' : '';
+      return '<button class="chip'+(on?' on':'')+'" data-warn="'+esc(d.key)+'" style="'+style+'">'+dot+esc(d.label)+'</button>';
+    }).join('');
+    $$('#expDangerChips [data-warn]').forEach(b=>b.onclick=()=>{
+      const k=b.dataset.warn;
+      const set=new Set(expSettings.warnKeys||[]);
+      if(set.has(k)) set.delete(k); else set.add(k);
+      expSettings.warnKeys=[...set];
+      renderExpeditionControls();
+      saveExpedition();
+    });
+  }
+
+  const ut = $('#expUpsideTable');
+  if(ut && expData.upsideCatalog){
+    const rw = expSettings.remnantWeights || {};
+    ut.innerHTML = expData.upsideCatalog.map(u=>{
+      const cur = rw[u.key] || {multiplier:u.defMult, increase:u.defInc};
+      return '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:12px">'
+        +'<span>'+esc(u.label)+'</span>'
+        +'<span style="display:flex;gap:4px;align-items:center">'
+        +'<span style="opacity:.6">×</span><input class="numin" type="number" step="0.05" min="0" max="10" style="width:52px" data-rwk="'+esc(u.key)+'" data-rwf="multiplier" value="'+cur.multiplier+'">'
+        +'<span style="opacity:.6">+</span><input class="numin" type="number" step="0.05" min="0" max="10" style="width:52px" data-rwk="'+esc(u.key)+'" data-rwf="increase" value="'+cur.increase+'">'
+        +'</span></div>';
+    }).join('');
+    $$('#expUpsideTable [data-rwk]').forEach(inp=>inp.onchange=()=>{
+      const k=inp.dataset.rwk, f=inp.dataset.rwf;
+      expSettings.remnantWeights = expSettings.remnantWeights || {};
+      expSettings.remnantWeights[k] = expSettings.remnantWeights[k] || {multiplier:1, increase:0};
+      expSettings.remnantWeights[k][f] = parseFloat(inp.value)||0;
+      saveExpedition();
+    });
+  }
+}
+function renderExpeditionLive(){
+  const d = expData; if(!d) return;
+  const st = $('#expStatus');
+  if(!d.settings?.enabled) st.textContent = 'Planner disabled';
+  else if(!d.hasEncounter) st.textContent = 'No expedition in area';
+  else if(d.detonated) st.textContent = 'detonated';
+  else st.textContent = (d.isLogbook ? 'Logbook · ' : 'Map · ') + d.searchState;
+
+  const btnStart = $('#expStart'), btnStop = $('#expStop');
+  if(btnStart){ btnStart.disabled = !!d.startBlockedReason; btnStart.title=d.startBlockedReason||''; }
+  if(btnStop) btnStop.hidden = d.searchState !== 'searching';
+
+  const present = new Set(d.presentDangerKeys || []);
+  $$('#expDangerChips [data-warn]').forEach(b=>{
+    const has = present.has(b.dataset.warn);
+    b.style.boxShadow = has ? '0 0 0 1px rgba(255,100,100,.7)' : '';
+  });
+
+  const sum = $('#expSummary');
+  if(sum){
+    if(!d.hasEncounter){
+      sum.innerHTML = '<span style="opacity:.65;font-size:12px">Enter a map or Logbook with an Expedition encounter to scan remnants and plan explosive placement.</span>';
+    } else {
+      const chip = (k,v,col)=>'<span class="chip" style="cursor:default'+(col?';color:'+col:'')+'">'+k+': <b>'+v+'</b></span>';
+      sum.innerHTML =
+        chip('Explosives', d.counterVerified ? d.remainingExplosives+'/'+d.totalExplosives : 'HUD count unavailable', '#ffd24d') +
+        chip('Radius', Math.round(d.radiusGrid)+'g'+(d.radiusBonusPct?' (+'+d.radiusBonusPct+'%)':'')) +
+        chip('Range', Math.round(d.rangeGrid)+'g'+(d.rangeBonusPct?' (+'+d.rangeBonusPct+'%)':'')) +
+        chip('Remnants', d.remnantCount) +
+        chip('Runic', d.runicCount, '#73a6ff') +
+        chip('Chests', d.chestCount, '#e6c84d') +
+        (d.monolithCount ? chip('Monoliths', d.monolithCount+' ('+Math.round(d.monolithTotalEx)+' ex)', '#66e066') : '') +
+        (d.caveCount ? chip('Caves', d.caveCount, '#66e066') : '') +
+        (d.bossCount ? chip('Boss', d.bossCount, '#ff7300') : '') +
+        (d.warningCount ? chip('Avoid (Red X)', d.warningCount, '#ff6666') : '');
+    }
+  }
+
+  const sw = $('#expStepsWrap'), tbl = $('#expStepsTbl'), hdr = $('#expScoreHdr');
+  if(d.plan && d.plan.steps && d.plan.steps.length){
+    sw.hidden = false;
+    hdr.innerHTML = 'Best Score: <b style="color:#66e066">'+d.plan.totalScore.toFixed(2)+'</b>'
+      + (d.plan.totalMonolithEx>0 ? ' · Captured Monoliths: <b style="color:#ffd24d">'+Math.round(d.plan.totalMonolithEx)+' ex</b>' : '')
+      + ' · '+d.plan.iterations+' iters · '+(d.plan.elapsedMs/1000).toFixed(1)+'s'
+      + (d.plan.warningsHit>0 ? ' · <b style="color:#ff6666">WARNING: '+d.plan.warningsHit+' avoided remnant(s) hit</b>' : ' · <span style="color:#66e066">0 warnings hit</span>');
+    tbl.innerHTML = '<tr style="border-bottom:1px solid var(--border);opacity:.7;text-align:left"><th>#</th><th>Grid</th><th>+Score</th><th>Running</th><th>+Rem</th><th>+Loot</th><th>Warn</th><th>High-Value Capture</th></tr>'
+      + d.plan.steps.map(s=>'<tr style="border-bottom:1px solid rgba(255,255,255,.05)">'
+        +'<td style="padding:3px 6px;color:#ffd24d">#'+s.index+'</td>'
+        +'<td style="padding:3px 6px">('+s.x+','+s.y+')</td>'
+        +'<td style="padding:3px 6px;color:#66e066">+'+s.scoreDiff.toFixed(2)+'</td>'
+        +'<td style="padding:3px 6px">'+s.runningScore.toFixed(2)+'</td>'
+        +'<td style="padding:3px 6px">'+(s.newRemnants||'-')+'</td>'
+        +'<td style="padding:3px 6px">'+(s.newLoot||'-')+'</td>'
+        +'<td style="padding:3px 6px;color:'+(s.warnings?'#ff5555':'inherit')+'">'+(s.warnings||'-')+'</td>'
+        +'<td style="padding:3px 6px;color:#ffd24d">'+esc(s.note||'')+'</td></tr>').join('');
+  } else { sw.hidden = true; }
+
+  const rw = $('#expRemnantsWrap'), rl = $('#expRemnantsList');
+  if(d.remnants && d.remnants.length){
+    rw.hidden = false;
+    rl.innerHTML = d.remnants.map(r=>{
+      const bad = !!r.warning;
+      const bdr = bad ? 'border-color:#e05252;background:rgba(224,82,82,.10)' : '';
+      return '<div style="padding:6px 8px;border:1px solid var(--border);border-radius:6px;'+bdr+'">'
+        +'<div style="display:flex;justify-content:space-between;margin-bottom:2px"><span style="opacity:.7">('+r.x+','+r.y+')</span>'
+        +(bad ? '<b style="color:#ff6666">X '+esc(r.warning)+'</b>' : '<span style="color:#66e066">Safe</span>')+'</div>'
+        +'<div style="opacity:.85;line-height:1.35">'+r.mods.map(m=>'<span style="color:'+(m.startsWith('-')?'#f28b82':'#81c995')+'">'+esc(m)+'</span>').join(' · ')+'</div></div>';
+    }).join('');
+  } else { rw.hidden = true; }
+}
+function wireExpedition(){
+  if(expWired) return; expWired=true;
+  $('#expStart')?.addEventListener('click',()=>expAction('start'));
+  $('#expStop')?.addEventListener('click',()=>expAction('stop'));
+  $('#expClear')?.addEventListener('click',()=>expAction('clear'));
+  $('#expReset')?.addEventListener('click',()=>saveExpedition({resetDefaults:true}).then(()=>pollExpedition(true)));
+  $$('[data-exp]').forEach(el=>el.addEventListener('change',()=>{ if(!expSettings)return; expSettings[el.dataset.exp]=el.checked; saveExpedition(); }));
+  $$('[data-expc]').forEach(el=>el.addEventListener('change',()=>{ if(!expSettings)return; expSettings[el.dataset.expc]=el.value; saveExpedition(); }));
+  $$('[data-expn]').forEach(el=>el.addEventListener('change',()=>{ if(!expSettings)return; expSettings[el.dataset.expn]=parseFloat(el.value)||0; saveExpedition(); }));
+  $$('[data-exps]').forEach(el=>el.addEventListener('change',()=>{ if(!expSettings)return; expSettings[el.dataset.exps]=el.value; saveExpedition(); }));
+}
+
+wireSettings(); wireHpBars(); wireTerrain(); wireGround(); wireHover(); wireStashValue(); wireMono(); wireExchange(); wireExpedition();
 // Language switch: persist, then reload so every view re-renders in the new language.
 $('#langSel').onchange=async e=>{ await saveSetting('language', e.target.value); location.reload(); };
 initI18n().then(()=>{

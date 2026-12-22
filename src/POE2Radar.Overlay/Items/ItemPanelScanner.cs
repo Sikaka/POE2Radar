@@ -54,8 +54,7 @@ internal sealed class ItemPanelScanner : IDisposable
                 var values = value ? StashValuation.Build(scan, valuation,
                     item => item.Rarity == Poe2Live.Rarity.Unique ? prices.TryByArt(item.Art, item.BaseName) :
                         item.BaseName is { Length: > 0 } name ? prices.TryByName(name) : null,
-                    prices.Format, minQuantity,
-                    (ex, text, thin) => RadarApp.ClassifyPriceTier(prices, ex, text, thin)) : [];
+                    prices.Format, minQuantity) : [];
                 if (!ct.IsCancellationRequested) _frame = new(area, settings, Environment.TickCount64, width, height, marks, valuation, values);
             }
             catch (Exception ex) { _frame = null; Console.Error.WriteLine($"Item panel read failed: {ex.Message}"); }

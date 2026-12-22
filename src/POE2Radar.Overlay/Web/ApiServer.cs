@@ -58,6 +58,8 @@ public sealed class ApiServer : IDisposable
     private readonly Func<object>? _stash;
     private readonly Action<string>? _stashAction;
     private readonly Func<double, object>? _stashHistory;
+    private readonly Func<string, bool, object>? _mapStats;
+    private readonly Action<string>? _mapDelete;
     // Popular-build guides behind the rare verdicts: status + user-requested update.
     private readonly Pricing.BuildGuides? _buildGuides;
     // Mod combinations learned from the user's price checks, for the dashboard.
@@ -71,7 +73,11 @@ public sealed class ApiServer : IDisposable
     private readonly Action<IReadOnlyList<(string tag, string color, bool track, bool nav, bool arrow)>>? _atlasHighlight;
     // Version/update info provider ({current, latest, updateAvailable, url}) for the dashboard banner.
     private readonly Func<object>? _version;
-    private readonly Func<object>? _stashValue;
+    // Classic Expedition planner state & action controller (all settings/controls live in the web dashboard).
+    private readonly Func<object>? _expedition;
+    private readonly Func<string, object>? _expeditionAction;
+    // Value of the stash tab / backpack open right now (the /stash endpoint).
+    private readonly Func<object>? _panelValues;
     private volatile bool _running;
 
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
@@ -93,19 +99,25 @@ public sealed class ApiServer : IDisposable
         Action<IReadOnlyList<(string tag, string color, bool track, bool nav, bool arrow)>>? atlasHighlight = null,
         Func<object>? versionProvider = null,
         int port = 7777,
+        Func<object>? expeditionProvider = null,
+        Func<string, object>? expeditionAction = null,
         Pricing.BuildGuides? buildGuides = null,
         Func<object>? learnedProvider = null,
         Func<object>? stashProvider = null,
         Action<string>? stashAction = null,
         Func<double, object>? stashHistory = null,
-        Func<object>? stashPanelProvider = null)
+        Func<string, bool, object>? mapStats = null,
+        Action<string>? mapDelete = null,
+        Func<object>? panelValues = null)
     {
         _state = state;
         _atlas = atlasProvider;
         _atlasSelect = atlasSelect;
         _atlasHighlight = atlasHighlight;
         _version = versionProvider;
-        _stashValue = stashPanelProvider;
+        _expedition = expeditionProvider;
+        _expeditionAction = expeditionAction;
+        _panelValues = panelValues;
         _settings = settings;
         _navGet = navGet;
         _navToggle = navToggle;
@@ -121,6 +133,8 @@ public sealed class ApiServer : IDisposable
         _stash = stashProvider;
         _stashAction = stashAction;
         _stashHistory = stashHistory;
+        _mapStats = mapStats;
+        _mapDelete = mapDelete;
         _listener.Prefixes.Add($"http://localhost:{port}/");
     }
 
@@ -221,7 +235,7 @@ public sealed class ApiServer : IDisposable
             }
 
             case "/stash":
-                Write(ctx, 200, JsonSerializer.Serialize(_stashValue?.Invoke() ?? new { }, Json));
+                Write(ctx, 200, JsonSerializer.Serialize(_panelValues?.Invoke() ?? new { }, Json));
                 break;
 
             case "/landmarks":
@@ -421,6 +435,19 @@ public sealed class ApiServer : IDisposable
                 break;
             }
 
+            case "/api/maps":
+            {
+                // Drops per map against its bonuses. ?metric=value|count|gold|perMin|perKill, &done=1 = only completed maps; POST ?delete=id removes one map.
+                if (_mapStats == null) { Write(ctx, 404, JsonSerializer.Serialize(new { error = "unavailable" }, Json)); break; }
+                if (ctx.Request.HttpMethod == "POST")
+                {
+                    if (!IsLoopbackHost(ctx.Request)) { Write(ctx, 403, JsonSerializer.Serialize(new { error = "forbidden host" }, Json)); break; }
+                    if (ctx.Request.QueryString["delete"] is { Length: > 0 } id) _mapDelete?.Invoke(id);
+                }
+                Write(ctx, 200, JsonSerializer.Serialize(_mapStats(ctx.Request.QueryString["metric"] ?? "value", ctx.Request.QueryString["done"] == "1"), Json));
+                break;
+            }
+
             case "/api/learned":
                 Write(ctx, 200, JsonSerializer.Serialize(_learned?.Invoke() ?? new { items = 0, slots = Array.Empty<object>() }, Json));
                 break;
@@ -484,6 +511,46 @@ public sealed class ApiServer : IDisposable
                 catch (JsonException) { }
                 _atlasHighlight?.Invoke(rules);
                 Write(ctx, 200, JsonSerializer.Serialize(new { ok = true, count = rules.Count }, Json));
+                break;
+            }
+
+            case "/api/expedition":
+            {
+                if (_expedition == null) { Write(ctx, 200, JsonSerializer.Serialize(new { hasEncounter = false }, Json)); break; }
+                Write(ctx, 200, JsonSerializer.Serialize(_expedition(), Json));
+                break;
+            }
+
+            case "/api/expedition/action":
+            {
+                if (ctx.Request.HttpMethod != "POST") { Write(ctx, 405, JsonSerializer.Serialize(new { error = "method not allowed" }, Json)); break; }
+                if (!IsLoopbackHost(ctx.Request)) { Write(ctx, 403, JsonSerializer.Serialize(new { error = "forbidden host" }, Json)); break; }
+                if (!IsExpeditionJsonRequest(ctx.Request)) { Write(ctx, 400, "{\"error\":\"expected a bounded JSON request\"}"); break; }
+                var action = "";
+                try
+                {
+                    using var doc = JsonDocument.Parse(ReadBody(ctx));
+                    if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("action", out var av) && av.ValueKind == JsonValueKind.String)
+                        action = av.GetString() ?? "";
+                }
+                catch (JsonException) { }
+                var resp = _expeditionAction != null ? _expeditionAction(action) : new { ok = false };
+                Write(ctx, 200, JsonSerializer.Serialize(resp, Json));
+                break;
+            }
+
+            case "/api/expedition/settings":
+            {
+                if (ctx.Request.HttpMethod == "GET")
+                {
+                    Write(ctx, 200, JsonSerializer.Serialize(_settings.Expedition, Json));
+                    break;
+                }
+                if (ctx.Request.HttpMethod != "POST") { Write(ctx, 405, JsonSerializer.Serialize(new { error = "method not allowed" }, Json)); break; }
+                if (!IsLoopbackHost(ctx.Request)) { Write(ctx, 403, JsonSerializer.Serialize(new { error = "forbidden host" }, Json)); break; }
+                if (!IsExpeditionJsonRequest(ctx.Request)) { Write(ctx, 400, "{\"error\":\"expected a bounded JSON request\"}"); break; }
+                var ok = ApplyExpeditionSettings(ReadBody(ctx));
+                Write(ctx, 200, JsonSerializer.Serialize(new { ok, settings = _settings.Expedition }, Json));
                 break;
             }
 
@@ -558,6 +625,8 @@ public sealed class ApiServer : IDisposable
         landmarkClusterGap = _settings.LandmarkClusterGap,
         language = _settings.Language,
         showMonsters = _settings.ShowMonsters,
+        showDistantEntities = _settings.ShowDistantEntities,
+        rememberAbyssMarkers = _settings.RememberAbyssMarkers,
         showRoomLandmarks = _settings.ShowRoomLandmarks,
         showCommunityLandmarks = _settings.ShowCommunityLandmarks,
         autoRouteCommunityLandmarks = _settings.AutoRouteCommunityLandmarks,
@@ -629,6 +698,8 @@ public sealed class ApiServer : IDisposable
                 case "offX" when TryFloat(p.Value, out var f): _settings.OffX = f; applied.Add(p.Name); break;
                 case "offY" when TryFloat(p.Value, out var f): _settings.OffY = f; applied.Add(p.Name); break;
                 case "showMonsters" when TryBool(p.Value, out var b): _settings.ShowMonsters = b; applied.Add(p.Name); break;
+                case "showDistantEntities" when TryBool(p.Value, out var b): _settings.ShowDistantEntities = b; applied.Add(p.Name); break;
+                case "rememberAbyssMarkers" when TryBool(p.Value, out var b): _settings.RememberAbyssMarkers = b; applied.Add(p.Name); break;
                 case "showRoomLandmarks" when TryBool(p.Value, out var b): _settings.ShowRoomLandmarks = b; applied.Add(p.Name); break;
                 case "showCommunityLandmarks" when TryBool(p.Value, out var b): _settings.ShowCommunityLandmarks = b; applied.Add(p.Name); break;
                 case "autoRouteCommunityLandmarks" when TryBool(p.Value, out var b): _settings.AutoRouteCommunityLandmarks = b; applied.Add(p.Name); break;
@@ -659,9 +730,9 @@ public sealed class ApiServer : IDisposable
                 case "hpBarUnique" when TryBool(p.Value, out var b): _settings.HpBarUnique = b; applied.Add(p.Name); break;
                 case "lifeFlaskMode" when p.Value.ValueKind == JsonValueKind.String && p.Value.GetString() is { } m
                     && (m is "Health" or "EnergyShield" or "Either"): _settings.LifeFlaskMode = m; applied.Add(p.Name); break;
-                case "lifeThresholdPct" when TryFloat(p.Value, out var f): _settings.LifeThresholdPct = Math.Clamp(f, 0f, 100f); applied.Add(p.Name); break;
+                case "lifeThresholdPct" when TryFloat(p.Value, out var f): _settings.LifeThresholdPct = Math.Clamp(f, 0f, MaxPoolPct); applied.Add(p.Name); break;
                 case "esThresholdPct" when TryFloat(p.Value, out var f): _settings.EsThresholdPct = Math.Clamp(f, 0f, 100f); applied.Add(p.Name); break;
-                case "manaThresholdPct" when TryFloat(p.Value, out var f): _settings.ManaThresholdPct = Math.Clamp(f, 0f, 100f); applied.Add(p.Name); break;
+                case "manaThresholdPct" when TryFloat(p.Value, out var f): _settings.ManaThresholdPct = Math.Clamp(f, 0f, MaxPoolPct); applied.Add(p.Name); break;
                 case "lifeCooldownMs" when TryInt(p.Value, out var n): _settings.LifeCooldownMs = Math.Clamp(n, 0, 60000); applied.Add(p.Name); break;
                 case "manaCooldownMs" when TryInt(p.Value, out var n): _settings.ManaCooldownMs = Math.Clamp(n, 0, 60000); applied.Add(p.Name); break;
                 case "lifeKey" when TryInt(p.Value, out var n): _settings.LifeKey = Math.Clamp(n, 1, 255); applied.Add(p.Name); break;
@@ -767,7 +838,8 @@ public sealed class ApiServer : IDisposable
             var parsed = JsonSerializer.Deserialize<RadarStyles>(el.GetRawText(), Json);
             if (parsed == null) return false;
             foreach (var ic in new[] { parsed.MonsterNormal, parsed.MonsterMagic, parsed.MonsterRare, parsed.MonsterUnique,
-                                       parsed.Player, parsed.Npc, parsed.ChestRare, parsed.ChestUnique, parsed.Transition, parsed.Poi, parsed.Landmark })
+                                       parsed.Player, parsed.Npc, parsed.ChestRare, parsed.ChestUnique, parsed.ChestMagic, parsed.ChestNormal,
+                                       parsed.Transition, parsed.Poi, parsed.Landmark })
                 SanitizeIcon(ic);
             parsed.Mechanics ??= new List<MechanicStyle>();
             if (parsed.Mechanics.Count > 24) parsed.Mechanics = parsed.Mechanics.Take(24).ToList();
@@ -884,6 +956,7 @@ public sealed class ApiServer : IDisposable
             parsed.CurrencyMinEx = Math.Max(0, parsed.CurrencyMinEx);
             parsed.OtherMinEx = Math.Max(0, parsed.OtherMinEx);
             parsed.RitualMinEx = Math.Max(0, parsed.RitualMinEx);
+            parsed.RitualJackpotMinDiv = Math.Max(0, parsed.RitualJackpotMinDiv);
             parsed.Rares ??= new();
             parsed.Rares.PriceTtlDays = Math.Clamp(parsed.Rares.PriceTtlDays, 1, 90);
             parsed.Rares.MinKeepChaos = Math.Max(0, parsed.Rares.MinKeepChaos);
@@ -1098,6 +1171,10 @@ public sealed class ApiServer : IDisposable
         v = false; return false;
     }
 
+    // Life and mana can sit above their maximum (Steam live 2026-12-20: life read 149%), so a flask threshold may
+    // be set above 100% to keep the overflow topped up.
+    private const float MaxPoolPct = 300f;
+
     private static bool ReadAutoRadarBool(JsonElement settings, string name, bool current) =>
         settings.TryGetProperty(name, out var value) && TryBool(value, out var parsed) ? parsed : current;
 
@@ -1154,6 +1231,105 @@ public sealed class ApiServer : IDisposable
         ctx.Response.OutputStream.Write(bytes, 0, bytes.Length);
         ctx.Response.OutputStream.Close();
     }
+
+    private bool ApplyExpeditionSettings(string body)
+    {
+        if (string.IsNullOrWhiteSpace(body)) return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return false;
+            var e = _settings.Expedition with { };
+            var root = doc.RootElement;
+
+            if (root.TryGetProperty("resetDefaults", out var rd) && rd.ValueKind == JsonValueKind.True)
+            {
+                _settings.Expedition = new ExpeditionSettings();
+                _settings.Save();
+                return true;
+            }
+
+            static bool Bool(JsonElement o, string k, bool cur) => o.TryGetProperty(k, out var v) && (v.ValueKind is JsonValueKind.True or JsonValueKind.False) ? v.GetBoolean() : cur;
+            static float Flt(JsonElement o, string k, float cur, float min, float max) => o.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetSingle(out var f) && float.IsFinite(f) ? Math.Clamp(f, min, max) : cur;
+            static int Int(JsonElement o, string k, int cur, int min, int max) => o.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var i) ? Math.Clamp(i, min, max) : cur;
+            static string Col(JsonElement o, string k, string cur) => o.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String && HexColor.IsMatch(v.GetString() ?? "") ? v.GetString()!.ToUpperInvariant() : cur;
+
+            e.Enabled = Bool(root, "enabled", e.Enabled);
+            e.ShowPlannedCircles = Bool(root, "showPlannedCircles", e.ShowPlannedCircles);
+            e.ShowPlacedCircles = Bool(root, "showPlacedCircles", e.ShowPlacedCircles);
+            e.MergeOverlappingCircles = Bool(root, "mergeOverlappingCircles", e.MergeOverlappingCircles);
+            e.ShowPathInWorld = Bool(root, "showPathInWorld", e.ShowPathInWorld);
+            e.ShowPathOnMap = Bool(root, "showPathOnMap", e.ShowPathOnMap);
+            e.ShowWarningRemnants = Bool(root, "showWarningRemnants", e.ShowWarningRemnants);
+            e.HideNavPathsInExpedition = Bool(root, "hideNavPathsInExpedition", e.HideNavPathsInExpedition);
+            if (root.TryGetProperty("calculateHotkey", out var hotkey) && hotkey.ValueKind == JsonValueKind.String)
+            {
+                var key = hotkey.GetString()?.Trim();
+                if (string.Equals(key, "None", StringComparison.OrdinalIgnoreCase)) e.CalculateHotkey = "None";
+                else if (ExpeditionSettings.CalculateHotkeyVk(key) != 0) e.CalculateHotkey = key!;
+            }
+
+            e.PlannedCircleColor = Col(root, "plannedCircleColor", e.PlannedCircleColor);
+            e.PlacedCircleColor  = Col(root, "placedCircleColor",  e.PlacedCircleColor);
+            e.WorldPathColor     = Col(root, "worldPathColor",     e.WorldPathColor);
+            e.MapPathColor       = Col(root, "mapPathColor",       e.MapPathColor);
+
+            e.RunicMonsterWeight        = Flt(root, "runicMonsterWeight",        e.RunicMonsterWeight,        0f, 20f);
+            e.RunicMonsterLogbookWeight = Flt(root, "runicMonsterLogbookWeight", e.RunicMonsterLogbookWeight, 0f, 20f);
+            e.NormalMonsterWeight       = Flt(root, "normalMonsterWeight",       e.NormalMonsterWeight,       0f, 10f);
+            e.ChestCurrencyWeight       = Flt(root, "chestCurrencyWeight",       e.ChestCurrencyWeight,       0f, 20f);
+            e.ChestLeagueWeight         = Flt(root, "chestLeagueWeight",         e.ChestLeagueWeight,         0f, 20f);
+            e.ChestMapsWeight           = Flt(root, "chestMapsWeight",           e.ChestMapsWeight,           0f, 20f);
+            e.ChestUniquesWeight        = Flt(root, "chestUniquesWeight",        e.ChestUniquesWeight,        0f, 20f);
+            e.ChestOtherWeight          = Flt(root, "chestOtherWeight",          e.ChestOtherWeight,          0f, 20f);
+            e.MonolithExWeight          = Flt(root, "monolithExWeight",          e.MonolithExWeight,          0f, 10f);
+            e.LogbookCaveRunicMul       = Int(root, "logbookCaveRunicMul",       e.LogbookCaveRunicMul,       0, 20);
+            e.LogbookCaveArtifactMul    = Int(root, "logbookCaveArtifactMul",    e.LogbookCaveArtifactMul,    0, 20);
+            e.LogbookBossRunicMul       = Int(root, "logbookBossRunicMul",       e.LogbookBossRunicMul,       0, 30);
+
+            e.ExplosivesOverride        = Int(root, "explosivesOverride",        e.ExplosivesOverride,        0, 40);
+            e.RadiusOverrideGrid        = Flt(root, "radiusOverrideGrid",        e.RadiusOverrideGrid,        0f, 200f);
+            e.RangeOverrideGrid         = Flt(root, "rangeOverrideGrid",         e.RangeOverrideGrid,         0f, 300f);
+
+            e.MaxSearchSeconds          = Flt(root, "maxSearchSeconds",          e.MaxSearchSeconds,          0.5f, 30f);
+            e.SearchThreads             = Int(root, "searchThreads",             e.SearchThreads,             1, 4);
+            e.PopulationSize            = Int(root, "populationSize",            e.PopulationSize,            20, 200);
+            e.ValidatedIntermediatePoints = Int(root, "validatedIntermediatePoints", e.ValidatedIntermediatePoints, 0, 5);
+
+            if (root.TryGetProperty("warnKeys", out var wk) && wk.ValueKind == JsonValueKind.Array)
+            {
+                var list = new List<string>();
+                foreach (var item in wk.EnumerateArray())
+                    if (item.ValueKind == JsonValueKind.String && item.GetString() is { Length: > 0 } ks)
+                        list.Add(ks);
+                e.WarnKeys = list;
+            }
+
+            if (root.TryGetProperty("remnantWeights", out var rw) && rw.ValueKind == JsonValueKind.Object)
+            {
+                var map = new Dictionary<string, ExpeditionRemnantWeight>(StringComparer.OrdinalIgnoreCase);
+                foreach (var prop in rw.EnumerateObject())
+                {
+                    if (prop.Value.ValueKind != JsonValueKind.Object) continue;
+                    map[prop.Name] = new ExpeditionRemnantWeight
+                    {
+                        Multiplier = Flt(prop.Value, "multiplier", 1f, 0f, 10f),
+                        Increase = Flt(prop.Value, "increase", 0f, 0f, 10f),
+                    };
+                }
+                if (map.Count > 0) e.RemnantWeights = map;
+            }
+
+            _settings.Expedition = e;
+            _settings.Save();
+            return true;
+        }
+        catch (JsonException) { return false; }
+    }
+
+    private static bool IsExpeditionJsonRequest(HttpListenerRequest request) =>
+        request.ContentLength64 is > 0 and <= 65536 &&
+        request.ContentType?.Split(';')[0].Trim().Equals("application/json", StringComparison.OrdinalIgnoreCase) == true;
 
     private static void TryWrite(HttpListenerContext ctx, int status, string body)
     {

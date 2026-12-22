@@ -231,6 +231,7 @@ public sealed class DisplayRules
         Cat("NPC",           "Npc",        null,     st.Npc);
         Cat("Chest · Unique", "Chest", "Unique", st.ChestUnique);
         Cat("Chest · Rare",   "Chest", "Rare",   st.ChestRare);
+        rules.AddRange(ChestRarityRules(st));
         Cat("Transition",    "Transition", null,     st.Transition);
 
         // Object/Other entities the game flags as POIs (waypoints, checkpoints, shrines…).
@@ -268,6 +269,16 @@ public sealed class DisplayRules
         Label = SupplyTerrain.Label, Navigable = true,
     };
 
+    public static IEnumerable<DisplayRule> ChestRarityRules(RadarStyles styles)
+    {
+        foreach (var (rarity, style) in new[] { ("Magic", styles.ChestMagic), ("Normal", styles.ChestNormal) })
+            yield return new DisplayRule
+            {
+                Name = $"Chest · {rarity}", Enabled = style.Enabled, Categories = new() { "Chest" }, Rarity = rarity,
+                Shape = style.Shape, Color = style.Color, Opacity = style.Opacity, Size = style.Size, Chest = "Unopened",
+            };
+    }
+
     /// <summary>
     /// The built-in "auto-track this tile" rules seeded into every fresh ruleset (and folded into existing
     /// configs by a one-time migration in <c>RadarApp</c>). Each surfaces a terrain tile by a path substring
@@ -276,7 +287,7 @@ public sealed class DisplayRules
     public static IEnumerable<DisplayRule> BuiltInTileRules() => new[]
     {
         // Incursion Vaal-Ruins waygate device (Metadata/Terrain/Leagues/Incursion/Tiles/Features/Waygates/
-        // WaygateDevice). A yellow "Eye" so it stands out; navigable so the auto-router paths to it.
+        // WaygateDevice). A yellow "Eye" marker; category auto-radar can select it as a mechanic.
         new DisplayRule
         {
             Name = "WaygateDevice", Categories = new() { "Tile" }, Match = new() { "WaygateDevice" },
@@ -398,8 +409,8 @@ public sealed class DisplayRules
             return false;
         }
 
-        /// <summary>True if any OR clause of AND mod terms matches the entity's mod ids.
-        /// Allocation-free hot path: no LINQ, null/empty list short-circuits.</summary>
+        /// <summary>True if any of this rule's mod terms matches any of the entity's mod ids (substring or
+        /// glob). Allocation-free hot path: no LINQ, null/empty list short-circuits.</summary>
         private bool AnyMatchMods(IReadOnlyList<string>? mods)
         {
             if (mods is not { Count: > 0 }) return false;

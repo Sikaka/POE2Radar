@@ -79,8 +79,8 @@ public sealed class AStar
         var open = new PriorityQueue<int, float>();
         var startIdx = sy * _width + sx;
         var goalIdx  = gy * _width + gx;
-        var bestIdx  = startIdx;
-        var bestH    = Heuristic(sx, sy, gx, gy);
+        var bestIdx = startIdx;
+        var bestH = Heuristic(sx, sy, gx, gy);
 
         _gScore    [startIdx] = 0f;
         _cameFrom  [startIdx] = -1;

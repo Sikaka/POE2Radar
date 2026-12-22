@@ -14,6 +14,8 @@ namespace POE2Radar.Overlay.Pricing;
 /// </summary>
 public readonly record struct PriceResult(string Name, double Exalted, int Quantity, string Category, int Supply = -1)
 {
+    public bool LowConfidence(int minQty) => minQty > 0 &&
+        (Supply >= 0 ? Supply < minQty : Quantity > 0 && Quantity < minQty);
     /// <summary>An asking price hardly anyone pays: fewer than <paramref name="min"/> for sale or traded.</summary>
     public bool Thin(int min) => Supply >= 0 && Supply < min;
 }
@@ -60,8 +62,8 @@ public sealed class PriceBook
     // (Mystic/Prismatic/Swift/Runic/… Alloy), Verisium, Starlit Ores, and Crests — the runeforge reward
     // pool. Without it those rewards have no price and draw no overlay label.
     private static readonly string[] ExchangeTypes =
-        { "Currency", "Runes", "Fragments", "Essences", "Expedition", "Verisium", "Breach", "Ritual",
-          "Delirium", "UncutGems", "Abyss", "SoulCores", "LineageSupportGems", "Idols", "Forgemarks" };
+        { "Currency", "Forgemarks", "Runes", "Fragments", "Essences", "Expedition", "Verisium", "Breach", "Ritual",
+          "Delirium", "UncutGems", "Abyss", "SoulCores", "LineageSupportGems", "Idols" };
 
     private const string NinjaExchange = "https://poe.ninja/poe2/api/economy/exchange/current/overview";
     private const string NinjaStashItem = "https://poe.ninja/poe2/api/economy/stash/current/item/overview";
@@ -176,16 +178,33 @@ public sealed class PriceBook
     /// (<see cref="ObserveMarket"/>) wins over poe.ninja's value for the same item.</summary>
     public PriceResult? TryByName(string? name, string? baseType = null)
     {
-        if (ResolveKey(name) is not { } key || Lookup(_byName, key, baseType) is not { } p) return null;
-        var ex = p.Exalted;
-        if (_market.TryGetValue(key, out var m) && DateTime.UtcNow - m.Utc < MarketTtl) ex = m.Exalted;
-        return new PriceResult(p.Name, ex, p.Quantity, p.Category, p.Supply);
+        if (ResolveKey(name) is not { } key || Lookup(_byName, key, baseType) is not { } r) return null;
+        return _market.TryGetValue(key, out var m) && DateTime.UtcNow - m.Utc < MarketTtl && NinjaValue(m.Via) is > 0 and var via
+            ? r with { Exalted = m.Ratio * via } : r;
+    }
+
+    /// <summary>The <see cref="_byName"/> key for a display name. poe.ninja names are English; a Traditional-
+    /// Chinese client reads zh-TW item names from memory, so fall back to the official zh-TW → English name
+    /// map (GameLocale; independent of the display language).</summary>
+    private string? ResolveKey(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return null;
+        var k = Normalize(ToEnglish(name));
+        return _byName.ContainsKey(k) ? k : null;
+    }
+
+    // poe.ninja names are English. A Traditional-Chinese client reads zh-TW names from memory: the bundled
+    // alias table first, then the official zh-TW → English client data (GameLocale; independent of the
+    // display language).
+    private static string ToEnglish(string name)
+    {
+        var en = LocalizedItemNames.ToEnglish(name);
+        return en != name.Trim() ? en : GameLocale.ItemNameToEnglish(name) ?? en;
     }
 
     // Entries for known base variants live in the same immutable index as their ordinary keys.
     // A separator outside item names avoids collisions and keeps cache serialization straightforward.
-    private static string VariantKey(string key, string baseType)
-        => key + '\u001f' + (GameLocale.ItemNameToEnglish(baseType) ?? baseType.Trim());
+    private static string VariantKey(string key, string baseType) => key + '\u001f' + ToEnglish(baseType);
 
     private static PriceResult? Lookup(Dictionary<string, PricedItem> index, string key, string? baseType)
     {
@@ -195,61 +214,49 @@ public sealed class PriceBook
             ? new PriceResult(item.Name, item.Exalted, item.Quantity, item.Category, item.Supply) : null;
     }
 
-    /// <summary>The <see cref="_byName"/> key for a display name. poe.ninja names are English; a Traditional-
-    /// Chinese client reads zh-TW item names from memory, so fall back to the official zh-TW → English name
-    /// map (GameLocale; independent of the display language).</summary>
-    private string? ResolveKey(string? name)
-    {
-        if (string.IsNullOrWhiteSpace(name)) return null;
-        var k = Normalize(name);
-        if (_byName.ContainsKey(k)) return k;
-        if (GameLocale.ItemNameToEnglish(name) is { } en && _byName.ContainsKey(Normalize(en))) return Normalize(en);
-        return null;
-    }
-
     // ── in-game market ratios ─────────────────────────────────────────────────
     // poe.ninja lags the in-game Currency Exchange (seen: Greater Exalted 17.6 ex on ninja vs 1:13 in game).
     // Every pair the player opens in the exchange gives the game's own market ratio; it overrides ninja for
     // MarketTtl. Persisted next to the price cache so it survives restarts.
+    // Only the ratio is kept: it is turned into Exalted at the other item's poe.ninja price when asked for, never at
+    // another observed price. Divine and Chaos are the units prices are shown in, so they are never observed: they once
+    // repriced each other on every look, and one Divine ended up worth 1.13 div.
     private static readonly TimeSpan MarketTtl = TimeSpan.FromHours(12);
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, MarketObs> _market = new(StringComparer.OrdinalIgnoreCase);
-    /// <summary><c>Via</c> = the other item of the pair. Null in files written before thin items stopped
-    /// repricing liquid ones; those entries are dropped on load.</summary>
-    private sealed record MarketObs(double Exalted, DateTime Utc, string? Via = null);
+    /// <summary>One item trades for <c>Ratio</c> of <c>Via</c>. Entries of older files have no ratio and are dropped on load.</summary>
+    private sealed record MarketObs(double Ratio, DateTime Utc, string? Via = null);
     private string MarketPath => Path.Combine(Path.GetDirectoryName(_cachePath) ?? ".", "market_ratios.json");
     private DateTime _marketSavedUtc;
 
     /// <summary>Record the exchange's market ratio for a pair: <paramref name="wantQty"/> of the WANT item
-    /// trades for <paramref name="haveQty"/> of the HAVE item. One side must be Exalted Orb or already
-    /// priced; the other side's Exalted value is derived from it. Returns the updated item's name, or null.</summary>
+    /// trades for <paramref name="haveQty"/> of the HAVE item. Returns the name of the item it prices, or null
+    /// when it prices none (both sides are Exalted, Divine or Chaos, or a side is unknown).</summary>
     public string? ObserveMarket(string wantName, string haveName, double wantQty, double haveQty)
     {
-        if (wantQty <= 0 || haveQty <= 0) return null;
+        if (!(wantQty > 0) || !(haveQty > 0)) return null;
         var wantKey = ResolveKey(wantName);
         var haveKey = ResolveKey(haveName);
         if (wantKey == null || haveKey == null || string.Equals(wantKey, haveKey, StringComparison.OrdinalIgnoreCase)) return null;
 
-        // Value 1 unit of WANT = haveQty/wantQty units of HAVE (and vice versa). Exalted is the anchor; otherwise the
-        // more traded side is: its price is the reliable one (a thin Greater Chaos price once made Chaos 3.5 ex, not 5.8).
-        string target, via; double ex;
-        if (IsExalted(haveKey)) { (target, via) = (wantKey, haveKey); ex = haveQty / wantQty; }
-        else if (IsExalted(wantKey)) { (target, via) = (haveKey, wantKey); ex = wantQty / haveQty; }
-        else if (TryByName(haveKey) is { } hp && TryByName(wantKey) is { } wp)
-        {
-            if (wp.Quantity > hp.Quantity) { (target, via) = (haveKey, wantKey); ex = wp.Exalted * wantQty / haveQty; }
-            else { (target, via) = (wantKey, haveKey); ex = hp.Exalted * haveQty / wantQty; }
-        }
-        else return null;
-        if (ex <= 0 || double.IsNaN(ex) || double.IsInfinity(ex)) return null;
+        // The unit side is the anchor; otherwise the more traded side is: its price is the reliable one
+        // (a thin Greater Chaos price once made Chaos 3.5 ex, not 5.8).
+        bool wantUnit = IsUnit(wantKey), haveUnit = IsUnit(haveKey);
+        if (wantUnit && haveUnit) return null;
+        var priceWant = haveUnit || !wantUnit && _byName[haveKey].Quantity >= _byName[wantKey].Quantity;
+        var (target, via, ratio) = priceWant ? (wantKey, haveKey, haveQty / wantQty) : (haveKey, wantKey, wantQty / haveQty);
+        if (!double.IsFinite(ratio) || ratio <= 0) return null;
 
         var now = DateTime.UtcNow;
-        _market[target] = new MarketObs(ex, now, via);
-        if (string.Equals(target, "Divine Orb", StringComparison.OrdinalIgnoreCase)) ExPerDivine = ex;
+        _market[target] = new MarketObs(ratio, now, via);
         if (now - _marketSavedUtc > TimeSpan.FromSeconds(30)) { _marketSavedUtc = now; SaveMarket(); }
         return _byName.TryGetValue(target, out var p) ? p.Name : target;
     }
 
     private static bool IsExalted(string key) => string.Equals(key, "Exalted Orb", StringComparison.OrdinalIgnoreCase);
+    private static bool IsUnit(string key) => IsExalted(key) || string.Equals(key, "Divine Orb", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(key, "Chaos Orb", StringComparison.OrdinalIgnoreCase);
+
+    private double NinjaValue(string? key) => key == null ? 0 : IsExalted(key) ? 1 : _byName.TryGetValue(key, out var p) ? p.Exalted : 0;
 
     private void LoadMarket()
     {
@@ -259,7 +266,7 @@ public sealed class PriceBook
             var d = JsonSerializer.Deserialize<Dictionary<string, MarketObs>>(File.ReadAllText(MarketPath), Json);
             if (d == null) return;
             foreach (var (k, v) in d)
-                if (v.Via != null && DateTime.UtcNow - v.Utc < MarketTtl) _market[k] = v;
+                if (v.Via != null && v.Ratio > 0 && !IsUnit(k) && DateTime.UtcNow - v.Utc < MarketTtl) _market[k] = v;
         }
         catch { }
     }
@@ -412,7 +419,7 @@ public sealed class PriceBook
                 if (string.IsNullOrWhiteSpace(ln.Name) || ln.PrimaryValue <= 0) continue;
                 var ex = ln.PrimaryValue * rate;
                 var item = new PricedItem(ln.Name.Trim(), ex, ln.ListingCount ?? 0, type, ln.ListingCount ?? -1);
-                // Variants share a name (rolls, corruption, base type): the one most people sell is the likely one, not the dearest.
+                // Variants share a name (rolls, corruption): the one most people sell is the likely one, not the dearest.
                 var key = Normalize(ln.Name);
                 Upsert(byName, key, item, preferVolume: true);
                 if (!string.IsNullOrWhiteSpace(ln.BaseType)) Upsert(byName, VariantKey(key, ln.BaseType), item, preferVolume: true);
@@ -428,7 +435,7 @@ public sealed class PriceBook
         catch { return null; }
     }
 
-    /// <summary>Insert/replace on a key collision. By NAME (unique keys) keep the higher value. By ART,
+    /// <summary>Insert/replace on a key collision. For uniques the common listing wins. By ART,
     /// currency TIERS share one icon (Exalted/Greater/Perfect Exalted → same "CurrencyAddModToRare" art),
     /// so keeping the most VALUABLE made every plain Exalted inherit Perfect Exalted's price — instead keep
     /// the MOST-TRADED listing (<paramref name="preferVolume"/>), which is the common drop.</summary>

@@ -31,6 +31,8 @@ public sealed class RadarSettings
 
     // ── Radar display toggles. ──
     public bool ShowMonsters { get; set; } = true;
+    public bool ShowDistantEntities { get; set; }
+    public bool RememberAbyssMarkers { get; set; }
     public bool ShowRoomLandmarks { get; set; }
     public bool ShowCommunityLandmarks { get; set; }
     public bool AutoRouteCommunityLandmarks { get; set; }
@@ -194,10 +196,8 @@ public sealed class RadarSettings
     public bool SupplyChestPathMigrated { get; set; }
     public bool SupplyEstimateRuleSeeded { get; set; }
 
-    // ── Auto-flask master enable (the F8 in-game kill-switch persists here so a disabled state survives
-    //    a restart). Defaults off. This is
-    //    deliberately NOT writable via the HTTP API — automation is only ever armed from the local F8 key. ──
-    public bool AutoFlaskEnabled { get; set; }
+    // F8 saves the user's choice across launches. Normal launches use this default when no choice is saved.
+    public bool AutoFlaskEnabled { get; set; } = true;
 
     // ── Auto-flask thresholds + per-flask cooldowns (milliseconds). ──
     // What the (single) life-flask key triggers on: "Health" watches HP% only (default — unchanged
@@ -230,18 +230,21 @@ public sealed class RadarSettings
 
     // ── Ground-item value overlay (unique drops): name + price over the loot icon, border if above value. ──
     public GroundItemSettings GroundItems { get; set; } = new();
+    public bool GroundForgemarksSeeded { get; set; }
 
     // ── Hover price: chip beside the game's item tooltip (inventory/stash/vendor); stacks show per-unit + total. ──
     public HoverPriceSettings HoverPrice { get; set; } = new();
 
     // ── Runeshape-monolith reward overlay: value-coloured map icon + N badge + nearby reward panel. ──
-    public bool ExpeditionPricingResetV1 { get; set; }
     public MonolithSettings Monoliths { get; set; } = new();
     public ItemHighlightSettings ItemHighlight { get; set; } = ItemHighlightSettings.CreateDefault();
 
     // ── Currency Exchange (Kalguur market) order-book depth overlay: top-right panel with the best
     //    offered/wanted ratios + depth. Mirrors the GroundItems/Monoliths settings pattern. ──
     public CurrencyExchangeSettings CurrencyExchange { get; set; } = new();
+
+    // ── Classic Expedition explosive path planner & overlay (settings in web app; overlay strictly draws circles/path/red X). ──
+    public ExpeditionSettings Expedition { get; set; } = new();
 
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -312,6 +315,7 @@ public sealed class RadarSettings
 
             var json = File.ReadAllText(FilePath);
             var loaded = JsonSerializer.Deserialize<RadarSettings>(json, Json) ?? new RadarSettings();
+            loaded.Expedition ??= new ExpeditionSettings();
             loaded.AutoRadar ??= new AutoRadarSettings();
             loaded.StashValue = (loaded.StashValue ?? new StashValueSettings()).Sanitized();
             loaded.ItemHighlight ??= ItemHighlightSettings.CreateDefault();
@@ -394,15 +398,17 @@ public sealed class RadarSettings
     /// <summary>Persist current settings to disk. Never throws on IO error — logs and continues.</summary>
     public void Save()
     {
-        try
+        lock (_settingsGate)
         {
-            var dir = Path.GetDirectoryName(FilePath);
-            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            File.WriteAllText(FilePath, JsonSerializer.Serialize(this, Json));
-        }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine($"Settings save failed: {ex.Message}");
+            try
+            {
+                var dir = Path.GetDirectoryName(FilePath);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                var temp = FilePath + ".tmp";
+                File.WriteAllText(temp, JsonSerializer.Serialize(this, Json));
+                File.Move(temp, FilePath, overwrite: true);
+            }
+            catch (Exception ex) { Console.Error.WriteLine($"Settings save failed: {ex.Message}"); }
         }
     }
 }
@@ -541,6 +547,7 @@ public sealed class CurrencyExchangeSettings
     public bool Collapsed { get; set; } = false; // card shrunk to a small "expand" tab (click to toggle)
 }
 
+/// <summary>Classic Expedition explosive path planner &amp; placement overlay settings (managed via the web dashboard).</summary>
 public sealed record StashValueSettings
 {
     public bool Enabled { get; init; }
@@ -561,6 +568,107 @@ public sealed record StashValueSettings
     };
 }
 
+public sealed record ExpeditionSettings
+{
+    public bool Enabled { get; set; }
+    public bool ShowPlannedCircles { get; set; } = true;
+    public bool ShowPlacedCircles { get; set; } = true;
+    public bool MergeOverlappingCircles { get; set; } = true;
+    public bool ShowPathInWorld { get; set; } = true;
+    public bool ShowPathOnMap { get; set; } = true;
+    public bool ShowWarningRemnants { get; set; } = true;
+    public bool HideNavPathsInExpedition { get; set; }
+    public string CalculateHotkey { get; set; } = "F5";
+
+    // Reserve F6–F12 for the established radar controls and the in-game settings panel.
+    public static int CalculateHotkeyVk(string? key)
+    {
+        var value = key?.Trim().ToUpperInvariant();
+        if (value is { Length: 2 } && value[0] == 'F' && value[1] is >= '1' and <= '5')
+            return 0x70 + value[1] - '1';
+        if (value is { Length: 7 } && value.StartsWith("NUMPAD", StringComparison.Ordinal) && value[6] is >= '0' and <= '9')
+            return 0x60 + value[6] - '0';
+        return value switch
+        {
+            "INSERT" => 0x2D, "HOME" => 0x24, "END" => 0x23,
+            "PAGEUP" => 0x21, "PAGEDOWN" => 0x22, "PAUSE" => 0x13,
+            _ => 0,
+        };
+    }
+
+    public string PlannedCircleColor { get; set; } = "#B060FF";
+    public string PlacedCircleColor { get; set; } = "#FF4444";
+    public string WorldPathColor { get; set; } = "#FFA833";
+    public string MapPathColor { get; set; } = "#FF5555";
+
+    /// <summary>Enabled bricking/danger remnant keys (ExpeditionPlanner.DangerCatalog). Any remnant carrying one is avoided + marked with a red X.</summary>
+    public List<string> WarnKeys { get; set; } =
+        Core.Game.ExpeditionPlanner.DangerCatalog.Where(d => d.DefaultWarn).Select(d => d.Key).ToList();
+
+    /// <summary>Per-upside remnant scoring weights (key → {multiplier, increase}).</summary>
+    public Dictionary<string, ExpeditionRemnantWeight> RemnantWeights { get; set; } =
+        Core.Game.ExpeditionPlanner.UpsideCatalog.ToDictionary(
+            u => u.Key,
+            u => new ExpeditionRemnantWeight { Multiplier = u.DefaultMult, Increase = u.DefaultInc },
+            StringComparer.OrdinalIgnoreCase);
+
+    public float RunicMonsterWeight { get; set; } = 3.0f;
+    public float RunicMonsterLogbookWeight { get; set; } = 3.0f;
+    public float NormalMonsterWeight { get; set; } = 0.2f;
+    public float ChestCurrencyWeight { get; set; } = 2.0f;
+    public float ChestLeagueWeight { get; set; } = 2.0f;
+    public float ChestMapsWeight { get; set; } = 1.2f;
+    public float ChestUniquesWeight { get; set; } = 1.0f;
+    public float ChestOtherWeight { get; set; } = 0.8f;
+    public float MonolithExWeight { get; set; } = 0.5f;
+    public int LogbookCaveRunicMul { get; set; } = 3;
+    public int LogbookCaveArtifactMul { get; set; } = 3;
+    public int LogbookBossRunicMul { get; set; } = 10;
+
+    /// <summary>Manual overrides (0 = auto-detect from HUD / area mods).</summary>
+    public int ExplosivesOverride { get; set; } = 0;
+    public float RadiusOverrideGrid { get; set; } = 0f;
+    public float RangeOverrideGrid { get; set; } = 0f;
+
+    public float MaxSearchSeconds { get; set; } = 5f;
+    public int SearchThreads { get; set; } = 2;
+    public int PopulationSize { get; set; } = 64;
+    public int ValidatedIntermediatePoints { get; set; } = 1;
+
+    public Core.Game.ExpeditionPlanner.Config ToPlannerConfig() => new()
+    {
+        WarnKeys = new HashSet<string>(WarnKeys ?? new(), StringComparer.OrdinalIgnoreCase),
+        RemnantWeights = (RemnantWeights ?? new()).ToDictionary(
+            kv => kv.Key,
+            kv => new Core.Game.ExpeditionPlanner.RemnantWeight(Weight(kv.Value?.Multiplier ?? 1f, 10), Weight(kv.Value?.Increase ?? 0f, 10)),
+            StringComparer.OrdinalIgnoreCase),
+        RunicMonsterWeight = Weight(RunicMonsterWeight, 20),
+        RunicMonsterLogbookWeight = Weight(RunicMonsterLogbookWeight, 20),
+        NormalMonsterWeight = Weight(NormalMonsterWeight, 10),
+        ChestCurrencyWeight = Weight(ChestCurrencyWeight, 20),
+        ChestLeagueWeight = Weight(ChestLeagueWeight, 20),
+        ChestMapsWeight = Weight(ChestMapsWeight, 20),
+        ChestUniquesWeight = Weight(ChestUniquesWeight, 20),
+        ChestOtherWeight = Weight(ChestOtherWeight, 20),
+        MonolithExWeight = Weight(MonolithExWeight, 10),
+        LogbookCaveRunicMul = Math.Clamp(LogbookCaveRunicMul, 0, 20),
+        LogbookCaveArtifactMul = Math.Clamp(LogbookCaveArtifactMul, 0, 20),
+        LogbookBossRunicMul = Math.Clamp(LogbookBossRunicMul, 0, 30),
+        MaxSearchSeconds = Math.Max(0.5f, Weight(MaxSearchSeconds, 30)),
+        SearchThreads = SearchThreads,
+        PopulationSize = PopulationSize,
+        ValidatedIntermediatePoints = ValidatedIntermediatePoints,
+    };
+
+    private static float Weight(float value, float max) => float.IsFinite(value) ? Math.Clamp(value, 0, max) : 0;
+}
+
+public sealed class ExpeditionRemnantWeight
+{
+    public float Multiplier { get; set; } = 1f;
+    public float Increase { get; set; } = 0f;
+}
+
 /// <summary>Category-controlled automatic draw-only route selection.</summary>
 public sealed record AutoRadarSettings
 {
@@ -576,6 +684,7 @@ public sealed record AutoRadarSettings
 public sealed class GroundItemSettings
 {
     public bool Enabled { get; set; } = true;
+    public bool UseCurrencyPriceTiers { get; set; } = true;
     public double HighlightMinEx { get; set; } = 10.0;   // border/emphasis when value ≥ this many Exalted
     // Per-bucket value FLOORS (Exalted): a drop is labelled only if its value clears the floor for its
     // bucket. Uniques / Currency / everything-else are tuned separately because their value scales differ.
@@ -595,11 +704,14 @@ public sealed class GroundItemSettings
     // the high-value stackables. Empty list ⇒ nothing shows.
     public List<string> Categories { get; set; } = new()
     {
-        "Uniques", "Currency", "Runes", "SoulCores", "Essences", "Fragments",
+        "Uniques", "Currency", "Forgemarks", "Runes", "SoulCores", "Essences", "Fragments",
         "UncutGems", "Delirium", "Tablets", "Idols", "Abyss", "Ritual",
     };
     // Ritual altar shop: hide the price label of rewards worth less than this (0 = label everything priced).
     public double RitualMinEx { get; set; } = 0;
+    // Ritual altar shop: rewards worth at least this many Divine Orbs get a pulsing tile frame and a large
+    // filled chip (0 = off).
+    public double RitualJackpotMinDiv { get; set; } = 1.0;
     // Identified magic/rare drops: "worth picking up" label from mod tiers (see RareScoringSettings).
     public RareScoringSettings Rares { get; set; } = new();
 }
@@ -653,6 +765,8 @@ public sealed class RadarStyles
     public IconStyle Npc           { get; set; } = new("Chat",    "#FFD933", 0.95f, 4.2f);
     public IconStyle ChestRare     { get; set; } = new("Chest",   "#FFD926", 0.95f, 5.0f);
     public IconStyle ChestUnique   { get; set; } = new("Crown",   "#FF7300", 0.95f, 5.5f);
+    public IconStyle ChestMagic    { get; set; } = new("Chest",   "#7AA2FF", 0.90f, 4.2f) { Enabled = false };
+    public IconStyle ChestNormal   { get; set; } = new("Chest",   "#C8C8C8", 0.85f, 3.8f) { Enabled = false };
     public IconStyle Transition    { get; set; } = new("Stairs",  "#66FF99", 0.95f, 5.0f);
     public IconStyle Poi           { get; set; } = new("MapPin",  "#8CBFFF", 0.80f, 3.6f);
 
