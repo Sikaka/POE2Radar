@@ -1,4 +1,4 @@
-name: Auto Beta Release
+name: Auto Release
 
 on:
   push:
@@ -20,7 +20,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Compute next beta tag
+      - name: Compute next release tag
         id: ver
         shell: pwsh
         run: |
@@ -45,20 +45,26 @@ jobs:
           }
 
           # En yüksek ana sürümü seç
-          $base = ($baseVersions | Sort-Object -Descending | Select-Object -First 1).ToString()
+          $baseVer = ($baseVersions | Sort-Object -Descending | Select-Object -First 1)
+          $majorMinor = "$($baseVer.Major).$($baseVer.Minor)"
 
-          # 3) Bu fork'taki mevcut -beta.N numaralarının en büyüğünü bul
-          $maxBeta = 0
-          foreach ($t in (git tag -l "v$base-beta.*")) {
-            if ($t -match '^v\d+\.\d+\.\d+-beta\.(\d+)$') {
-              $n = [int]$matches[1]
-              if ($n -gt $maxBeta) { $maxBeta = $n }
+          # 3) Mevcut vX.Y.Z kararlı tag'larının en büyüğünü bul
+          $maxPatch = -1
+          foreach ($t in (git tag -l "v$majorMinor.*")) {
+            if ($t -match '^v\d+\.\d+\.(\d+)$') {
+              $p = [int]$matches[1]
+              if ($p -gt $maxPatch) { $maxPatch = $p }
             }
           }
 
-          $nextBeta = $maxBeta + 1
-          $tag = "v$base-beta.$nextBeta"
-          $ver = "$base-beta.$nextBeta"
+          if ($maxPatch -ge $baseVer.Build) {
+            $nextPatch = $maxPatch + 1
+          } else {
+            $nextPatch = $baseVer.Build
+          }
+
+          $ver = "$majorMinor.$nextPatch"
+          $tag = "v$ver"
           Write-Host "Using tag: $tag"
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "ver=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
