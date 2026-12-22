@@ -1,4 +1,186 @@
 ﻿{
+    "G5_1":  {
+               "waypoint":  true,
+               "town":  false,
+               "name":  "Oriath Harbour",
+               "act":  5,
+               "level":  54
+           },
+    "G5_town":  {
+                  "waypoint":  true,
+                  "town":  true,
+                  "name":  "The Hideaway",
+                  "act":  5,
+                  "level":  60
+              },
+    "G5_2":  {
+               "waypoint":  false,
+               "town":  false,
+               "name":  "Slums of Theopolis",
+               "act":  5,
+               "level":  54
+           },
+    "G5_3_1":  {
+                 "waypoint":  true,
+                 "town":  false,
+                 "name":  "The Cisterns",
+                 "act":  5,
+                 "level":  55
+             },
+    "G5_4":  {
+               "waypoint":  true,
+               "town":  false,
+               "name":  "Den of Pleasure",
+               "act":  5,
+               "level":  59
+           },
+    "G5_5":  {
+               "waypoint":  true,
+               "town":  false,
+               "name":  "Plaza of Patrons",
+               "act":  5,
+               "level":  55
+           },
+    "G5_6":  {
+               "waypoint":  true,
+               "town":  false,
+               "name":  "The Grand Arena",
+               "act":  5,
+               "level":  56
+           },
+    "G5_7":  {
+               "waypoint":  true,
+               "town":  false,
+               "name":  "Eternal Pantheon",
+               "act":  5,
+               "level":  56
+           },
+    "G5_8_1":  {
+                 "waypoint":  true,
+                 "town":  false,
+                 "name":  "The Hallowed Tombs",
+                 "act":  5,
+                 "level":  56
+             },
+    "G5_8_2":  {
+                 "waypoint":  true,
+                 "town":  false,
+                 "name":  "Blighted Crypt",
+                 "act":  5,
+                 "level":  58
+             },
+    "G5_9":  {
+               "waypoint":  true,
+               "town":  false,
+               "name":  "Gardens of Cecilia",
+               "act":  5,
+               "level":  57
+           },
+    "G5_10":  {
+                "waypoint":  true,
+                "town":  false,
+                "name":  "Fallen Estates",
+                "act":  5,
+                "level":  57
+            },
+    "G5_11":  {
+                "waypoint":  true,
+                "town":  false,
+                "name":  "Estate of the High Templar",
+                "act":  5,
+                "level":  58
+            },
+    "G5_12":  {
+                "waypoint":  true,
+                "town":  false,
+                "name":  "The Undercroft",
+                "act":  5,
+                "level":  58
+            },
+    "G5_13":  {
+                "waypoint":  true,
+                "town":  false,
+                "name":  "Cradle of the Nine",
+                "act":  5,
+                "level":  59
+            },
+    "G5_14":  {
+                "waypoint":  true,
+                "town":  false,
+                "name":  "The Procession Hall",
+                "act":  5,
+                "level":  59
+            },
+    "G5_15":  {
+                "waypoint":  true,
+                "town":  false,
+                "name":  "Noble Terraces",
+                "act":  5,
+                "level":  60
+            },
+    "G5_16":  {
+                "waypoint":  true,
+                "town":  false,
+                "name":  "Square of the Saviour",
+                "act":  5,
+                "level":  60
+            },
+    "G6_town":  {
+                  "waypoint":  true,
+                  "town":  true,
+                  "name":  "All That Remains",
+                  "act":  6,
+                  "level":  64
+              },
+    "G6_1":  {
+               "waypoint":  true,
+               "town":  false,
+               "name":  "Corrupted Expanse",
+               "act":  6,
+               "level":  61
+           },
+    "G6_2":  {
+               "waypoint":  true,
+               "town":  false,
+               "name":  "Asala's Dream",
+               "act":  6,
+               "level":  61
+           },
+    "G6_3":  {
+               "waypoint":  true,
+               "town":  false,
+               "name":  "Doryani's Dream",
+               "act":  6,
+               "level":  61
+           },
+    "G6_4":  {
+               "waypoint":  true,
+               "town":  false,
+               "name":  "Tavakai's Dream",
+               "act":  6,
+               "level":  61
+           },
+    "G6_5":  {
+               "waypoint":  true,
+               "town":  false,
+               "name":  "Oriana's Dream",
+               "act":  6,
+               "level":  63
+           },
+    "G6_6_1":  {
+                 "waypoint":  true,
+                 "town":  false,
+                 "name":  "Domain of the Beast",
+                 "act":  6,
+                 "level":  64
+             },
+    "G6_6_2":  {
+                 "waypoint":  true,
+                 "town":  false,
+                 "name":  "Nexus of Nightmare",
+                 "act":  6,
+                 "level":  64
+             },
     "P1_Town":  {
                     "waypoint":  true,
                     "town":  true,

@@ -28,6 +28,7 @@ public sealed partial class Poe2Live
     private readonly Dictionary<nint, nint> _shrineAddr = new();   // entity → Shrine component (0 = none)
     private readonly Dictionary<nint, EntityCategory> _category = new();
     private readonly Dictionary<nint, string> _meta = new();
+    private readonly Dictionary<nint, string> _campaignIconIds = new(); // validated data-row pointer -> campaign icon id
     private readonly Dictionary<nint, nint> _iconAddr = new();     // entity → MinimapIcon component (0 = none); game POI
     private readonly Dictionary<nint, Rarity> _rarity = new();     // entity → rarity (static per spawn; cached)
     private readonly Dictionary<nint, string[]> _mods = new();     // entity → affix mod ids (static per spawn; cached; empty = no mods)
@@ -66,7 +67,7 @@ public sealed partial class Poe2Live
     public readonly record struct EntityDot(
         uint Id, nint Address, System.Numerics.Vector2 Grid, Vector3 World, EntityCategory Category, string Metadata,
         int HpCur, int HpMax, bool Poi, byte Reaction, Rarity Rarity, bool Opened, bool IconComplete = false,
-        IReadOnlyList<string>? Mods = null, string? ItemArt = null, bool ItemIdentified = true, string? ItemName = null)
+        IReadOnlyList<string>? Mods = null, string? ItemArt = null, bool ItemIdentified = true, string? ItemName = null, string? MinimapIconId = null)
     {
         // ItemName (positional): a dropped item's rendered BASE-TYPE display name (Base +0x10 → +0x30),
         // e.g. "Greater Orb of Augmentation". The price key for NON-uniques (currency/runes/essences),
@@ -96,7 +97,8 @@ public sealed partial class Poe2Live
     /// <paramref name="Name"/> is the derived-from-path fallback.</summary>
     public readonly record struct Landmark(string Name, string Path, System.Numerics.Vector2 Center, int TileCount,
         string? CuratedName = null, bool Community = false, int CatalogEntryIndex = -1, bool CatalogAlternative = false,
-        bool UserDefined = false, System.Numerics.Vector2? StableCenter = null)
+        bool UserDefined = false, System.Numerics.Vector2? StableCenter = null, bool ExactAnchor = false,
+        CampaignPoiCatalog.Objective? Objective = null)
     {
         /// <summary>Stable per-CLUSTER identity for nav selection. A tile path can now yield several
         /// landmarks (one per spatial cluster — e.g. each stair-up section of a multi-level dungeon),
@@ -173,7 +175,7 @@ public sealed partial class Poe2Live
     /// <summary>Area code identifier (e.g. "G1_town"). Cached per area.</summary>
     public string AreaCode(nint areaInstance)
     {
-        if (areaInstance == _areaCodeFor) return _areaCode;
+        if (areaInstance == _areaCodeFor && _areaCode.Length > 0) return _areaCode;
         _areaCodeFor = areaInstance;
         var info = Ptr(areaInstance + Poe2.AreaInstance.AreaInfoPtr);
         var s = Ptr(info + Poe2.AreaInfo.Code);
@@ -373,7 +375,7 @@ public sealed partial class Poe2Live
         if (areaInstance != _entCacheKey)
         {
             _renderAddr.Clear(); _lifeAddr.Clear(); _lifeRetryAt.Clear(); _posAddr.Clear(); _ompAddr.Clear(); _chestAddr.Clear(); _shrineAddr.Clear();
-            _category.Clear(); _meta.Clear(); _iconAddr.Clear(); _rarity.Clear(); _mods.Clear(); _itemIdent.Clear(); _idAt.Clear();
+            _category.Clear(); _meta.Clear(); _iconAddr.Clear(); _campaignIconIds.Clear(); _rarity.Clear(); _mods.Clear(); _itemIdent.Clear(); _idAt.Clear();
             _entCacheKey = areaInstance;
         }
 
@@ -437,8 +439,11 @@ public sealed partial class Poe2Live
             var (poi, iconComplete) = ReadIcon(entity);
             if (!iconComplete && meta.StartsWith("Metadata/Shrines/", StringComparison.OrdinalIgnoreCase) && ReadShrineUsedState(entity) == 1)
                 iconComplete = true;
+            if (!iconComplete && SekhemasAdvisor.IsTrial(AreaCode(areaInstance)) && TrialObjectiveUsed(entity, meta))
+                iconComplete = true;
+            var iconId = poi ? ReadCampaignIconId(_iconAddr.GetValueOrDefault(entity)) : null;
             dots.Add(new EntityDot(id, entity, g, wv, cat, meta, hpCur, hpMax,
-                poi, ReadReaction(entity), rarity, opened, iconComplete, mods, itemArt, itemIdentified, itemName));
+                poi, ReadReaction(entity), rarity, opened, iconComplete, mods, itemArt, itemIdentified, itemName, iconId));
         }
         return dots;
     }
@@ -471,6 +476,21 @@ public sealed partial class Poe2Live
         if (icon == 0) return (false, false);
         var complete = _reader.TryReadStruct<int>(icon + Poe2.MinimapIcon.CompletedState, out var s) && s != 0;
         return (true, complete);
+    }
+
+    private string? ReadCampaignIconId(nint icon)
+    {
+        if (icon == 0) return null;
+        var row = Ptr(icon + Poe2.MinimapIcon.IconDataRow);
+        if (row == 0) return null;
+        if (_campaignIconIds.TryGetValue(row, out var known)) return known.Length == 0 ? null : known;
+        // Resolve the DAT row's ID; only values in the local game's extracted catalog are trusted.
+        var name = Ptr(row);
+        if (name == 0) return null;
+        var id = _reader.ReadStringUtf16(name, 128);
+        if (id.Length == 0) return null;
+        _campaignIconIds[row] = CampaignPoiCatalog.IsKnownIcon(id) ? id : "";
+        return _campaignIconIds[row].Length == 0 ? null : id;
     }
 
     /// <summary>The live state of a runeshape-monolith device (the persistent Expedition2Encounter POI
@@ -742,7 +762,7 @@ public sealed partial class Poe2Live
     }
 
     private List<Landmark>? _landmarks;
-    private nint _landmarksKey = -1;
+    private TileSnapshot? _landmarkSnapshot;
     private bool _landmarksHaveTerrain;
     private bool _landmarksHaveCommunity;
 
@@ -771,53 +791,54 @@ public sealed partial class Poe2Live
 
     /// <summary>Drop the cached per-area landmark scan so the next <see cref="Landmarks"/> call rebuilds
     /// it (e.g. after the user edits the custom landmark patterns from the dashboard).</summary>
-    public void InvalidateLandmarks() => _landmarksKey = -1;
+    public void InvalidateLandmarks() => _landmarkSnapshot = null;
 
-    private List<string>? _tilePaths;
-    private nint _tilePathsKey = -1;
+    private sealed record TileSnapshot(nint Area, uint AreaHash, TerrainTileTable Table,
+        TerrainTileTable.Cell[] Cells, Dictionary<nint, string> Paths, IReadOnlyList<string> DistinctPaths);
+    private TileSnapshot? _terrainTiles;
 
-    /// <summary>
-    /// All DISTINCT terrain-tile paths in the area (sorted), scanned once per area and cached. This is
-    /// the full vocabulary of tile names — what the dashboard's add-rule picker browses so a tile rule
-    /// can target any tile, not just the ones already surfaced as landmarks.
-    /// </summary>
-    public IReadOnlyList<string> TilePaths(nint areaInstance)
+    /// <summary>Immutable paths from the same terrain snapshot used by the landmark scanner.</summary>
+    public IReadOnlyList<string> CachedTilePaths => _terrainTiles?.DistinctPaths ?? Array.Empty<string>();
+
+    public IReadOnlyList<string> TilePaths(nint areaInstance) =>
+        GetTerrainTiles(areaInstance, AreaHash(areaInstance))?.DistinctPaths ?? Array.Empty<string>();
+
+    private bool TryTileTable(nint terrain, out TerrainTileTable table)
     {
-        var terrain = areaInstance + ResolveTerrainOffset(areaInstance);
-        if (areaInstance == _tilePathsKey && _tilePaths is not null) return _tilePaths;
-        if (!TryTileTable(terrain, out _, out var first, out var count)) return Array.Empty<string>();
-        _tilePaths = ScanTilePaths(first, count);
-        _tilePathsKey = areaInstance;
-        return _tilePaths;
+        Span<byte> header = stackalloc byte[TerrainTileTable.HeaderSize];
+        table = default;
+        return _reader.TryReadBytes(terrain + Poe2.Terrain.TotalTiles, header) == header.Length &&
+            TerrainTileTable.TryParse(header, out table);
     }
 
-    private bool TryTileTable(nint terrain, out long tilesX, out nint first, out long count)
+    private TileSnapshot? GetTerrainTiles(nint area, uint areaHash)
     {
-        count = 0;
-        first = Ptr(terrain + Poe2.Terrain.TileDetailsPtr);
-        if (!_reader.TryReadStruct<long>(terrain + Poe2.Terrain.TotalTiles, out tilesX) || tilesX <= 0 ||
-            first == 0 || !_reader.TryReadStruct<nint>(terrain + Poe2.Terrain.TileDetailsPtr + 8, out var last))
-            return false;
-        var bytes = (long)last - (long)first;
-        count = bytes / Poe2.TileStructureSize;
-        return bytes % Poe2.TileStructureSize == 0 && count is > 0 and <= 1_000_000;
-    }
-
-    private List<string> ScanTilePaths(nint first, long count)
-    {
-        // Distinct by TgtFilePtr (one read per tile type — dozens, not per tile), collect the paths.
-        var seenPtr = new HashSet<nint>();
-        var paths = new HashSet<string>(StringComparer.Ordinal);
-        for (long i = 0; i < count; i++)
+        var terrain = area + ResolveTerrainOffset(area);
+        if (!TryTileTable(terrain, out var table))
         {
-            var tgt = Ptr(first + (nint)(i * Poe2.TileStructureSize) + Poe2.TileStructure.TgtFilePtr);
-            if (tgt == 0 || !seenPtr.Add(tgt)) continue;
-            var p = ReadStdWString(tgt + Poe2.TgtFileStruct.TgtPath);
-            if (!string.IsNullOrEmpty(p)) paths.Add(p);
+            _terrainTiles = null;
+            return null;
         }
-        var result = paths.ToList();
-        result.Sort(StringComparer.Ordinal);
-        return result;
+        if (_terrainTiles is { } cached && cached.Area == area && cached.AreaHash == areaHash && cached.Table == table)
+            return cached;
+        if (_terrainTiles is { } prior && prior.Area == area && prior.AreaHash != areaHash)
+        {
+            _areaCodeFor = _areaNameFor = -1;
+        }
+        _terrainTiles = null;
+        if (!table.TryReadCells(_reader.TryReadBytes, out var cells)) return null;
+        var paths = new Dictionary<nint, string>();
+        foreach (var cell in cells)
+        {
+            if (cell.TgtFile == 0 || paths.ContainsKey(cell.TgtFile)) continue;
+            paths[cell.TgtFile] = ReadStdWString(cell.TgtFile + Poe2.TgtFileStruct.TgtPath);
+        }
+        // If loading invalidated the vector while reading the data, retry on the next tick.
+        if (!TryTileTable(terrain, out var after) || after != table || AreaHash(area) != areaHash ||
+            !paths.Values.Any(p => p.Length > 0)) return null;
+        var distinct = paths.Values.Where(p => p.Length > 0).Distinct(StringComparer.Ordinal)
+            .OrderBy(p => p, StringComparer.Ordinal).ToArray();
+        return _terrainTiles = new(area, areaHash, table, cells, paths, Array.AsReadOnly(distinct));
     }
 
     /// <summary>
@@ -826,21 +847,26 @@ public sealed partial class Poe2Live
     /// for "interesting" features, with the grid centroid of each group. This is the pre-explored
     /// "X is over here" layer — terrain-feature granularity, not a per-monster spawn table.
     /// </summary>
-    public IReadOnlyList<Landmark> Landmarks(nint areaInstance, TerrainData? grid = null, bool includeRooms = false, bool includeCommunity = false)
+    public IReadOnlyList<Landmark> Landmarks(nint areaInstance, TerrainData? grid = null, bool includeRooms = false,
+        bool includeCommunity = false, uint? areaHash = null)
     {
-        var terrain = areaInstance + ResolveTerrainOffset(areaInstance);
-        if (areaInstance != _landmarksKey || _landmarks is null || (grid is not null && !_landmarksHaveTerrain) || includeCommunity != _landmarksHaveCommunity)
+        var snapshot = GetTerrainTiles(areaInstance, areaHash ?? AreaHash(areaInstance));
+        if (snapshot is null) return Array.Empty<Landmark>();
+        var areaCode = AreaCode(areaInstance);
+        if (areaCode.Length == 0) return Array.Empty<Landmark>();
+        if (!ReferenceEquals(snapshot, _landmarkSnapshot) || _landmarks is null ||
+            (grid is not null && !_landmarksHaveTerrain) || includeCommunity != _landmarksHaveCommunity)
         {
-            if (!TryTileTable(terrain, out var tilesX, out var first, out var count)) return Array.Empty<Landmark>();
-            _landmarks = ScanLandmarks(AreaCode(areaInstance), tilesX, first, count, grid, includeCommunity);
+            _landmarks = ScanLandmarks(areaCode, snapshot, grid, includeCommunity);
             _landmarksHaveTerrain = grid is not null;
             _landmarksHaveCommunity = includeCommunity;
-            _landmarksKey = areaInstance;
+            _landmarkSnapshot = snapshot;
         }
-        return includeRooms && grid is not null ? WithRoomLandmarks(areaInstance, grid, _landmarks) : _landmarks;
+        return grid is not null && (includeRooms || CampaignPoiCatalog.HasRooms(areaCode))
+            ? WithRoomLandmarks(areaInstance, grid, _landmarks, includeRooms) : _landmarks;
     }
 
-    private List<Landmark> ScanLandmarks(string areaCode, long tilesX, nint first, long count, TerrainData? grid, bool includeCommunity)
+    private List<Landmark> ScanLandmarks(string areaCode, TileSnapshot snapshot, TerrainData? grid, bool includeCommunity)
     {
         var result = new List<Landmark>();
 
@@ -851,21 +877,22 @@ public sealed partial class Poe2Live
         // between, pointing at nothing. Clustering yields one landmark per actual spot. Cache path by
         // TgtFilePtr so we read each distinct tile type's StdWString once (dozens), not per tile.
         var pathCache = new Dictionary<nint, (string? Path, string? Label, RadarTargetCatalog.TileRule? Rule, bool UserDefined)>();
-        var cellsByPath = new Dictionary<(string Path, string? Label, RadarTargetCatalog.TileRule? Rule, bool UserDefined), List<(int tx, int ty)>>();
+        var cellsByPath = new Dictionary<(string Path, string? Label, RadarTargetCatalog.TileRule? Rule, bool UserDefined), List<(int tx, int ty, TileAnchor Anchor)>>();
+        var tilesX = snapshot.Table.Width;
         var estimateSupplies = grid != null && areaCode is ['G', >= '1' and <= '6', '_', ..] &&
             !areaCode.Contains("_town", StringComparison.OrdinalIgnoreCase) &&
             CustomLandmarkMatch?.Invoke(SupplyTerrain.Path) != null;
         var blankTypes = new HashSet<nint>();
         var blankTiles = new HashSet<(int X, int Y)>();
 
-        for (long i = 0; i < count; i++)
+        for (var i = 0; i < snapshot.Cells.Length; i++)
         {
-            var tile = first + (nint)(i * Poe2.TileStructureSize);
-            var tgtFile = Ptr(tile + Poe2.TileStructure.TgtFilePtr);
+            var tile = snapshot.Cells[i];
+            var tgtFile = tile.TgtFile;
             if (tgtFile == 0) continue;
             if (!pathCache.TryGetValue(tgtFile, out var entry))
             {
-                var p = ReadStdWString(tgtFile + Poe2.TgtFileStruct.TgtPath);
+                var p = snapshot.Paths[tgtFile];
                 if (estimateSupplies && SupplyTerrain.IsBlank(p)) blankTypes.Add(tgtFile);
                 // Surface a tile as a landmark ONLY if the curated community list names it for this area
                 // OR a user "Tile" display rule matches it (CustomLandmarkMatch). The old generic keyword
@@ -874,7 +901,8 @@ public sealed partial class Poe2Live
                 var detail = includeCommunity || LandmarkOverrideLookup != null ? Ptr(tgtFile + Poe2.TgtFileStruct.TgtDetailPtr) : 0;
                 var detailName = detail != 0 ? ReadStdWString(detail + Poe2.TgtDetailStruct.Name) : null;
                 var user = LandmarkOverrideLookup?.Invoke(areaCode, p, detailName) ?? default;
-                var curated = user.Found ? user.Label : Curated(areaCode, p);
+                var generated = CampaignPoiCatalog.TileTargets(areaCode, p);
+                var curated = user.Found ? user.Label : Curated(areaCode, p) ?? generated.FirstOrDefault()?.Objective.Label;
                 var custom = CustomLandmarkMatch?.Invoke(p);
                 var label = curated ?? NonEmpty(custom);
                 var keep = curated != null || custom != null;
@@ -899,7 +927,7 @@ public sealed partial class Poe2Live
             if (entry.Path is null) continue;
             var key = (entry.Path, entry.Label, entry.Rule, entry.UserDefined);
             (cellsByPath.TryGetValue(key, out var cells) ? cells : cellsByPath[key] = new())
-                .Add(((int)(i % tilesX), (int)(i / tilesX)));
+                .Add((i % tilesX, i / tilesX, tile.Anchor));
         }
 
         var cell = Poe2.Terrain.TileGridCells;
@@ -907,17 +935,51 @@ public sealed partial class Poe2Live
         foreach (var ((path, label, rule, userDefined), cells) in cellsByPath)
         {
             var name = LandmarkName(path);
-            // Curated label wins; else a non-empty user label; else null (derived name shows). Same
-            // for every cluster of this path (they're the same feature type in different spots).
-            foreach (var cluster in ClusterTiles(cells, Math.Clamp(LandmarkClusterGap, 0, 64)))
+            // Prefer the documented local cell(s) for every feature. On legacy curated rules,
+            // retain the walkable-cluster fallback if no anchor is present in this layout at all.
+            // A coordinate-qualified community rule requires its anchor (e.g. reusable walls).
+            IReadOnlyList<CustomLandmarkData.AnchorRule> anchors = userDefined ? [] : CustomLandmarkData.AnchorsFor(areaCode, path);
+            IReadOnlyList<CampaignPoiCatalog.TileTarget> generatedTiles = userDefined ? [] : CampaignPoiCatalog.TileTargets(areaCode, path);
+            if (anchors.Count == 0 && generatedTiles.Count > 0)
+                anchors = generatedTiles.Select(t => new CustomLandmarkData.AnchorRule(t.Anchor, t.Objective.Label)).ToArray();
+            if (anchors.Count == 0 && rule?.Anchor is { } communityAnchor)
+                anchors = [new CustomLandmarkData.AnchorRule(communityAnchor, rule.Label)];
+            var anchored = cells.SelectMany(c => anchors.Where(a => a.Anchor == c.Anchor)
+                .Select(a => (Cell: (c.tx, c.ty), a.Label))).ToArray();
+            if (anchored.Length > 0)
             {
-                double sx = 0, sy = 0;
-                foreach (var (tx, ty) in cluster) { sx += tx; sy += ty; }
-                var originalCenter = new System.Numerics.Vector2(
-                    (float)(sx / cluster.Count * cell), (float)(sy / cluster.Count * cell));
-                var center = LandmarkSnapper.ComputeClusterCenter(cluster, cell, grid);
-                var mark = new Landmark(name, path, center, cluster.Count, label, rule != null,
-                    rule?.EntryIndex ?? -1, rule?.IsAlternative ?? false, userDefined, originalCenter);
+                // One position per actual anchor occurrence, with nearby alternate coordinates
+                // for the same objective clustered together. Unmatched copies of this tile are ignored.
+                foreach (var group in anchored.GroupBy(a => a.Label, StringComparer.OrdinalIgnoreCase))
+                    foreach (var cluster in ClusterTiles(group.Select(a => a.Cell).Distinct().ToList(), Math.Clamp(LandmarkClusterGap, 0, 64)))
+                        AddMarker(cluster, group.Key, exact: true);
+            }
+            else if (rule?.Anchor == null && generatedTiles.Count == 0)
+            {
+                foreach (var cluster in ClusterTiles(cells.Select(c => (c.tx, c.ty)).ToList(), Math.Clamp(LandmarkClusterGap, 0, 64)))
+                    AddMarker(cluster, label, exact: false);
+            }
+
+            void AddMarker(List<(int tx, int ty)> cluster, string? markerLabel, bool exact)
+            {
+                var originalCenter = new NumVec2((float)cluster.Average(c => c.tx) * cell,
+                    (float)cluster.Average(c => c.ty) * cell);
+                IReadOnlyList<(int tx, int ty)> targetCells = cluster;
+                if (exact && cluster.Count > 1)
+                {
+                    // Multiple variants near a single objective may match. Keep the closest real
+                    // anchor tile to the group center, avoiding a fabricated midpoint.
+                    var closest = cluster.MinBy(c => NumVec2.DistanceSquared(new(c.tx * cell, c.ty * cell), originalCenter));
+                    originalCenter = new(closest.tx * cell, closest.ty * cell);
+                    targetCells = [closest];
+                }
+                var center = LandmarkSnapper.ComputeClusterCenter(targetCells, cell, grid);
+                // The anchor's own cell determines the position, while the walkability snap
+                // keeps routing to transitions and boss entrances feasible.
+                var objective = userDefined ? null : generatedTiles.FirstOrDefault(t => t.Objective.Label == markerLabel)?.Objective
+                    ?? CampaignPoiCatalog.MatchTileObjective(areaCode, path, markerLabel);
+                var mark = new Landmark(name, path, center, cluster.Count, markerLabel, rule != null || generatedTiles.Count > 0,
+                    rule?.EntryIndex ?? -1, rule?.IsAlternative ?? false, userDefined, originalCenter, exact, objective);
                 if (rule is null) result.Add(mark);
                 else community.Add((mark, rule));
             }

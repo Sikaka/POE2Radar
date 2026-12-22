@@ -177,6 +177,7 @@ public static class Poe2
     public static class MinimapIcon
     {
         public const int CompletedState = 0x10; // ✓ int — 0 = active/shown, non-zero = completed/faded
+        public const int IconDataRow = 0x20; // data row pointer, checked against installed MinimapIcons IDs
     }
 
     /// <summary>StateMachine component — drives stateful devices. Its listener vector at
@@ -453,6 +454,8 @@ public static class Poe2
         public const int SubTileDetailsPtr = 0x00; // pointer
         public const int TgtFilePtr        = 0x08; // ✓ → TgtFileStruct
         public const int TileHeight        = 0x30; // short
+        public const int LocalTileX        = 0x34; // byte, terrain feature cell (GameHelper2/poe2-helper)
+        public const int LocalTileY        = 0x35; // byte, terrain feature cell
         public const int RotationSelector  = 0x36; // byte
     }
 

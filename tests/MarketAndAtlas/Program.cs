@@ -86,6 +86,66 @@ Check(RadarTargetCatalog.Shared.TryMatchTile("G1_2", "Metadata/Terrain/Woods/Are
 Check(RadarTargetCatalog.Shared.TryMatchTile("G1_1", "Metadata/Terrain/Unrelated.tdt", "EncampmentFront") == "Clearfell Encampment" &&
     RadarTargetCatalog.Shared.TryMatchTile("G1_1", "Metadata/Terrain/EncampmentFront_prop.tdt") == null,
     "Short tile alias matches the validated detail name, not unrelated terrain paths");
+var laterCampaign = CustomLandmarkData.Load().Where(p => p.Key.StartsWith("G5_") || p.Key.StartsWith("G6_")).ToArray();
+Check(laterCampaign.Count(p => p.Key.StartsWith("G5_")) >= 17 && laterCampaign.Count(p => p.Key.StartsWith("G6_")) >= 7 &&
+    laterCampaign.Sum(p => p.Value.Count) >= 93 && laterCampaign.All(p => ZoneGuide.Shared.Area(p.Key)?.Act == p.Key[1] - '0'),
+    "New campaign terrain catalog covers all 24 documented Act 5 and 6 combat areas");
+Check(CustomLandmarkData.TryMatch("G5_1", "Metadata/Terrain/Oriath/Harbour/Features/Boss_Arena_01.tdt") == "Odyg, the Watch Sergeant" &&
+    CustomLandmarkData.TryMatch("G6_6_2", "Metadata/Terrain/Nightmare/Nexus/Feature/Nexus_BeastArena_01.tdtx:12-y:8") == "The Beast (Phase 2)" &&
+    CustomLandmarkData.TryMatch("G5_2", "Metadata/Terrain/Oriath/Harbour/Features/Boss_Arena_01.tdt") == null,
+    "New named landmarks resolve from normalized paths in the correct area");
+Check(ZoneGuide.Shared.FriendlyName("G5_town") == "The Hideaway" && ZoneGuide.Shared.FriendlyName("G6_town") == "All That Remains" &&
+    ZoneGuide.Shared.Area("G6_6_2") is { Act: 6, Level: 64 }, "1.0 area codes, towns and level metadata resolve");
+Check(ZoneGuide.Shared.Area("Conquerors_Docks") is { Name: "Twilight Watchtower", Act: 5, Level: 60 } &&
+    ZoneGuide.Shared.Area("Conquerors_QuarryCamp") is { Name: "Enslavement Quarry", Act: 5 }, "Installed game data supplies omitted mission area codes");
+Check(CustomLandmarkData.AnchorsFor("G6_2", "Metadata/Terrain/Nightmare/KethFort/Features/Arena_01.tdt")
+    .Any(a => a.Anchor == new TileAnchor(10, 14)), "Imported terrain coordinates are retained alongside normalized paths");
+Check(CampaignPoiCatalog.MatchRoom("G5_10", "Metadata/Terrain/Gallows/Act5/5_10/Rooms/Unique/WineCellar_Landmark.arm")?.Label == "Wine Cellar" &&
+    CampaignPoiCatalog.MatchEntity("G5_10", "Metadata/Terrain/Gallows/Act5/5_1/Objects/BossRoomMinimapIcon") == null,
+    "Installed room and live object rules are area-scoped");
+var bell = CampaignPoiCatalog.TileTargets("G5_15", "Metadata/Terrain/Oriath/Domes/Feature/Bell_Feature_03.tdt");
+Check(bell.Count == 1 && bell[0].Anchor == new TileAnchor(1, 1) && bell[0].Objective.Label == "Felicitous Toll",
+    "Direct TMD object placement provides a precise tile anchor");
+Check(CampaignPoiCatalog.MatchTileObjective("G5_11", "Metadata/Terrain/Oriath/Dominus/Feature/MapDevice.tdt", "Map device chest")?.Id == "G5_11_MapDeviceActive",
+    "Matching asset and icon IDs reconcile a curated tile with its generated room marker");
+Check(CampaignPoiCatalog.MatchLabel("G5_12", "Prison")?.Id == "G5_12_PrisonerActive" &&
+    CampaignPoiCatalog.MatchLabel("G5_2", "Cellar") == null && CampaignPoiCatalog.IsKnownIcon("Checkpoint"),
+    "Local icon aliases reconcile unique objectives without confusing the three cellar instances");
+Check(CampaignPoiCatalog.MatchEntity("G5_1", "Metadata/Terrain/Gallows/Act5/5_1/Objects/BossRoomMinimapIcon")?.Label == "Odyg, the Watch Sergeant" &&
+    CampaignPoiCatalog.MatchEntity("G5_1", "other", "G5_1_BossInactive", completed: true)?.Kind == CampaignPoiCatalog.TargetKind.Boss,
+    "Installed OT and minimap icon data resolve active and completed campaign bosses");
+var tileHeader = new byte[TerrainTileTable.HeaderSize];
+var tileCount = 40 * 40;
+var tileBase = (nint)0x100000;
+System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(tileHeader.AsSpan(), 40);
+System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(tileHeader.AsSpan(8), 40);
+System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(tileHeader.AsSpan(16), tileBase);
+System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(tileHeader.AsSpan(24), tileBase + tileCount * Poe2.TileStructureSize);
+System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(tileHeader.AsSpan(32), tileBase + tileCount * Poe2.TileStructureSize);
+Check(TerrainTileTable.TryParse(tileHeader, out var tileTable), "Terrain table validates both dimensions and vector length");
+var tileReads = 0;
+int SimulatedTiles(nint address, Span<byte> bytes)
+{
+    tileReads++;
+    for (var i = 0; i < bytes.Length; i += Poe2.TileStructureSize)
+    {
+        System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(bytes[(i + Poe2.TileStructure.TgtFilePtr)..], 0x200000);
+        bytes[i + Poe2.TileStructure.LocalTileX] = 7;
+        bytes[i + Poe2.TileStructure.LocalTileY] = 4;
+        bytes[i + Poe2.TileStructure.RotationSelector] = 1;
+    }
+    return bytes.Length;
+}
+Check(tileTable.TryReadCells(SimulatedTiles, out var batchedTiles) && batchedTiles.Length == tileCount && tileReads == 2 &&
+    batchedTiles[^1].Anchor == new TileAnchor(4, 7), "1600 terrain cells use two bounded reads and rotated coordinates");
+Check(!tileTable.TryReadCells((_, bytes) => bytes.Length - 1, out var incompleteTiles) && incompleteTiles.Length == 0,
+    "Partial terrain reads never publish an incomplete tile snapshot");
+Check(CustomLandmarkData.TryMatch("G2_4_1", "Metadata/Terrain/Desert/BuriedCity/Features/Keth_Stairs_RuinEntrance.tdt") == "The Lost City" &&
+    CustomLandmarkData.TryMatch("G4_5_2", "Metadata/Terrain/Islands/Tiles/Prison/Features/LowerPrison/VampireCavern_01.tdt") == "Ichor of Isolation",
+    "Earlier campaign landmark corrections and additions resolve");
+Check(RadarTargetCatalog.Shared.TryMatchEntity("G4_2_1", "Metadata/Terrain/Gallows/Act4/4_2_1/Objects/BathysphereMinimapIcon") == "Marooned Bathysphere" &&
+    RadarTargetCatalog.Shared.TryMatchEntity("G4_3_1", "Metadata/Terrain/Gallows/Act4/4_2_1/Objects/BathysphereMinimapIcon") == null,
+    "New live objective labels are scoped to their campaign area");
 var routeGrid = new byte[12 * 12];
 Array.Fill(routeGrid, (byte)1);
 for (var y = 0; y < 12; y++) routeGrid[y * 12 + 5] = 0;
@@ -130,6 +190,12 @@ Check(RoomLandmarkMerger.Merge([campTile], [roomCandidates[0], roomCandidates[0]
 var genericBoss = new RoomLandmarkMerger.Candidate(new("boss", "boss.arm", new(12, 12), 4, "Boss Room"), 0, 0, 23, 23, "boss", 0);
 Check(RoomLandmarkMerger.Merge([], [genericBoss, genericBoss with { Marker = genericBoss.Marker with { Path = "boss2.arm" }, Left = 70, Right = 93 }]).Count == 0,
     "Ambiguous generic boss room markers are suppressed");
+var orianaTile = new Poe2Live.Landmark("Oriana", "CountessTempleArena_03.tdt", new(12, 12), 1,
+    "Oriana, the Fractured (+2 Weapon Set Passive Skill Points)");
+var orianaRoom = genericBoss with { Marker = genericBoss.Marker with { CuratedName = "Boss - Oriana, the Fractured" } };
+Check(RoomLandmarkMerger.Merge([orianaTile], [orianaRoom]).SequenceEqual([orianaTile]) &&
+    RoomLandmarkMerger.Merge([orianaTile], [genericBoss with { Marker = genericBoss.Marker with { CuratedName = "Boss Arena" } }]).SequenceEqual([orianaTile]),
+    "Curated boss names and reward annotations prevent duplicate boss room markers");
 Check(RadarTargetCatalog.Shared.TryMatchRoom("G2_8", "Metadata/Terrain/Rooms/Overlays/overlay_superman.arm") == null,
     "Speculative overlay rooms never become automatic targets");
 
@@ -147,6 +213,9 @@ Check(AutoRadarMatcher.ShouldAutoSelect(exitTile, exitsOnly) && !AutoRadarMatche
     !AutoRadarMatcher.ShouldAutoSelect(shrine, exitsOnly) && !AutoRadarMatcher.ShouldAutoSelect(reward, exitsOnly),
     "Exits-only mode ignores waygates, shrines, and quest rewards even with legacy auto-path flags");
 Check(AutoRadarMatcher.ShouldAutoSelect(reward, exitsOnly with { Transitions = false, Rewards = true }), "Campaign rewards are independently selectable");
+Check(AutoRadarMatcher.ShouldAutoSelect(new NavTarget("t:dream", "Asala's Dream", new(10, 20), "Transition_FromTrailOfWorship_01.tdt", false), exitsOnly) &&
+    AutoRadarMatcher.ShouldAutoSelect(new NavTarget("t:return", "Return to Corrupted Expanse", new(10, 20), "MeatChamber_01.tdt", false), exitsOnly),
+    "Act 6 dream destinations and return tiles are selectable as area transitions");
 Check(!AutoRadarMatcher.ShouldAutoSelect(shrine with { AutoEligible = false }, exitsOnly with { Mechanics = true }), "Other feature gates remain authoritative");
 var nav = new CampaignNavigationState();
 var selection = new List<string>();
@@ -367,4 +436,43 @@ var weakBoots = RareItemScorer.Score(dexBootBase, [new("MovementVelocity1", [5])
 Check(strongBoots is { Score: > 0 } && weakBoots is { } weak && strongBoots.Value.Score > weak.Score && !weak.Worth,
     "Bundled build-fit scoring favors higher-tier useful affixes on compatible gear");
 
-Console.WriteLine("Exchange, Atlas, Monolith, vital, Battlefield, room, campaign navigation, stash valuation, price, mod-filter and Expedition regression checks passed.");
+// Trial graph: the high-reward dead end must never outrank a complete route, and only a
+// currently selectable edge can start a recommendation. Exercise the bundled afflictions too.
+var trialStart = new SekhemasAdvisor.RoomId(0, 0);
+var trialSafe = new SekhemasAdvisor.RoomId(1, 0);
+var trialDeadEnd = new SekhemasAdvisor.RoomId(1, 1);
+var trialDanger = new SekhemasAdvisor.RoomId(1, 2);
+var trialFinish = new SekhemasAdvisor.RoomId(2, 0);
+var trialFloor = new SekhemasAdvisor.Floor([
+    new(trialStart, "Escape", "", "", default, null),
+    new(trialSafe, "Escape", "Fountain", "", default, null),
+    new(trialDeadEnd, "Escape", "Gold Cache", "", default, null),
+    new(trialDanger, "Gauntlet", "Gold Key", "Ghastly Scythe", default, null),
+    new(trialFinish, "Boss", "", "", default, null)
+], [new(trialStart, trialSafe, 1), new(trialStart, trialDeadEnd, 1), new(trialStart, trialDanger, 1),
+    new(trialSafe, trialFinish, 2), new(trialDanger, trialFinish, 2)], trialStart, new(100, 1, 0, 0, 25));
+var trialPlan = SekhemasAdvisor.Solve(trialFloor, SekhemasAdvisor.Profile.PreserveHonour);
+Check(trialPlan != null && trialPlan.Route.SequenceEqual(new[] { trialSafe, trialFinish }) &&
+    trialPlan.Choices.All(c => c.Room.Id != trialDeadEnd), "Sekhemas picks a complete safer floor route");
+Check(SekhemasAdvisor.Solve(trialFloor with { Links = [new(trialStart, trialDeadEnd, 1)] },
+    SekhemasAdvisor.Profile.Rewards) == null, "Sekhemas rejects an incomplete floor graph");
+Check(SekhemasAdvisor.RoomType("Caverns_Arena_01") == "Hourglass" &&
+    SekhemasAdvisor.RewardName("Abyss_TreasureKeySilver") == "Silver Key" &&
+    SekhemasAdvisor.Classify("Metadata/Terrain/MarakethSanctum/HourglassLethal") == SekhemasAdvisor.MarkerKind.Crystal,
+    "Sekhemas game IDs and crystal classification");
+var crystalDot = new Poe2Live.EntityDot(42, 0, default, default, Poe2Live.EntityCategory.Other,
+    "Metadata/Terrain/MarakethSanctum/HourglassLethal", 0, 0, true, 0, Poe2Live.Rarity.NonMonster, false);
+Check(SekhemasAdvisor.EntityMarker(crystalDot) is { Label: "Crystal" } &&
+    SekhemasAdvisor.EntityMarker(crystalDot with { IconComplete = true }) == null,
+    "Sekhemas completed crystals retire from guidance");
+var rewardCache = crystalDot with { Category = Poe2Live.EntityCategory.Chest,
+    Metadata = "Metadata/Chests/MarakethSanctum/GoldChestCurrency3" };
+Check(SekhemasAdvisor.EntityMarker(rewardCache) is { Kind: SekhemasAdvisor.MarkerKind.Chest, Label: "Prime Gold Arcanist's Cache" },
+    "Sekhemas uses the actual reward cache name from the game data");
+Check(SekhemasAdvisor.EntityMarker(rewardCache with { Opened = true }) == null,
+    "Sekhemas opened reward caches retire from guidance");
+foreach (var smallChest in new[] { "BurialChamberPot_01", "BurialChamberUrn_07", "BurialChamberSmallChest_01" })
+    Check(SekhemasAdvisor.EntityMarker(rewardCache with { Metadata = "Metadata/Chests/MarakethSanctum/SmallChests/" + smallChest }) == null,
+        "Sekhemas ordinary breakable containers are excluded from reward cache guidance");
+
+Console.WriteLine("Exchange, Atlas, Monolith, vital, Battlefield, room, campaign navigation, stash valuation, price, mod-filter, Expedition and Sekhemas regression checks passed.");

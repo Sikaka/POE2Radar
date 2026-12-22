@@ -35,7 +35,7 @@ public sealed partial class Poe2Live
         if (found != 0)
         {
             TerrainOffset = found;
-            _tilePathsKey = _landmarksKey = -1;
+            _terrainTiles = _landmarkSnapshot = null;
         }
         return TerrainOffset;
     }

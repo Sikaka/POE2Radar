@@ -1,0 +1,652 @@
+{
+  "build": "27491293",
+  "rooms": [
+    "Caverns_Arena_01",
+    "Caverns_Arena_02",
+    "Caverns_Arena_03",
+    "Caverns_Arena_04",
+    "Caverns_Arena_05",
+    "Caverns_Arena_06",
+    "Caverns_Arena_07",
+    "Caverns_Ritual_01",
+    "Caverns_Ritual_02",
+    "Caverns_Ritual_03",
+    "Caverns_Ritual_04",
+    "Caverns_Ritual_05",
+    "Caverns_Ritual_06",
+    "Caverns_Ritual_07",
+    "Caverns_Lair_01",
+    "Caverns_Lair_02",
+    "Caverns_Lair_03",
+    "Caverns_Lair_04",
+    "Caverns_Lair_05",
+    "Caverns_Lair_06",
+    "Caverns_Lair_07",
+    "Caverns_Explore_01",
+    "Caverns_Explore_02",
+    "Caverns_Explore_03",
+    "Caverns_Explore_04",
+    "Caverns_Explore_05",
+    "Caverns_Explore_06",
+    "Caverns_Explore_07",
+    "Caverns_Gauntlet_01",
+    "Caverns_Gauntlet_02",
+    "Caverns_Gauntlet_03",
+    "Caverns_Gauntlet_04",
+    "Caverns_Gauntlet_05",
+    "Caverns_Gauntlet_06",
+    "Caverns_Gauntlet_07",
+    "Caverns_Boss_01",
+    "Caverns_TreasureWaterMajor",
+    "Caverns_TreasureWaterMinor",
+    "Caverns_TreasureLegendPledge",
+    "Caverns_TreasureLegendWater",
+    "Caverns_TreasureLegendCurse",
+    "Caverns_TreasureLegendBoon",
+    "Caverns_TreasureLegendRandom",
+    "Caverns_TreasureLegendHonor",
+    "Caverns_TreasureMerchant_01",
+    "Caverns_TreasureKeyBronze",
+    "Caverns_TreasureKeySilver",
+    "Caverns_TreasureKeyGold",
+    "Caverns_TreasureChestBronze",
+    "Caverns_TreasureChestSilver",
+    "Caverns_TreasureChestGold",
+    "Ruins_Arena_01",
+    "Ruins_Arena_02",
+    "Ruins_Arena_03",
+    "Ruins_Arena_04",
+    "Ruins_Arena_05",
+    "Ruins_Arena_06",
+    "Ruins_Arena_07",
+    "Ruins_Lair_01",
+    "Ruins_Lair_02",
+    "Ruins_Lair_03",
+    "Ruins_Lair_04",
+    "Ruins_Lair_05",
+    "Ruins_Lair_06",
+    "Ruins_Lair_07",
+    "Ruins_Explore_01",
+    "Ruins_Explore_02",
+    "Ruins_Explore_03",
+    "Ruins_Explore_04",
+    "Ruins_Explore_05",
+    "Ruins_Explore_06",
+    "Ruins_Explore_07",
+    "Ruins_Ritual_01",
+    "Ruins_Ritual_02",
+    "Ruins_Ritual_03",
+    "Ruins_Ritual_04",
+    "Ruins_Ritual_05",
+    "Ruins_Ritual_06",
+    "Ruins_Ritual_07",
+    "Ruins_Gauntlet_01",
+    "Ruins_Gauntlet_02",
+    "Ruins_Gauntlet_03",
+    "Ruins_Gauntlet_04",
+    "Ruins_Gauntlet_05",
+    "Ruins_Gauntlet_06",
+    "Ruins_Gauntlet_07",
+    "Ruins_Boss_01",
+    "Ruins_TreasureWaterMajor",
+    "Ruins_TreasureWaterMinor",
+    "Ruins_TreasureLegendWater",
+    "Ruins_TreasureLegendPledge",
+    "Ruins_TreasureLegendCurse",
+    "Ruins_TreasureLegendBoon",
+    "Ruins_TreasureLegendRandom",
+    "Ruins_TreasureLegendHonor",
+    "Ruins_TreasureMerchant_01",
+    "Ruins_TreasureKeyBronze",
+    "Ruins_TreasureKeySilver",
+    "Ruins_TreasureKeyGold",
+    "Ruins_TreasureChestBronze",
+    "Ruins_TreasureChestSilver",
+    "Ruins_TreasureChestGold",
+    "Depths_Arena_01",
+    "Depths_Arena_02",
+    "Depths_Arena_03",
+    "Depths_Arena_04",
+    "Depths_Arena_05",
+    "Depths_Arena_06",
+    "Depths_Arena_07",
+    "Depths_Lair_01",
+    "Depths_Lair_02",
+    "Depths_Lair_03",
+    "Depths_Lair_04",
+    "Depths_Lair_05",
+    "Depths_Lair_06",
+    "Depths_Lair_07",
+    "Depths_Explore_01",
+    "Depths_Explore_02",
+    "Depths_Explore_03",
+    "Depths_Explore_04",
+    "Depths_Explore_05",
+    "Depths_Explore_06",
+    "Depths_Explore_07",
+    "Depths_Gauntlet_01",
+    "Depths_Gauntlet_02",
+    "Depths_Gauntlet_03",
+    "Depths_Gauntlet_04",
+    "Depths_Gauntlet_05",
+    "Depths_Gauntlet_06",
+    "Depths_Gauntlet_07",
+    "Depths_Ritual_01",
+    "Depths_Ritual_02",
+    "Depths_Ritual_03",
+    "Depths_Ritual_04",
+    "Depths_Ritual_05",
+    "Depths_Ritual_06",
+    "Depths_Ritual_07",
+    "Depths_Boss_01",
+    "Depths_TreasureWaterMajor",
+    "Depths_TreasureWaterMinor",
+    "Depths_TreasureLegendPledge",
+    "Depths_TreasureLegendWater",
+    "Depths_TreasureLegendCurse",
+    "Depths_TreasureLegendBoon",
+    "Depths_TreasureLegendRandom",
+    "Depths_TreasureLegendHonor",
+    "Depths_TreasureMerchant_01",
+    "Depths_TreasureKeyBronze",
+    "Depths_TreasureKeySilver",
+    "Depths_TreasureKeyGold",
+    "Depths_TreasureChestBronze",
+    "Depths_TreasureChestSilver",
+    "Depths_TreasureChestGold",
+    "Abyss_Arena_01",
+    "Abyss_Arena_02",
+    "Abyss_Arena_03",
+    "Abyss_Arena_04",
+    "Abyss_Arena_05",
+    "Abyss_Arena_06",
+    "Abyss_Arena_07",
+    "Abyss_Lair_01",
+    "Abyss_Lair_02",
+    "Abyss_Lair_03",
+    "Abyss_Lair_04",
+    "Abyss_Lair_05",
+    "Abyss_Lair_06",
+    "Abyss_Lair_07",
+    "Abyss_Explore_01",
+    "Abyss_Explore_02",
+    "Abyss_Explore_03",
+    "Abyss_Explore_04",
+    "Abyss_Explore_05",
+    "Abyss_Explore_06",
+    "Abyss_Explore_07",
+    "Abyss_Gauntlet_01",
+    "Abyss_Gauntlet_02",
+    "Abyss_Gauntlet_03",
+    "Abyss_Gauntlet_04",
+    "Abyss_Gauntlet_05",
+    "Abyss_Gauntlet_06",
+    "Abyss_Gauntlet_07",
+    "Abyss_Ritual_01",
+    "Abyss_Ritual_02",
+    "Abyss_Ritual_03",
+    "Abyss_Ritual_04",
+    "Abyss_Ritual_05",
+    "Abyss_Ritual_06",
+    "Abyss_Ritual_07",
+    "Abyss_Boss_01",
+    "Abyss_TreasureWaterMajor",
+    "Abyss_TreasureWaterMinor",
+    "Abyss_TreasureLegendPledge",
+    "Abyss_TreasureLegendWater",
+    "Abyss_TreasureLegendCurse",
+    "Abyss_TreasureLegendBoon",
+    "Abyss_TreasureLegendRandom",
+    "Abyss_TreasureLegendHonor",
+    "Abyss_TreasureMerchant_01",
+    "Abyss_TreasureKeyBronze",
+    "Abyss_TreasureKeySilver",
+    "Abyss_TreasureKeyGold",
+    "Abyss_TreasureChestBronze",
+    "Abyss_TreasureChestSilver",
+    "Abyss_TreasureChestGold"
+  ],
+  "afflictions": [
+    {
+      "id": "AfflictionMonsterMoreDamage",
+      "name": "Honed Claws",
+      "description": "Monsters deal 30% more Damage"
+    },
+    {
+      "id": "AfflictionTrapDamageMajor",
+      "name": "Deadly Snare",
+      "description": "Traps deal Triple Damage"
+    },
+    {
+      "id": "AfflictionTrapDamage",
+      "name": "Dark Pit",
+      "description": "Traps deal 100% increased Damage"
+    },
+    {
+      "id": "AfflictionLessSacredWater",
+      "name": "Low Rivers",
+      "description": "50% less [SacredWater|Sacred Water] found"
+    },
+    {
+      "id": "AfflictionLessDamage",
+      "name": "Blunt Sword",
+      "description": "You and your Minions deal 40% less Damage"
+    },
+    {
+      "id": "AfflictionTrapSpeed",
+      "name": "Rapid Quicksand",
+      "description": "Traps are faster"
+    },
+    {
+      "id": "AfflictionLoseSacredWaterWhenDamaged",
+      "name": "Leaking Waterskin",
+      "description": "Lose 20 [SacredWater|Sacred Water] when you take Damage from an Enemy [Hit]"
+    },
+    {
+      "id": "AfflictionLoseSacredWaterOnRoomComplete",
+      "name": "Gate Toll",
+      "description": "Lose 30 [SacredWater|Sacred Water] on room completion"
+    },
+    {
+      "id": "AfflictionNoSacredWaterFromMonsters",
+      "name": "Death Toll",
+      "description": "Monsters no longer drop [SacredWater|Sacred Water]"
+    },
+    {
+      "id": "AfflictionLoseLifeAndEnergyShieldInXRooms8",
+      "name": "Death Toll",
+      "description": "Take {0} [Physical] Damage after completing {1} Rooms"
+    },
+    {
+      "id": "AfflictionLoseLifeAndEnergyShieldInXRooms7",
+      "name": "Death Toll",
+      "description": "Take {0} [Physical] Damage after completing {1} Rooms"
+    },
+    {
+      "id": "AfflictionLoseLifeAndEnergyShieldInXRooms6",
+      "name": "Death Toll",
+      "description": "Take {0} [Physical] Damage after completing {1} Rooms"
+    },
+    {
+      "id": "AfflictionLoseLifeAndEnergyShieldInXRooms5",
+      "name": "Death Toll",
+      "description": "Take {0} [Physical] Damage after completing {1} Rooms"
+    },
+    {
+      "id": "AfflictionLoseLifeAndEnergyShieldInXRooms4",
+      "name": "Death Toll",
+      "description": "Take {0} [Physical] Damage after completing {1} Rooms"
+    },
+    {
+      "id": "AfflictionLoseLifeAndEnergyShieldInXRooms3",
+      "name": "Death Toll",
+      "description": "Take {0} [Physical] Damage after completing {1} Rooms"
+    },
+    {
+      "id": "AfflictionLoseLifeAndEnergyShieldInXRooms2",
+      "name": "Death Toll",
+      "description": "Take {0} [Physical] Damage after completing {1} Rooms"
+    },
+    {
+      "id": "AfflictionLoseLifeAndEnergyShieldInXRooms1",
+      "name": "Death Toll",
+      "description": "Take {0} [Physical] Damage after completing the next Room"
+    },
+    {
+      "id": "AfflictionNoSacredWaterFromChests",
+      "name": "Exhausted Wells",
+      "description": "Chests no longer grant [SacredWater|Sacred Water]"
+    },
+    {
+      "id": "AfflictionMonsterLife",
+      "name": "Spiked Shell",
+      "description": "Monsters have 50% increased Maximum Life"
+    },
+    {
+      "id": "AfflictionMonsterPercentageDamage",
+      "name": "Hungry Fangs",
+      "description": "Monsters remove 5% of your Life, Mana and [EnergyShield|Energy Shield] on [Hit]"
+    },
+    {
+      "id": "AfflictionCannotRestoreHonour",
+      "name": "Branded Balbalakh",
+      "description": "Cannot restore [Honour]"
+    },
+    {
+      "id": "AfflictionReducedHonourRestored",
+      "name": "Suspected Sympathiser",
+      "description": "50% reduced [Honour] restored"
+    },
+    {
+      "id": "AfflictionViewRoomsAhead",
+      "name": "Black Smoke",
+      "description": "You can see one fewer room ahead on the Trial Map"
+    },
+    {
+      "id": "AfflictionMerchantCost",
+      "name": "Trade Tariff",
+      "description": "50% increased Merchant prices"
+    },
+    {
+      "id": "AfflictionLoseAllSacredWaterOnFloorComplete",
+      "name": "Winter Drought",
+      "description": "Lose all [SacredWater|Sacred Water] on floor completion"
+    },
+    {
+      "id": "AfflictionHideRoomAll",
+      "name": "Veiled Sight",
+      "description": "Rooms are unknown on the Trial Map"
+    },
+    {
+      "id": "AfflictionHideRoomEncounter",
+      "name": "Red Smoke",
+      "description": "Room types are unknown on the Trial Map"
+    },
+    {
+      "id": "AfflictionHideRoomReward",
+      "name": "Golden Smoke",
+      "description": "Rewards are unknown on the Trial Map"
+    },
+    {
+      "id": "AfflictionHideRoomAffliction",
+      "name": "Purple Smoke",
+      "description": "[Afflictions] are unknown on the Trial Map"
+    },
+    {
+      "id": "AfflictionHonurLossIsFatal3",
+      "name": "Ghastly Scythe",
+      "description": "Losing [Honour] ends the Trial\r\n(removed after 3 rooms)"
+    },
+    {
+      "id": "AfflictionHonourLossIsFatal2",
+      "name": "Ghastly Scythe",
+      "description": "Losing [Honour] ends the Trial\r\n(removed after 2 rooms)"
+    },
+    {
+      "id": "AfflictionHonourLossIsFatal1",
+      "name": "Ghastly Scythe",
+      "description": "Losing [Honour] ends the Trial\r\n(removed after 1 room)"
+    },
+    {
+      "id": "AfflictionPreventBoons",
+      "name": "Unassuming Brick",
+      "description": "You cannot gain any more [Boons]"
+    },
+    {
+      "id": "AfflictionLose%LifeAndEnergyShieldOnRoomCompletion",
+      "name": "Spiked Exit",
+      "description": "Take {0} [Physical] Damage on Room Completion"
+    },
+    {
+      "id": "AfflictionNoMinimap",
+      "name": "Tattered Blindfold",
+      "description": "90% reduced Light Radius\r\nMinimap is hidden"
+    },
+    {
+      "id": "AfflictionCannotGainSacredWater",
+      "name": "Unquenched Thirst",
+      "description": "You cannot gain [SacredWater|Sacred Water]"
+    },
+    {
+      "id": "AfflictionDamageTakenOnLowLife",
+      "name": "Dishonoured Tattoo",
+      "description": "100% increased Damage Taken while on [LowLife|Low Life]"
+    },
+    {
+      "id": "AfflictionWrongRoom",
+      "name": "Deceptive Mirror",
+      "description": "You are not always taken to the room you select"
+    },
+    {
+      "id": "AfflictionNoHonourRecoveredThisFloor",
+      "name": "Haemorrhage",
+      "description": "You cannot restore [Honour] (removed after killing the next Boss)"
+    },
+    {
+      "id": "AfflictionReducedEffectOfRelics",
+      "name": "Forgotten Traditions",
+      "description": "50% reduced Effect of your Non-[ItemRarity|Unique] [Relic|Relics]"
+    },
+    {
+      "id": "AfflictionMerchantFewerChoices",
+      "name": "Season of Famine",
+      "description": "The Merchant offers 50% fewer choices"
+    },
+    {
+      "id": "AfflictionAfflictionOnGainAffliction",
+      "name": "Myriad Aspersions",
+      "description": "When you gain an [Afflictions|Affliction], gain an additional random Minor [Afflictions|Affliction]"
+    },
+    {
+      "id": "AfflictionAfflictionOnUseFountain",
+      "name": "Costly Aid",
+      "description": "Gain a random Minor [Afflictions|Affliction] when you venerate a Maraketh Shrine"
+    },
+    {
+      "id": "AfflictionMonstersBindingChainsOnHit",
+      "name": "Chains of Binding",
+      "description": "Monsters inflict [BindingChains|Binding Chains] on [Hit]"
+    },
+    {
+      "id": "AfflictionMonstersEnfeebled",
+      "name": "Untouchable",
+      "description": "You are [Curse|Cursed] with [Enfeeble]"
+    },
+    {
+      "id": "AfflictionMonstersKnockback",
+      "name": "Rusted Mallet",
+      "description": "Monsters always [Knockback]\r\nMonsters have increased [Knockback] Distance"
+    },
+    {
+      "id": "AfflictionLessMaxHonour",
+      "name": "Weakened Flesh",
+      "description": "25% less Maximum [Honour]"
+    },
+    {
+      "id": "AfflictionMonsterSpeed",
+      "name": "Fiendish Wings",
+      "description": "Monsters' Action Speed cannot be slowed below base\r\nMonsters have 25% increased Attack, Cast and Movement Speed"
+    },
+    {
+      "id": "AfflictionReducedMovementSpeed",
+      "name": "Worn Sandals",
+      "description": "30% reduced Movement Speed if you've been [Hit] by an Enemy [Recently]"
+    },
+    {
+      "id": "AfflictionRelicsHaveNoEffect",
+      "name": "Orb of Negation",
+      "description": "Non-[ItemRarity|Unique] [Relic|Relics] have no Effect"
+    },
+    {
+      "id": "AfflictionMerchantOneItem",
+      "name": "Tradition's Demand",
+      "description": "The Merchant only offers one choice"
+    },
+    {
+      "id": "AfflictionMonsterPetrifyOnHit",
+      "name": "Chiselled Stone",
+      "description": "Monsters [Petrify] on Hit"
+    },
+    {
+      "id": "AfflictionBoonConveretedToMinorAffliction",
+      "name": "Glass Shard",
+      "description": "The next [Boons|Boon] you gain is converted into a random Minor [Afflictions|Affliction]"
+    },
+    {
+      "id": "AfflictionNoEvasion",
+      "name": "Iron Manacles",
+      "description": "You have no [Evasion]"
+    },
+    {
+      "id": "AfflictionNoArmour",
+      "name": "Sharpened Arrowhead",
+      "description": "You have no [Armour]"
+    },
+    {
+      "id": "AfflictionNoEnergyShield",
+      "name": "Shattered Shield",
+      "description": "You have 50% less [EnergyShield|Energy Shield]"
+    },
+    {
+      "id": "AfflictionNoDefences",
+      "name": "Corrosive Concoction",
+      "description": "You have no [Armour], [Evasion] and [EnergyShield|Energy Shield]"
+    },
+    {
+      "id": "PactOpenChestsWithNoKey",
+      "name": "Pledge to the Guileful",
+      "description": "Take {0} Physical Damage on opening a Key Chest without using a Key"
+    },
+    {
+      "id": "PactEasierBosses",
+      "name": "Pledge to the Powerful",
+      "description": "100% more [Honour] lost in non-Boss Rooms"
+    },
+    {
+      "id": "PactNoGoldGainReducedPrices",
+      "name": "Pledge to the Deserted",
+      "description": "Monsters do not drop [SacredWater|Sacred Water]"
+    },
+    {
+      "id": "PactKeyOnAffliction",
+      "name": "Pledge to the Afflicted",
+      "description": "10% reduced [Honour] Restored"
+    }
+  ],
+  "rewardChests": {
+    "Metadata/Chests/MarakethSanctum/BronzeChestGeneric1": "Bronze Mysterious Cache",
+    "Metadata/Chests/MarakethSanctum/BronzeChestGeneric2": "Superior Bronze Mysterious Cache",
+    "Metadata/Chests/MarakethSanctum/BronzeChestGeneric3": "Prime Bronze Mysterious Cache",
+    "Metadata/Chests/MarakethSanctum/BronzeChestMeleeWeapons1": "Bronze Warrior's Cache",
+    "Metadata/Chests/MarakethSanctum/BronzeChestMeleeWeapons2": "Superior Bronze Warrior's Cache",
+    "Metadata/Chests/MarakethSanctum/BronzeChestMeleeWeapons3": "Prime Bronze Warrior's Cache",
+    "Metadata/Chests/MarakethSanctum/BronzeChestRangedWeapons1": "Bronze Ranger's Cache",
+    "Metadata/Chests/MarakethSanctum/BronzeChestRangedWeapons2": "Superior Bronze Ranger's Cache",
+    "Metadata/Chests/MarakethSanctum/BronzeChestRangedWeapons3": "Prime Bronze Ranger's Cache",
+    "Metadata/Chests/MarakethSanctum/BronzeChestCasterWeapons1": "Bronze Mage's Cache",
+    "Metadata/Chests/MarakethSanctum/BronzeChestCasterWeapons2": "Superior Bronze Mage's Cache",
+    "Metadata/Chests/MarakethSanctum/BronzeChestCasterWeapons3": "Prime Bronze Mage's Cache",
+    "Metadata/Chests/MarakethSanctum/BronzeChestBodyArmour1": "Bronze Body Armour Cache",
+    "Metadata/Chests/MarakethSanctum/BronzeChestBodyArmour2": "Superior Bronze Body Armour Cache",
+    "Metadata/Chests/MarakethSanctum/BronzeChestBodyArmour3": "Prime Bronze Body Armour Cache",
+    "Metadata/Chests/MarakethSanctum/BronzeChestHelmet1": "Bronze Helmet Cache",
+    "Metadata/Chests/MarakethSanctum/BronzeChestHelmet2": "Superior Bronze Helmet Cache",
+    "Metadata/Chests/MarakethSanctum/BronzeChestHelmet3": "Prime Bronze Helmet Cache",
+    "Metadata/Chests/MarakethSanctum/BronzeChestGloves1": "Bronze Gloves Cache",
+    "Metadata/Chests/MarakethSanctum/BronzeChestGloves2": "Superior Bronze Gloves Cache",
+    "Metadata/Chests/MarakethSanctum/BronzeChestGloves3": "Prime Bronze Gloves Cache",
+    "Metadata/Chests/MarakethSanctum/BronzeChestBoots1": "Bronze Boots Cache",
+    "Metadata/Chests/MarakethSanctum/BronzeChestBoots2": "Superior Bronze Boots Cache",
+    "Metadata/Chests/MarakethSanctum/BronzeChestBoots3": "Prime Bronze Boots Cache",
+    "Metadata/Chests/MarakethSanctum/BronzeChestShield1": "Bronze Shield Cache",
+    "Metadata/Chests/MarakethSanctum/BronzeChestShield2": "Superior Bronze Shield Cache",
+    "Metadata/Chests/MarakethSanctum/BronzeChestShield3": "Prime Bronze Shield Cache",
+    "Metadata/Chests/MarakethSanctum/BronzeChestBelt1": "Bronze Belt Cache",
+    "Metadata/Chests/MarakethSanctum/BronzeChestBelt2": "Superior Bronze Belt Cache",
+    "Metadata/Chests/MarakethSanctum/BronzeChestBelt3": "Prime Bronze Belt Cache",
+    "Metadata/Chests/MarakethSanctum/BronzeChestGold1": "Bronze Hoarder's Cache",
+    "Metadata/Chests/MarakethSanctum/BronzeChestGold2": "Superior Bronze Hoarder's Cache",
+    "Metadata/Chests/MarakethSanctum/BronzeChestGold3": "Prime Bronze Hoarder's Cache",
+    "Metadata/Chests/MarakethSanctum/BronzeChestSmallRelic1": "Bronze Small Relic Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestGeneric1": "Silver Mysterious Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestGeneric2": "Superior Silver Mysterious Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestGeneric3": "Prime Silver Mysterious Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestMeleeWeapons1": "Silver Warrior's Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestMeleeWeapons2": "Superior Silver Warrior's Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestMeleeWeapons3": "Prime Silver Warrior's Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestRangedWeapons1": "Silver Ranger's Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestRangedWeapons2": "Superior Silver Ranger's Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestRangedWeapons3": "Prime Silver Ranger's Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestCasterWeapons1": "Silver Mage's Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestCasterWeapons2": "Superior Silver Mage's Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestCasterWeapons3": "Prime Silver Mage's Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestBodyArmour1": "Silver Body Armour Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestBodyArmour2": "Superior Silver Body Armour Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestBodyArmour3": "Prime Silver Body Armour Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestHelmet1": "Silver Helmet Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestHelmet2": "Superior Silver Helmet Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestHelmet3": "Prime Silver Helmet Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestGloves1": "Silver Gloves Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestGloves2": "Superior Silver Gloves Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestGloves3": "Prime Silver Gloves Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestBoots1": "Silver Boots Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestBoots2": "Superior Silver Boots Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestBoots3": "Prime Silver Boots Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestShield1": "Silver Shield Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestShield2": "Superior Silver Shield Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestShield3": "Prime Silver Shield Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestBelt1": "Silver Belt Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestBelt2": "Superior Silver Belt Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestBelt3": "Prime Silver Belt Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestRing1": "Silver Ring Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestRing2": "Superior Silver Ring Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestRing3": "Prime Silver Ring Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestAmulet1": "Silver Amulet Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestAmulet2": "Superior Silver Amulet Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestAmulet3": "Prime Silver Amulet Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestCurrency1": "Silver Arcanist's Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestCurrency2": "Superior Silver Arcanist's Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestCurrency3": "Prime Silver Arcanist's Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestGold1": "Silver Hoarder's Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestGold2": "Superior Silver Hoarder's Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestGold3": "Prime Silver Hoarder's Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestJewels1": "Silver Royal Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestJewels2": "Superior Silver Royal Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestJewels3": "Prime Silver Royal Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestSmallRelic1": "Silver Small Relic Cache",
+    "Metadata/Chests/MarakethSanctum/SilverChestMediumRelic1": "Silver Medium Relic Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestGeneric1": "Gold Mysterious Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestGeneric2": "Superior Gold Mysterious Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestGeneric3": "Prime Gold Mysterious Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestMeleeWeapons1": "Gold Warrior's Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestMeleeWeapons2": "Superior Gold Warrior's Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestMeleeWeapons3": "Prime Gold Warrior's Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestRangedWeapons1": "Gold Ranger's Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestRangedWeapons2": "Superior Gold Ranger's Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestRangedWeapons3": "Prime Gold Ranger's Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestCasterWeapons1": "Gold Mage's Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestCasterWeapons2": "Superior Gold Mage's Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestCasterWeapons3": "Prime Gold Mage's Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestBodyArmour1": "Gold Body Armour Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestBodyArmour2": "Superior Gold Body Armour Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestBodyArmour3": "Prime Gold Body Armour Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestHelmet1": "Gold Helmet Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestHelmet2": "Superior Gold Helmet Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestHelmet3": "Prime Gold Helmet Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestGloves1": "Gold Gloves Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestGloves2": "Superior Gold Gloves Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestGloves3": "Prime Gold Gloves Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestBoots1": "Gold Boots Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestBoots2": "Superior Gold Boots Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestBoots3": "Prime Gold Boots Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestShield1": "Gold Shield Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestShield2": "Superior Gold Shield Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestShield3": "Prime Gold Shield Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestBelt1": "Gold Belt Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestBelt2": "Superior Gold Belt Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestBelt3": "Prime Gold Belt Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestRing1": "Gold Ring Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestRing2": "Superior Gold Ring Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestRing3": "Prime Gold Ring Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestAmulet1": "Gold Amulet Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestAmulet2": "Superior Gold Amulet Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestAmulet3": "Prime Gold Amulet Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestCurrency1": "Gold Arcanist's Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestCurrency2": "Superior Gold Arcanist's Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestCurrency3": "Prime Gold Arcanist's Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestGold1": "Gold Hoarder's Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestGold2": "Superior Gold Hoarder's Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestGold3": "Prime Gold Hoarder's Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestMaps1": "Gold Cartographer's Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestMaps2": "Superior Gold Cartographer's Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestMaps3": "Prime Gold Cartographer's Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestJewels1": "Gold Royal Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestJewels2": "Superior Gold Royal Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestJewels3": "Prime Gold Royal Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestRadiusJewels1": "Gold Time-Lost Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestSmallRelic1": "Gold Small Relic Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestMediumRelic1": "Gold Medium Relic Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestLargeRelic1": "Gold Large Relic Cache",
+    "Metadata/Chests/MarakethSanctum/GoldChestGrandSpectrum": "Gold Spectrum Cache"
+  }
+}

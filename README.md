@@ -21,6 +21,8 @@ quality-of-life feature.
   **Remember Abyss markers** retains observed locations and completion for the current area.
 - **Tile landmarks** — static features pulled from terrain tile data (boss arenas, area
   transitions, …), shown the moment you enter an area, with community-curated friendly names.
+  Campaign coverage includes Acts 5–6 using data extracted from the installed game, with precise
+  tile anchors, batched terrain reads and live minimap-icon matching.
   Optional **Room landmarks** uses AreaGraph room geometry for additional campaign targets.
   **Community landmarks** adds area-scoped tile aliases and live entity targets, with optional
   auto-selection on area entry. **Partial navigation routes** guide to the nearest reachable cell.
@@ -52,6 +54,13 @@ quality-of-life feature.
 - **Battlefield advisor** — enable in Settings for experimental Conquerors placement suggestions
   based on troop traits and enemy resistances. The overlay displays suggested front/back lanes and
   siege reservation. Troop placement is performed manually in game.
+- **Trial of the Sekhemas** — experimental floor-route suggestions based on the room graph, rewards,
+  afflictions and observed honour. Choose Balanced, Preserve honour, Rewards or No-hit in Settings.
+  Revealed room types are labelled directly on the trial map and recommended paths distinguish
+  revealed rooms from the provisional route through unrevealed rooms. The radar labels crystals,
+  levers, trial doors, portals and 134 confirmed reward caches, and draws a terrain route to a nearby
+  crystal or lever when a complete route is available. Floor-map geometry and room data
+  were verified in a live first-floor trial; later floors and resource counters still need validation.
 - **Monster threat detection** — flags dangerous rare/magic monster mods and auras. Combine
   multiple mod terms with `+` (all required) and commas (any alternative). The Rules tab also has
   a visual AND/OR builder with searchable English names.
@@ -132,6 +141,13 @@ probes to re-discover them. There is no live oracle for PoE2, so validation is v
 Memory-layout research and the AOB approach draw heavily on the open-source **GameHelper2** project
 (its `GameOffsets` were the starting reference for PoE2's struct shapes). GameHelper2 is not
 redistributed here; only independently re-validated offset values are recorded in this repo.
+
+The 1.0 campaign tile additions draw on [mooltik's poe2-helper](https://github.com/mooltik/poe2-helper)
+(MIT). The [external-tool review](docs/external-tool-review-2026-12-20.md) records catalog sources,
+release verification, coverage gaps and follow-up research.
+
+The [local campaign data pipeline](docs/campaign-data-pipeline.md) documents extraction from the
+installed game, exact terrain anchors, generated POIs and regeneration after a client patch.
 
 Community contributions include davidgao93's [Expedition planner](https://github.com/Sikaka/POE2Radar/pull/27),
 [Atlas performance, shrine, Expedition and stash valuation improvements](https://github.com/Sikaka/POE2Radar/pull/30),

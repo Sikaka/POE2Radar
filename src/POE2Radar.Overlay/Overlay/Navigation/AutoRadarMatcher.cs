@@ -31,11 +31,25 @@ public static class AutoRadarMatcher
         var path = target.MatchKey ?? "";
         if (Contains(name, "waypoint") || Contains(path, "waypoint")) return TargetCategory.Waypoint;
         if (Contains(name, "checkpoint") || Contains(path, "checkpoint")) return TargetCategory.Checkpoint;
+        if (target.Objective != null)
+        {
+            var category = target.Objective.Kind switch
+            {
+                CampaignPoiCatalog.TargetKind.Transition => TargetCategory.Transition,
+                CampaignPoiCatalog.TargetKind.Boss => TargetCategory.Boss,
+                CampaignPoiCatalog.TargetKind.Reward => TargetCategory.Reward,
+                CampaignPoiCatalog.TargetKind.Mechanic => TargetCategory.Mechanic,
+                _ => TargetCategory.None
+            };
+            if (category != TargetCategory.None) return category;
+        }
         // A waygate or a league sub-encounter entrance is a mechanic, even if its name contains "gate".
         if (ContainsAny(name, MechanicEntrances) || ContainsAny(path, MechanicEntrances)) return TargetCategory.Mechanic;
         if (target.IsTransitionEntity || Contains(path, "areatransition") ||
             Contains(path, "/rooms/unique/exit") || Contains(path, "/rooms/unique/entrance") ||
-            ZoneGuide.Shared.IsKnownAreaName(name) || ContainsAny(name, ExitAliases) ||
+            ZoneGuide.Shared.IsKnownAreaName(name) ||
+            (name.StartsWith("Return to ", StringComparison.OrdinalIgnoreCase) && ZoneGuide.Shared.IsKnownAreaName(name[10..])) ||
+            ContainsAny(name, ExitAliases) ||
             name.Equals("Entrance", StringComparison.OrdinalIgnoreCase) || name.Equals("Exit", StringComparison.OrdinalIgnoreCase))
             return TargetCategory.Transition;
 
@@ -68,6 +82,10 @@ public static class AutoRadarMatcher
     public static bool SameObjective(NavTarget tile, NavTarget entity)
     {
         if (tile.IsEntity || !entity.IsEntity || tile.UserDefined) return false;
+        if (tile.Objective != null && entity.Objective != null)
+            return string.Equals(tile.Objective.Id, entity.Objective.Id, StringComparison.OrdinalIgnoreCase);
+        if (entity.Objective is { } liveObjective && CampaignPoiCatalog.MatchesLabel(liveObjective, Label(tile))) return true;
+        if (tile.Objective is { } staticObjective && CampaignPoiCatalog.MatchesLabel(staticObjective, Label(entity))) return true;
         var category = Classify(tile);
         var other = Classify(entity);
         var tileName = BaseLabel(Label(tile));

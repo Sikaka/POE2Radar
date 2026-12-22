@@ -652,6 +652,11 @@ internal static class DashboardHtml
               <label class="sw"><input type="checkbox" data-set="battlefieldAdvisorEnabled"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Reserve siege slot<small>Reserve B3 for siege in the placement plan</small></div>
               <label class="sw"><input type="checkbox" data-set="battlefieldReserveSiege"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Trial of the Sekhemas<small>Recommended floor route and trial objective markers</small></div>
+              <label class="sw"><input type="checkbox" data-set="sekhemasAdvisorEnabled"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Sekhemas room preference</div><select class="numin selin" data-set="sekhemasProfile">
+              <option value="Balanced">Balanced</option><option value="PreserveHonour">Preserve honour</option><option value="Rewards">Rewards</option><option value="NoHit">No-hit</option>
+            </select></div>
             <div class="row"><div class="rl">Show player blip<small>blue dot marking your own position</small></div>
               <label class="sw"><input type="checkbox" data-set="showPlayerBlip"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Always show overlay<small>draw even when PoE2 isn&rsquo;t focused (e.g. while tweaking this dashboard); auto-flask stays focus-gated</small></div>

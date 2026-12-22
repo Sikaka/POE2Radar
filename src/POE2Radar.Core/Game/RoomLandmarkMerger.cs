@@ -43,19 +43,33 @@ public static class RoomLandmarkMerger
     {
         var point = existing.Center;
         if (point.X < room.Left || point.X > room.Right || point.Y < room.Top || point.Y > room.Bottom) return false;
+        if (existing.Objective != null && room.Marker.Objective != null)
+            return string.Equals(existing.Objective.Id, room.Marker.Objective.Id, StringComparison.OrdinalIgnoreCase);
         var name = Label(existing);
         var label = Label(room.Marker);
+        if (room.Marker.Objective is { } objective && CampaignPoiCatalog.MatchesLabel(objective, name)) return true;
         if (string.Equals(name, label, StringComparison.OrdinalIgnoreCase)) return true;
+        // Named boss room rules may use a "Boss - " prefix while curated tiles carry the
+        // boss name followed by reward or phase information. They cover the same objective.
+        if (label.StartsWith("Boss - ", StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(BossName(name), BossName(label), StringComparison.OrdinalIgnoreCase)) return true;
         return label switch
         {
             "Checkpoint" => Contains(name, "checkpoint") || Contains(existing.Path, "checkpoint"),
-            "Boss Room" => (Contains(existing.Path, "boss") || Contains(existing.Path, "arena") || Contains(name, "boss")) &&
+            "Boss Room" or "Boss Arena" => (Contains(existing.Path, "boss") || Contains(existing.Path, "arena") || Contains(name, "boss")) &&
                 !Contains(existing.Path, "entrance") && !Contains(existing.Path, "transition") && !Contains(existing.Path, "boss_side") &&
                 !Contains(existing.Path, "boss_exit"),
             "Exit" or "Entrance" => Contains(existing.Path, "areatransition") || ZoneGuide.Shared.IsKnownAreaName(name)
                 || Contains(name, "exit") || Contains(name, "entrance") || Contains(name, "transition"),
             _ => false,
         };
+    }
+
+    private static string BossName(string name)
+    {
+        if (name.StartsWith("Boss - ", StringComparison.OrdinalIgnoreCase)) name = name[7..];
+        var annotation = name.IndexOf(" (", StringComparison.Ordinal);
+        return (annotation >= 0 ? name[..annotation] : name).Trim();
     }
 
     private static bool Contains(string value, string part) => value.Contains(part, StringComparison.OrdinalIgnoreCase);

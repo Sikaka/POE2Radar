@@ -75,6 +75,11 @@ public sealed class ZoneGuide
         {
             Console.Error.WriteLine($"ZoneGuide load failed: {ex.Message}");
         }
+        foreach (var (code, area) in CampaignPoiCatalog.Areas)
+            guide._areas[code] = new ZoneArea(area.Name, area.Act, area.Level, area.Waypoint, area.Town);
+        guide._areaNames.Clear();
+        foreach (var area in guide._areas.Values)
+            if (!string.IsNullOrWhiteSpace(area.Name)) guide._areaNames.Add(area.Name.Trim());
         return guide;
     }
 

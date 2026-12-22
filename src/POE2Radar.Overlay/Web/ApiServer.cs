@@ -168,6 +168,14 @@ public sealed class ApiServer : IDisposable
                     landmarkCount = s.Landmarks.Count,
                     counts,
                     worldMs = s.WorldMs, renderMs = s.RenderMs, fps = s.Fps,
+                    sekhemas = new
+                    {
+                        open = s.SekhemasPlan != null,
+                        markers = s.SekhemasMarkers,
+                        profile = s.SekhemasPlan?.Profile.ToString(),
+                        route = s.SekhemasPlan?.Choices.Where(c => c.Recommended).OrderBy(c => c.Room.Id.Layer)
+                            .Select(c => new { c.Room.Id.Layer, c.Room.Id.Index, c.Room.Type, c.Room.Reward, c.Room.Affliction, rect = c.Room.Rect })
+                    },
                     // Runeshape monoliths in the area (slot count + anchor + priced reward set) for the
                     // dashboard's Monolith Rewards card. Rewards are pre-sorted by value, server-side.
                     monoliths = (s.Monoliths ?? Array.Empty<MonolithMarker>()).Select(m => new
@@ -209,7 +217,7 @@ public sealed class ApiServer : IDisposable
                     .OrderBy(l => Dist(l.Center, s.Player))
                     .Select(l => new
                     {
-                        name = l.Name, curatedName = l.CuratedName, path = l.Path, tiles = l.TileCount,
+                        name = l.Name, curatedName = l.CuratedName, path = l.Path, tiles = l.TileCount, exactAnchor = l.ExactAnchor, objective = l.Objective?.Id,
                         x = l.Center.X, y = l.Center.Y, dist = (int)Dist(l.Center, s.Player),
                     });
                 Write(ctx, 200, JsonSerializer.Serialize(list, Json));
@@ -235,7 +243,7 @@ public sealed class ApiServer : IDisposable
                     .Take(limit)
                     .Select(e => new
                     {
-                        id = e.Id, addr = $"0x{e.Address:X}", category = e.Category.ToString(), metadata = e.Metadata,
+                        id = e.Id, addr = $"0x{e.Address:X}", category = e.Category.ToString(), metadata = e.Metadata, minimapIconId = e.MinimapIconId,
                         name = Poe2Live.IsSupplyChest(e.Metadata) ? Poe2Live.SupplyChestName : EntityNameResolver.Shared.ResolveOrShorten(e.Metadata),
                         poi = e.Poi, iconComplete = e.IconComplete, opened = e.Opened, reaction = e.Reaction, friendly = e.IsFriendly, rarity = e.Rarity.ToString(),
                         mods = e.ModList, itemArt = e.ItemArt, itemName = e.ItemName,
@@ -547,6 +555,8 @@ public sealed class ApiServer : IDisposable
         autoRadar = _settings.AutoRadar,
         battlefieldAdvisorEnabled = _settings.BattlefieldAdvisorEnabled,
         battlefieldReserveSiege = _settings.BattlefieldReserveSiege,
+        sekhemasAdvisorEnabled = _settings.SekhemasAdvisorEnabled,
+        sekhemasProfile = _settings.SekhemasProfile,
         showTerrain = _settings.ShowTerrain,
         showPlayerBlip = _settings.ShowPlayerBlip,
         fpsCap = _settings.FpsCap,
@@ -631,6 +641,10 @@ public sealed class ApiServer : IDisposable
                     break;
                 case "battlefieldAdvisorEnabled" when TryBool(p.Value, out var b): _settings.BattlefieldAdvisorEnabled = b; applied.Add(p.Name); break;
                 case "battlefieldReserveSiege" when TryBool(p.Value, out var b): _settings.BattlefieldReserveSiege = b; applied.Add(p.Name); break;
+                case "sekhemasAdvisorEnabled" when TryBool(p.Value, out var b): _settings.SekhemasAdvisorEnabled = b; applied.Add(p.Name); break;
+                case "sekhemasProfile" when p.Value.ValueKind == JsonValueKind.String && p.Value.GetString() is { } profile &&
+                    Enum.TryParse<SekhemasAdvisor.Profile>(profile, true, out var parsed) && Enum.IsDefined(parsed):
+                    _settings.SekhemasProfile = parsed.ToString(); applied.Add(p.Name); break;
                 case "showTerrain" when TryBool(p.Value, out var b): _settings.ShowTerrain = b; applied.Add(p.Name); break;
                 case "showPlayerBlip" when TryBool(p.Value, out var b): _settings.ShowPlayerBlip = b; applied.Add(p.Name); break;
                 case "fpsCap" when TryInt(p.Value, out var n): _settings.FpsCap = Math.Clamp(n, 15, 360); applied.Add(p.Name); break;
@@ -1291,7 +1305,9 @@ public sealed record RadarState(
     IReadOnlyList<ExchangeRow>? ExchangeOffered = null,
     IReadOnlyList<ExchangeRow>? ExchangeWanted = null,
     int ExchangeHaveQty = 0,
-    string ExchangeFillNote = "")
+    string ExchangeFillNote = "",
+    SekhemasAdvisor.Plan? SekhemasPlan = null,
+    int SekhemasMarkers = 0)
 {
     public static readonly RadarState Empty =
         new(false, 0, 0, false, 0, System.Numerics.Vector2.Zero,

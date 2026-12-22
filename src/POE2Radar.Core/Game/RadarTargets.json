@@ -108,6 +108,11 @@
   ],
   "G1_4": [
     {
+      "Name": "Metadata/Terrain/Gallows/Act1/1_4/Objects/DeadMessengerChest",
+      "TargetType": "Entity",
+      "DisplayName": "Dead Courier"
+    },
+    {
       "Name": "Metadata/Terrain/Woods/AreaTransitions/OldForestToGrimTangle_02_metatile.tdt",
       "ExpectedCount": 1,
       "DisplayName": "The Grim Tangle"
@@ -152,6 +157,16 @@
     }
   ],
   "G1_5": [
+    {
+      "Name": "Metadata/Terrain/Gallows/Act1/1_5/Objects/CampMinimapIcon",
+      "TargetType": "Entity",
+      "DisplayName": "Tarnished Skeletons"
+    },
+    {
+      "Name": "Metadata/Terrain/Leagues/Conquerors/Encounters/Act1/G1_5SkeletonCountGuardCamp",
+      "TargetType": "Entity",
+      "DisplayName": "Tarnished Skeletons"
+    },
     {
       "Name": "Metadata/Terrain/Woods/AreaTransitions/redvale_transition_02_redvale.tdt",
       "ExpectedCount": 1,
@@ -476,6 +491,16 @@
   ],
   "G2_4_1": [
     {
+      "Name": "Metadata/Terrain/Gallows/Act2/2_4/Objects/MerchantRescueMinimapIcon",
+      "TargetType": "Entity",
+      "DisplayName": "Imperilled Merchant"
+    },
+    {
+      "Name": "Metadata/NPC/Four_Interlude/Part2/TrappedInCartVendor",
+      "TargetType": "Entity",
+      "DisplayName": "Imperilled Merchant"
+    },
+    {
       "Name": "*",
       "Rooms": [
         "*buriedketh*"
@@ -771,6 +796,16 @@
   ],
   "G2_10_1": [
     {
+      "Name": "Metadata/Terrain/Gallows/Act2/2_10_1/Objects/RashidaMinimapIcon",
+      "TargetType": "Entity",
+      "DisplayName": "Trained Beasts (Rashida)"
+    },
+    {
+      "Name": "Metadata/Monsters/BoneCultists/BoneCultists_Savage/BoneCultistSavageLANDMARK",
+      "TargetType": "Entity",
+      "DisplayName": "Trained Beasts (Rashida)"
+    },
+    {
       "Name": "*",
       "Rooms": [
         "*landmark_0*"
@@ -871,6 +906,16 @@
     }
   ],
   "G3_2_1": [
+    {
+      "Name": "Metadata/Terrain/Gallows/Act3/3_2_1/Objects/AntRareMinimapIcon",
+      "TargetType": "Entity",
+      "DisplayName": "Ant's Nest"
+    },
+    {
+      "Name": "Metadata/Monsters/AntCarrierMonster/AntCarrierLANDMARK__",
+      "TargetType": "Entity",
+      "DisplayName": "Ant's Nest"
+    },
     {
       "Name": "Metadata/Terrain/Jungle/AntHill/AntHollow/hollow_StSW_01.tdt",
       "ExpectedCount": 1,
@@ -1077,7 +1122,7 @@
     {
       "Name": "Metadata/Terrain/Dungeon/NextFeatures/VaalCorruptionAltar.tdt",
       "ExpectedCount": 1,
-      "DisplayName": "Corruption Altar"
+      "DisplayName": "Corruption Altar / Colossus of Corruption"
     },
     {
       "Name": "Metadata/Terrain/Jungle/VaalInterior/VaalGenerator/VaalGenerator.tdt",
@@ -1159,6 +1204,16 @@
     }
   ],
   "G3_11": [
+    {
+      "Name": "Metadata/Terrain/Gallows/Act3/3_11/Objects/VampireCoffinLandmark",
+      "TargetType": "Entity",
+      "DisplayName": "Gnawing Alcove"
+    },
+    {
+      "Name": "Metadata/Terrain/Gallows/Act3/3_11/Objects/VampireSealedMinimapIcon",
+      "TargetType": "Entity",
+      "DisplayName": "Gnawing Alcove"
+    },
     {
       "Name": "Metadata/Terrain/Jungle/Aggorat/Features/AggoratArena_01.tdt",
       "ExpectedCount": 1,
@@ -1368,6 +1423,16 @@
   ],
   "G4_2_1": [
     {
+      "Name": "Metadata/Terrain/Gallows/Act4/4_2_1/Objects/BathysphereMinimapIcon",
+      "TargetType": "Entity",
+      "DisplayName": "Marooned Bathysphere"
+    },
+    {
+      "Name": "Metadata/Monsters/ParasiteMonsters/OctopusParasiteRareEncounter",
+      "TargetType": "Entity",
+      "DisplayName": "Marooned Bathysphere"
+    },
+    {
       "Name": "Metadata/Terrain/Islands/Tiles/Island/KedgeBay/BossArena_01.tdt",
       "ExpectedCount": 1,
       "DisplayName": "Rare Monster + Orb of Alchemy"
@@ -1497,6 +1562,11 @@
     }
   ],
   "G4_5_1": [
+    {
+      "Name": "Metadata/Terrain/Islands/Tiles/Prison/Cellblock/CellBlockWall_St_05.tdtx:1-y:1",
+      "ExpectedCount": 1,
+      "DisplayName": "Torture Chamber (Veron)"
+    },
     {
       "Name": "*",
       "Rooms": [

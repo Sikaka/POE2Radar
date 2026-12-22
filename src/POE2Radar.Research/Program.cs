@@ -38,6 +38,9 @@ if (HasFlag(args, "--verify-new-offsets"))
     return LiveFeatureCheck.Run(process, reader, HasFlag(args, "--sample-distant"),
         HasFlag(args, "--sample-expedition"), HasFlag(args, "--sample-ui-items"), HasFlag(args, "--sample-community"));
 
+if (HasFlag(args, "--sekhemas-probe"))
+    return SekhemasProbe.Run(process, reader);
+
 if (HasFlag(args, "--smoke"))
     return RecoveryVerify.Smoke(process, reader, HasFlag(args, "--core-only"));
 

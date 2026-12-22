@@ -8,14 +8,16 @@ public sealed partial class Poe2Live
     private IReadOnlyList<Landmark>? _roomMerged;
     private nint _roomArea;
     private long _roomRetryAt;
+    private bool _roomIncludeCommunity;
     public Func<string, string, string?, (bool Found, string? Label)>? LandmarkOverrideLookup { get; set; }
 
-    private IReadOnlyList<Landmark> WithRoomLandmarks(nint area, TerrainData terrain, IReadOnlyList<Landmark> tiles)
+    private IReadOnlyList<Landmark> WithRoomLandmarks(nint area, TerrainData terrain, IReadOnlyList<Landmark> tiles, bool includeCommunity)
     {
-        if (area != _roomArea || !ReferenceEquals(tiles, _roomBase))
+        if (area != _roomArea || !ReferenceEquals(tiles, _roomBase) || _roomIncludeCommunity != includeCommunity)
         {
             _roomArea = area;
             _roomBase = tiles;
+            _roomIncludeCommunity = includeCommunity;
             _roomMerged = null;
             _roomRetryAt = 0;
         }
@@ -24,7 +26,7 @@ public sealed partial class Poe2Live
         if (now < _roomRetryAt) return tiles;
         _roomRetryAt = now + 2000;
         var areaCode = AreaCode(area);
-        var rules = RoomLandmarkCatalog.ForArea(areaCode);
+        var rules = includeCommunity ? RoomLandmarkCatalog.ForArea(areaCode) : [];
         if (!RoomVector(area + Poe2.AreaInstance.AreaGraphs, Poe2.AreaGraph.Stride, 64, out var graphFirst, out var graphCount))
             return tiles;
         var candidates = new List<RoomLandmarkMerger.Candidate>();
@@ -53,9 +55,11 @@ public sealed partial class Poe2Live
 
                 var user = LandmarkOverrideLookup?.Invoke(areaCode, path, null) ?? default;
                 if (user.Found && user.Label is null) continue;
-                var catalogRule = RadarTargetCatalog.Shared.TryMatchRoomDetails(areaCode, path);
-                var legacyRule = catalogRule == null ? rules.FirstOrDefault(rule => RoomLandmarkCatalog.Matches(rule, path)) : null;
-                var label = user.Found ? user.Label : catalogRule?.Label ?? legacyRule?.Label;
+                var objective = CampaignPoiCatalog.MatchRoom(areaCode, path);
+                var catalogRule = includeCommunity && objective == null ? RadarTargetCatalog.Shared.TryMatchRoomDetails(areaCode, path) : null;
+                var legacyRule = objective == null && catalogRule == null ? rules.FirstOrDefault(rule => RoomLandmarkCatalog.Matches(rule, path)) : null;
+                if (!includeCommunity && objective == null) continue;
+                var label = user.Found ? user.Label : objective?.Label ?? catalogRule?.Label ?? legacyRule?.Label;
                 if (string.IsNullOrWhiteSpace(label)) continue;
                 var minX = x0 * cell;
                 var minY = y0 * cell;
@@ -66,9 +70,9 @@ public sealed partial class Poe2Live
                 var landmark = new Landmark(Path.GetFileNameWithoutExtension(path), path, center.Value,
                     (x1 - x0 + 1) * (y1 - y0 + 1), label, Community: !user.Found,
                     CatalogEntryIndex: catalogRule?.EntryIndex ?? -1, CatalogAlternative: catalogRule?.IsAlternative ?? false,
-                    UserDefined: user.Found);
-                var group = catalogRule is { EntryIndex: >= 0 } ? $"catalog:{catalogRule.EntryIndex}" : label;
-                var expected = catalogRule?.ExpectedCount ?? legacyRule?.ExpectedCount ?? 0;
+                    UserDefined: user.Found, Objective: user.Found ? null : objective);
+                var group = objective?.Id ?? (catalogRule is { EntryIndex: >= 0 } ? $"catalog:{catalogRule.EntryIndex}" : label);
+                var expected = objective != null ? 1 : catalogRule?.ExpectedCount ?? legacyRule?.ExpectedCount ?? 0;
                 candidates.Add(new RoomLandmarkMerger.Candidate(landmark, minX, minY, maxX, maxY, group, expected));
             }
         }

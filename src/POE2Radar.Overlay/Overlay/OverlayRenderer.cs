@@ -17,7 +17,7 @@ namespace POE2Radar.Overlay;
 /// the same isometric math the PoE Radar plugin uses. Projection scale/offset are calibratable
 /// at runtime (see <see cref="RadarApp"/>).
 /// </summary>
-public sealed class OverlayRenderer : IDisposable
+public sealed partial class OverlayRenderer : IDisposable
 {
     // Entity dot colors now live per-item in RadarSettings.Styles (these were the old hardcoded
     // values, preserved as the style defaults). Only the HUD/nav/landmark-label colors remain here.
@@ -100,7 +100,13 @@ public sealed class OverlayRenderer : IDisposable
         {
             // Draw nothing unless PoE2 is the foreground window — so the overlay never shows
             // over other apps when you alt-tab. (The cleared frame above hides prior content.)
-            if (ctx.Active && ctx.InGame && ctx.AtlasOpen)
+            if (ctx.Active && ctx.InGame && ctx.SekhemasPlan is not null)
+            {
+                // The trial map is a modal screen. Keep the world radar and its HUD off the parchment.
+                DrawSekhemas(rt, ctx);
+                _legendRowRects.Clear();
+            }
+            else if (ctx.Active && ctx.InGame && ctx.AtlasOpen)
             {
                 // The Atlas screen is open: draw the highlight rings + off-screen arrows and the F10 route,
                 // never the world radar/minimap (meaningless over the atlas).
@@ -129,7 +135,7 @@ public sealed class OverlayRenderer : IDisposable
 
             // Rune-crafting reward prices: screen-space labels drawn on top of whatever's below (radar
             // or atlas), gated only on the panel being open (RuneLabels populated). No-op otherwise.
-            if (ctx.Active && ctx.InGame)
+            if (ctx.Active && ctx.InGame && ctx.SekhemasPlan is null)
             {
                 DrawRuneforge(rt, ctx);
                 DrawRitualRewards(rt, ctx);            // value chips on the ritual tribute-shop tiles (screen-space)
@@ -1359,6 +1365,7 @@ public sealed class OverlayRenderer : IDisposable
         // still a pre-filter in Phase 1; the API serves every entity regardless for troubleshooting.)
         foreach (var e in ctx.Entities)
         {
+            if (ctx.SekhemasMarkers?.ContainsKey(e.Id) == true) continue;
             if (e.Category == Poe2Live.EntityCategory.Monster && !e.IsAlive) continue;
             if (ctx.HideJunk && JunkFilter.IsJunk(e.Metadata)) continue;
             if (ctx.CampaignMarkers?.SuppressedDuplicates.Contains(e.Id) == true) continue;
@@ -1376,6 +1383,30 @@ public sealed class OverlayRenderer : IDisposable
             if (!string.IsNullOrEmpty(label))
                 rt.DrawText(label, _tf!, new Rect(p.X + 7, p.Y - 7, p.X + 240, p.Y + 9), _bStyle, DrawTextOptions.Clip);
         }
+
+        if (ctx.SekhemasPlan == null && ctx.SekhemasRoute is { Count: > 1 } trialRoute)
+        {
+            _bStyle!.Color = ColorFromU(0xFF75F1A5);
+            for (var i = 1; i < trialRoute.Count; i++)
+            {
+                var a = trialRoute[i - 1]; var b = trialRoute[i];
+                rt.DrawLine(Project(new(a.x, a.y), player, center, scale), Project(new(b.x, b.y), player, center, scale), _bStyle, 2.5f);
+            }
+        }
+        if (ctx.SekhemasMarkers is { } markers)
+            foreach (var marker in markers.Values)
+            {
+                var p = Project(marker.Grid, player, center, scale);
+                _bStyle!.Color = marker.Kind switch
+                {
+                    SekhemasAdvisor.MarkerKind.Crystal => ColorFromU(0xFF76E7FF),
+                    SekhemasAdvisor.MarkerKind.Lever => ColorFromU(0xFF75F1A5),
+                    SekhemasAdvisor.MarkerKind.Chest => ColorFromU(0xFFFFD678),
+                    _ => ColorFromU(0xFFC5B5FF)
+                };
+                DrawIcon(rt, "diamond", p, 5f, _bStyle, filled: true);
+                rt.DrawText(marker.Label, _tf!, new Rect(p.X + 7, p.Y - 7, p.X + 240, p.Y + 9), _bStyle, DrawTextOptions.Clip);
+            }
 
         // Static tile landmarks (boss arena, treasure, …). Each is styled by its matching "Tile"
         // display rule (unified ruleset) when one applies — shape/color/size/label, or hidden; with no
@@ -1593,6 +1624,7 @@ public sealed class OverlayRenderer : IDisposable
         foreach (var geo in _geoCache.Values.Where(g => g is not null).Distinct()) geo!.Dispose();
         _geoCache.Clear();
         _tf?.Dispose();
+        DisposeTrialText();
         _terrain?.Dispose();
         _atlasIcons?.Dispose();
     }

@@ -15,14 +15,16 @@ public sealed partial class Poe2Live
     private uint _distantAreaHash;
     private nint _distantHead;
     private long _nextDistantScan;
+    private bool _distantTrialOnly;
     private const int DistantNodeBudget = 256;
 
     /// <summary>Add validated sleeping-map entities that aren't present in the authoritative awake list.</summary>
-    public void AppendDistantEntities(List<EntityDot> awake, nint area, uint areaHash, TerrainData? terrain, bool enabled)
+    public void AppendDistantEntities(List<EntityDot> awake, nint area, uint areaHash, TerrainData? terrain, bool enabled, bool trialOnly = false)
     {
         if (!enabled && _distantArea == 0) return;
-        if (!enabled || area == 0 || area != _distantArea || areaHash != _distantAreaHash)
+        if (!enabled || area == 0 || area != _distantArea || areaHash != _distantAreaHash || trialOnly != _distantTrialOnly)
         {
+            _distantTrialOnly = trialOnly;
             _distantArea = enabled ? area : 0;
             _distantAreaHash = enabled ? areaHash : 0;
             ResetDistantScan();
@@ -75,7 +77,7 @@ public sealed partial class Poe2Live
             var entity = (nint)BitConverter.ToInt64(row[Poe2.StdMapNode.ValueEntityPtr..]);
             if (id == 0 || id >= Poe2.EntityList.VisualIdThreshold || entity < 0x10000 || entity >= 0x7FFFFFFFFFFF ||
                 !_reader.TryReadStruct<uint>(entity + Poe2.Entity.Id, out var liveId) || liveId != id) continue;
-            if (ReadDistantDot(id, entity, terrain) is { } dot) _distantPending[id] = dot;
+            if (ReadDistantDot(id, entity, terrain, AreaCode(area), trialOnly) is { } dot) _distantPending[id] = dot;
         }
 
         if (_distantHead != 0 && _distantQueue.Count == 0)
@@ -103,16 +105,19 @@ public sealed partial class Poe2Live
         _distantPending.Clear();
     }
 
-    private EntityDot? ReadDistantDot(uint id, nint entity, TerrainData terrain)
+    private EntityDot? ReadDistantDot(uint id, nint entity, TerrainData terrain, string areaCode, bool trialOnly)
     {
         var meta = ReadMetadata(entity);
         if (!meta.StartsWith("Metadata/", StringComparison.Ordinal)) return null;
+        var trial = SekhemasAdvisor.IsTrial(areaCode) && SekhemasAdvisor.Classify(meta) != null;
+        if (trialOnly && !trial) return null;
         var abyss = meta.EndsWith("/Abyss/AbyssCrack", StringComparison.Ordinal) ||
             meta.EndsWith("/Abyss/AbyssFinalNodeBase", StringComparison.Ordinal) ||
             meta.EndsWith("/Abyss/AbyssSubAreaTransition", StringComparison.Ordinal) ||
             meta.Contains("AbyssJumpInteractable", StringComparison.Ordinal);
         var category = CategoryForMetadata(meta);
-        if (!abyss && category is not (EntityCategory.Monster or EntityCategory.Chest)) return null;
+        if (!trial && !abyss && category is not (EntityCategory.Monster or EntityCategory.Chest) &&
+            CampaignPoiCatalog.MatchEntity(areaCode, meta) == null) return null;
 
         var render = ResolveComponent(entity, "Render");
         if (render == 0 || !_reader.TryReadStruct<Vector3>(render + Poe2.Render.CurrentWorldPosition, out var world)) return null;
@@ -127,7 +132,15 @@ public sealed partial class Poe2Live
         {
             var life = ResolveComponent(entity, "Life");
             if (life == 0 || !_reader.TryReadStruct<VitalStruct>(life + _healthOff, out hp) ||
-                !hp.LooksValidAtKnownOffset() || hp.Current <= 0) return null;
+                !hp.LooksValidAtKnownOffset())
+            {
+                // Trial hazards (including escape crystals) can use monster metadata without a Life component.
+                if (!trial) return null;
+                category = EntityCategory.Other;
+                rarity = Rarity.NonMonster;
+                hp = default;
+            }
+            else if (hp.Current <= 0) return null;
         }
         if (category == EntityCategory.Chest)
         {
@@ -143,10 +156,11 @@ public sealed partial class Poe2Live
         }
         var icon = ResolveComponent(entity, "MinimapIcon");
         var complete = icon != 0 && _reader.TryReadStruct<int>(icon + Poe2.MinimapIcon.CompletedState, out var value) && value != 0;
+        if (!complete && trial) complete = TrialObjectiveUsed(entity, meta);
         var positioned = ResolveComponent(entity, "Positioned");
         byte reaction = 0;
         if (positioned != 0) _reader.TryReadStruct<byte>(positioned + Poe2.Positioned.Reaction, out reaction);
         return new EntityDot(id, 0, grid, world, category, meta, hp.Current, hp.Max, icon != 0,
-            reaction, rarity, opened, complete);
+            reaction, rarity, opened, complete, MinimapIconId: ReadCampaignIconId(icon));
     }
 }

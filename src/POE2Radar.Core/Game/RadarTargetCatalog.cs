@@ -23,7 +23,8 @@ public sealed class RadarTargetCatalog
         int ExpectedCount = 0,
         int EntryIndex = -1,
         bool IsAlternative = false,
-        bool IsGlobal = false)
+        bool IsGlobal = false,
+        TileAnchor? Anchor = null)
     {
         public bool HasRooms => Rooms is { Length: > 0 };
     }
@@ -207,7 +208,8 @@ public sealed class RadarTargetCatalog
                             || normalized.EndsWith(".tdt", StringComparison.OrdinalIgnoreCase);
 
         var expectedCount = ReadExpectedCount(elem, fallbackExpected);
-        rules.Add(new TileRule(normalized, isPathPattern, label, rooms, expectedCount, entryIndex, isAlternative, isGlobal));
+        rules.Add(new TileRule(normalized, isPathPattern, label, rooms, expectedCount, entryIndex, isAlternative, isGlobal,
+            TileAnchor.Parse(rawName)));
     }
 
     /// <summary>

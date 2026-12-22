@@ -13,7 +13,8 @@ namespace POE2Radar.Overlay;
 /// </summary>
 public readonly record struct NavTarget(string Id, string Name, NumVec2 Grid, string MatchKey, bool IsEntity, bool AutoPath = false,
     bool IsUniqueBoss = false, bool IsTransitionEntity = false, bool IsChest = false, bool IsCommunity = false,
-    bool UserDefined = false, string? CanonicalName = null, bool AutoEligible = true);
+    bool UserDefined = false, string? CanonicalName = null, bool AutoEligible = true,
+    CampaignPoiCatalog.Objective? Objective = null);
 
 /// <summary>One legend row: a navigation target, the selection-order color slot it draws in (0..7, or
 /// -1 when unselected), and whether it is currently selected (its own A* route is drawn).</summary>
@@ -271,4 +272,7 @@ public sealed record RenderContext(
     AutoRadarSettings? AutoRadar = null,
     CampaignMapMarkers? CampaignMarkers = null,
     POE2Radar.Overlay.Items.StashValueSnapshot? StashValue = null,
-    StashValueSettings? StashValueConfig = null);
+    StashValueSettings? StashValueConfig = null,
+    SekhemasAdvisor.Plan? SekhemasPlan = null,
+    IReadOnlyDictionary<uint, SekhemasAdvisor.Marker>? SekhemasMarkers = null,
+    IReadOnlyList<(int x, int y)>? SekhemasRoute = null);

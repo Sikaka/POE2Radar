@@ -29,9 +29,18 @@ internal static class LiveFeatureCheck
         VerifyTileDetails(reader, area + live.TerrainOffset);
         if (terrain != null)
         {
+            var beforeReads = reader.ReadCount;
+            var started = System.Diagnostics.Stopwatch.GetTimestamp();
             var tiles = live.Landmarks(area, terrain);
+            var scanReads = reader.ReadCount - beforeReads;
+            var scanMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
             var rooms = live.Landmarks(area, terrain, includeRooms: true);
-            Console.WriteLine($"  Landmarks: {tiles.Count} original, {rooms.Count - tiles.Count} additional room markers");
+            Console.WriteLine($"  Landmarks: {tiles.Count} default, {rooms.Count - tiles.Count} additional room markers; " +
+                $"{tiles.Count(l => l.ExactAnchor)} exact anchors, {scanReads} memory reads in {scanMs:F1} ms");
+            foreach (var mark in tiles.Where(l => l.ExactAnchor || l.Objective != null))
+                Console.WriteLine($"    {(mark.ExactAnchor ? "anchor" : "feature")} {mark.CuratedName} @ {mark.Center}: {mark.Path} [{mark.Objective?.Id}]");
+            foreach (var dot in awake.Where(e => e.MinimapIconId != null || CampaignPoiCatalog.MatchEntity(live.AreaCode(area), e.Metadata) != null))
+                Console.WriteLine($"    POI {dot.MinimapIconId ?? "metadata"} @ {dot.Grid}: {dot.Metadata}");
             foreach (var room in rooms.Where(r => r.Path.EndsWith(".arm", StringComparison.OrdinalIgnoreCase)).Take(12))
                 Console.WriteLine($"    {room.CuratedName} @ {room.Center}: {room.Path}");
             if (sampleCommunity)
@@ -97,6 +106,17 @@ internal static class LiveFeatureCheck
             {
                 var plan = BattlefieldAdvisor.Solve(battlefield, battlefield.SiegeAvailable);
                 foreach (var assigned in plan.Badges) Console.WriteLine($"    #{assigned.Slot.SlotIndex} {assigned.Slot.Troop.Name}: {assigned.TargetCode} ({assigned.Reason})");
+            }
+            if (SekhemasAdvisor.IsTrial(live.AreaCode(area)))
+            {
+                var floor = live.ReadSekhemas(state, width, height);
+                var trial = floor == null ? null : SekhemasAdvisor.Solve(floor, SekhemasAdvisor.Profile.Balanced);
+                Console.WriteLine($"  Sekhemas: rooms={floor?.Rooms.Count ?? 0}, links={floor?.Links.Count ?? 0}, route={trial?.Route.Count ?? 0}");
+                if (floor != null)
+                    foreach (var room in floor.Rooms)
+                        Console.WriteLine($"    {room.Id.Layer}.{room.Id.Index} {room.Type} | {room.Reward} | {room.Affliction}, rect={room.Rect != null}");
+                foreach (var dot in awake)
+                    if (SekhemasAdvisor.EntityMarker(dot) is { } marker) Console.WriteLine($"    {marker.Label} at {marker.Grid}");
             }
         }
         foreach (var entity in awake.Where(e => e.Metadata.Contains("Expedition2Encounter", StringComparison.OrdinalIgnoreCase)))

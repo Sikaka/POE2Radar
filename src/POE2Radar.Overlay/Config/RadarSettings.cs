@@ -48,6 +48,8 @@ public sealed class RadarSettings
     }
     public bool BattlefieldAdvisorEnabled { get; set; }
     public bool BattlefieldReserveSiege { get; set; }
+    public bool SekhemasAdvisorEnabled { get; set; } = true;
+    public string SekhemasProfile { get; set; } = "Balanced";
     public bool ShowTerrain { get; set; } = true;
     // The player position blip at map-center. Default on (prior behavior); some prefer it off.
     public bool ShowPlayerBlip { get; set; } = true;

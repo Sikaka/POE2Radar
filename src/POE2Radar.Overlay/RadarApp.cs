@@ -23,17 +23,13 @@ public sealed class RadarApp : IDisposable
     private const int WorldHz = 30;
 
     private readonly ProcessHandle _process;
-    // Three INDEPENDENT reader stacks over the one shared ProcessHandle (ReadProcessMemory is itself
-    // concurrency-safe; the per-instance buffers + caches in MemoryReader/Poe2Live are NOT). Each thread
-    // owns its own so nothing mutable is shared: _live = world thread (entity/terrain/landmark walk),
-    // _liveRender = render thread (player/vitals/camera/map + HP-bar live reads), _liveApi = HTTP thread
-    // (tile-path scans). _atlas is internally locked, so it's shared across all three.
+    // The world and render threads own independent reader caches over the same ProcessHandle.
+    // The HTTP tile picker consumes the immutable paths published by the world terrain scan.
+    // The atlas reader is internally locked.
     private readonly MemoryReader _reader;        // world thread
     private readonly Poe2Live _live;              // world thread
     private readonly MemoryReader _readerRender;  // render thread
     private readonly Poe2Live _liveRender;        // render thread
-    private readonly MemoryReader _readerApi;     // HTTP/API thread
-    private readonly Poe2Live _liveApi;           // HTTP/API thread
     private readonly Poe2Atlas _atlas;
     private readonly Poe2Runeforge _runeforge;    // world thread (reads the rune-crafting reward panel)
     private readonly Poe2CurrencyExchange _exchange; // world thread (reads the currency-exchange order book)
@@ -60,7 +56,8 @@ public sealed class RadarApp : IDisposable
     private int _landmarkStoreGen;
     private int _appliedClusterGap;
     private string _appliedLeague = "";
-    private nint _areaInstanceForApi;   // current AreaInstance, for the /api/tiles tile-path lookup
+    private sealed record TilePathSnapshot(uint AreaHash, IReadOnlyList<string> Paths);
+    private volatile TilePathSnapshot? _tilePathsForApi;
     private nint _inGameStateForApi;    // current InGameState, for the /api/atlas node read
     private volatile RadarState _state = RadarState.Empty;
 
@@ -106,6 +103,12 @@ public sealed class RadarApp : IDisposable
     private volatile BattlefieldRender? _battlefieldRender;
     private long _nextBattlefieldRead;
     private uint _battlefieldArea;
+    private sealed record SekhemasRender(uint AreaHash, SekhemasAdvisor.Plan? Plan,
+        IReadOnlyDictionary<uint, SekhemasAdvisor.Marker> Markers, IReadOnlyList<(int x, int y)> Route);
+    private volatile SekhemasRender? _sekhemasRender;
+    private long _nextSekhemasRead;
+    private POE2Radar.Core.Pathfinding.PathPlanner? _sekhemasPlanner;
+    private uint _sekhemasObjective;
 
     // ── Classic Expedition explosive path planner: lock-free snapshot + async genetic search runner. ──
     private readonly object _expLock = new();
@@ -205,6 +208,7 @@ public sealed class RadarApp : IDisposable
     private IReadOnlyList<Poe2Live.Landmark> _landmarks = Array.Empty<Poe2Live.Landmark>(); // world only
     private Poe2Live.TerrainData? _terrain;                 // world only
     private int _charLevel;                                 // world only (published in the snapshot)
+    private uint _lastWorldAreaHash;
     private nint _lastAreaInstance;                         // world only: terrain-cache invalidation + atlas anchor
 
     // ── Published lock-free snapshot: the world tick swaps this whole immutable record; the render thread
@@ -323,8 +327,6 @@ public sealed class RadarApp : IDisposable
         // never share the non-thread-safe per-instance buffers/caches. All read the one shared handle.
         _readerRender = new MemoryReader(process);
         _liveRender = new Poe2Live(_readerRender, gameStateSlot);
-        _readerApi = new MemoryReader(process);
-        _liveApi = new Poe2Live(_readerApi, gameStateSlot);
         _atlas = new Poe2Atlas(reader);
         _runeforge = new Poe2Runeforge(reader);   // world-thread reader stack
         _exchange = new Poe2CurrencyExchange(reader); // world-thread reader stack (same as _runeforge)
@@ -797,6 +799,7 @@ public sealed class RadarApp : IDisposable
     private void PublishEmptyWorld()
     {
         if (!ReferenceEquals(_world, WorldSnapshot.Empty)) _world = WorldSnapshot.Empty;
+        _tilePathsForApi = null;
         if (!ReferenceEquals(_atlasRender, AtlasRender.Closed))
         {
             _atlasRender = AtlasRender.Closed;
@@ -806,6 +809,10 @@ public sealed class RadarApp : IDisposable
         if (!ReferenceEquals(_exchangeRender, ExchangeRender.Closed)) _exchangeRender = ExchangeRender.Closed;
         _battlefieldRender = null;
         _nextBattlefieldRead = 0;
+        _sekhemasRender = null;
+        _nextSekhemasRead = 0;
+        _sekhemasPlanner = null;
+        _sekhemasObjective = 0;
         ResetExpedition();
         _abyssMarkers.Reset();
         if (!ReferenceEquals(_lootTags, LootTagRender.Empty)) _lootTags = LootTagRender.Empty;
@@ -1165,7 +1172,6 @@ public sealed class RadarApp : IDisposable
 
         if (inGame)
         {
-            _areaInstanceForApi = areaInstance; // for /api/tiles (read by _liveApi on the HTTP thread)
             _inGameStateForApi = inGameState;   // for /api/atlas + F10 route pick
             _areaHash = _liveRender.AreaHash(areaInstance);
 
@@ -1280,10 +1286,12 @@ public sealed class RadarApp : IDisposable
         var monoliths = worldFresh && mr.AreaHash == _areaHash
             ? mr.Markers : (IReadOnlyList<MonolithMarker>)Array.Empty<MonolithMarker>();
 
+        var trial = worldFresh && _settings.SekhemasAdvisorEnabled && _sekhemasRender is { } sekhemas && sekhemas.AreaHash == _areaHash ? sekhemas : null;
         _state = new RadarState(inGame, snap.AreaHash, snap.AreaLevel, map.IsVisible, map.Zoom, player,
             snap.Entities, snap.Landmarks, _hpPct, _manaPct, _esPct, _autoFlask, _flaskNote,
             snap.AreaCode, _charName, snap.CharLevel, _worldMs, _renderMs, mr.Markers, _fps,
-            ex.Open, ex.Summary, ex.Offered, ex.Wanted, ex.HaveQty, ex.FillNote);
+            ex.Open, ex.Summary, ex.Offered, ex.Wanted, ex.HaveQty, ex.FillNote,
+            trial?.Plan, trial?.Markers.Count ?? 0);
 
         var realActive = _gameHwnd != 0 && GetForegroundWindow() == _gameHwnd;
         // "Always show" draws the overlay even when PoE2 isn't focused (for dashboard calibration).
@@ -1387,7 +1395,8 @@ public sealed class RadarApp : IDisposable
             StashValue: _itemPanels.VisibleValues(_liveRender, worldFresh && !ar.Open ? areaInstance : 0,
                 _window.Width, _window.Height, _settings.StashValue), StashValueConfig: _settings.StashValue,
             AutoRadar: _settings.AutoRadar,
-            CampaignMarkers: worldFresh ? snap.CampaignMarkers : null);
+            CampaignMarkers: worldFresh ? snap.CampaignMarkers : null,
+            SekhemasPlan: trial?.Plan, SekhemasMarkers: trial?.Markers, SekhemasRoute: trial?.Route);
         // The overlay is only visible while PoE2 is foreground (Render draws nothing otherwise). Skip
         // the whole draw + UpdateLayeredWindow blit when unfocused — but render once on the focus-loss
         // transition so the last visible frame is cleared rather than left frozen on screen.
@@ -1413,15 +1422,17 @@ public sealed class RadarApp : IDisposable
     /// </summary>
     private void WorldTick(nint inGameState, nint areaInstance, nint localPlayer)
     {
-        // AreaInstance is a fresh object per area — use its address to invalidate per-area caches.
-        if (areaInstance != _lastAreaInstance)
+        // The sequence also protects against reuse of an AreaInstance address.
+        var areaHash = _live.AreaHash(areaInstance);
+        if (areaInstance != _lastAreaInstance || areaHash != _lastWorldAreaHash)
         {
             _terrain = null;
             _lastAreaInstance = areaInstance;
+            _lastWorldAreaHash = areaHash;
+            _tilePathsForApi = null;
             _retiredSupplyEstimates.Clear();
             _supplyApproaches.Clear();
         }
-        var areaHash = _live.AreaHash(areaInstance);
         var areaLevel = _live.AreaLevel(areaInstance);
         var areaCode = _live.AreaCode(areaInstance);
         var player = _live.PlayerGrid(localPlayer) ?? NumVec2.Zero;
@@ -1445,7 +1456,9 @@ public sealed class RadarApp : IDisposable
             ResetExpedition();
             Console.Error.WriteLine($"Expedition read failed: {ex.Message}");
         }
-        _live.AppendDistantEntities(_entities, areaInstance, areaHash, _terrain, _settings.ShowDistantEntities);
+        var trialEnabled = _settings.SekhemasAdvisorEnabled && SekhemasAdvisor.IsTrial(areaCode);
+        _live.AppendDistantEntities(_entities, areaInstance, areaHash, _terrain, _settings.ShowDistantEntities || trialEnabled,
+            trialOnly: trialEnabled && !_settings.ShowDistantEntities);
         _abyssMarkers.Update(_entities, areaInstance, areaHash, _settings.RememberAbyssMarkers);
         _live.AddSupplyChestPins(_entities, inGameState, areaInstance, player);
         // A confirmed or opened chest retires its terrain estimate even if the chest is filtered out.
@@ -1503,7 +1516,10 @@ public sealed class RadarApp : IDisposable
         _priceBook.SetDetectedLeague(_live.LeagueName(areaInstance));
         var autoRadar = _settings.AutoRadar;
         _landmarks = ActiveLandmarks(_live.Landmarks(areaInstance, _terrain, _settings.ShowRoomLandmarks || autoRadar.Enabled,
-            _settings.ShowCommunityLandmarks || autoRadar.Enabled), player);
+            _settings.ShowCommunityLandmarks || autoRadar.Enabled, areaHash), player);
+        var tilePaths = _live.CachedTilePaths;
+        if (_tilePathsForApi is not { } published || published.AreaHash != areaHash || !ReferenceEquals(published.Paths, tilePaths))
+            _tilePathsForApi = new(areaHash, tilePaths);
 
         // Decide which mobs get an HP bar + their style ONCE here (rule resolve + colour parse) —
         // the per-render-frame path then only re-reads position/HP for this small set. Returns a fresh
@@ -1524,6 +1540,7 @@ public sealed class RadarApp : IDisposable
         UpdateRuneforge(inGameState);
         UpdateRitualRewards(inGameState);
         UpdateBattlefield(inGameState, areaHash);
+        UpdateSekhemas(inGameState, areaHash, trialEnabled, player);
 
         // Currency Exchange (Kalguur market) order book — cheap when the panel is closed (the reader returns
         // Book.Closed without resolving). Publishes its own _exchangeRender bundle.
@@ -1735,6 +1752,62 @@ public sealed class RadarApp : IDisposable
         _battlefieldRender = snapshot.Open
             ? new BattlefieldRender(areaHash, BattlefieldAdvisor.Solve(snapshot, snapshot.SiegeAvailable || _settings.BattlefieldReserveSiege))
             : null;
+    }
+
+    private void UpdateSekhemas(nint inGameState, uint areaHash, bool enabled, NumVec2 player)
+    {
+        if (!enabled)
+        {
+            _sekhemasRender = null;
+            _sekhemasPlanner = null;
+            _nextSekhemasRead = 0;
+            _sekhemasObjective = 0;
+            return;
+        }
+        var previous = _sekhemasRender;
+        if (previous?.AreaHash != areaHash)
+        {
+            previous = null;
+            _nextSekhemasRead = 0;
+            _sekhemasObjective = 0;
+        }
+        var markers = new Dictionary<uint, SekhemasAdvisor.Marker>();
+        foreach (var entity in _entities)
+            if (SekhemasAdvisor.EntityMarker(entity) is { } marker && _displayRules.Resolve(entity)?.Hide != true)
+                markers.TryAdd(marker.Id, marker);
+        var plan = previous?.Plan;
+        var route = previous?.Route ?? [];
+        if (_sekhemasObjective != 0 && !markers.ContainsKey(_sekhemasObjective))
+        {
+            route = [];
+            _nextSekhemasRead = 0;
+        }
+        if (Environment.TickCount64 >= _nextSekhemasRead)
+        {
+            _nextSekhemasRead = Environment.TickCount64 + 500;
+            var floor = _live.ReadSekhemas(inGameState, _window.Width, _window.Height);
+            plan = floor == null ? null : SekhemasAdvisor.Solve(floor, SekhemasAdvisor.ParseProfile(_settings.SekhemasProfile));
+            route = [];
+            _sekhemasObjective = 0;
+            if (plan == null && _terrain is { } terrain && terrain.Width * (long)terrain.Height <= 4_000_000)
+            {
+                _sekhemasPlanner ??= new();
+                var objectives = markers.Values.Where(m => m.Kind is SekhemasAdvisor.MarkerKind.Crystal or SekhemasAdvisor.MarkerKind.Lever)
+                    .OrderBy(m => NumVec2.DistanceSquared(player, m.Grid)).Take(3);
+                foreach (var objective in objectives)
+                {
+                    if (NumVec2.DistanceSquared(player, objective.Grid) > 180 * 180) continue;
+                    var candidate = _sekhemasPlanner.Plan(terrain, ((int)player.X, (int)player.Y), ((int)objective.Grid.X, (int)objective.Grid.Y), maxNodes: 12000);
+                    if (candidate.Count < 2) continue;
+                    var end = candidate[^1];
+                    if (NumVec2.DistanceSquared(new(end.x, end.y), objective.Grid) > 16) continue;
+                    route = candidate;
+                    _sekhemasObjective = objective.Id;
+                    break;
+                }
+            }
+        }
+        _sekhemasRender = new(areaHash, plan, markers, route);
     }
 
     private void UpdateExpedition(nint inGameState, nint areaInstance, string areaCode, uint areaHash)
@@ -2403,7 +2476,7 @@ public sealed class RadarApp : IDisposable
             var autoPath = (tileRule?.Navigable ?? false) ||
                 (lm.Community && _settings.AutoRouteCommunityLandmarks);
             targets.Add(new NavTarget(id, LandmarkLabel(lm), lm.Center, lm.Path, IsEntity: false, AutoPath: autoPath,
-                IsCommunity: lm.Community, UserDefined: lm.UserDefined, CanonicalName: lm.CuratedName ?? lm.Name));
+                IsCommunity: lm.Community, UserDefined: lm.UserDefined, CanonicalName: lm.CuratedName ?? lm.Name, Objective: lm.Objective));
         }
 
         // (b) Entity POIs — id "e:<entityId>", nearest-first. Selectable if POI/unique/Auto-path rule;
@@ -2416,15 +2489,25 @@ public sealed class RadarApp : IDisposable
             if (AutoRadarMatcher.IsCompleted(e)) continue;
             var rule = _displayRules.Resolve(e);
             if (rule?.Hide == true || (Poe2Live.IsSupplyChest(e.Metadata) && rule is not { Hide: false })) continue;
+            if (_settings.SekhemasAdvisorEnabled && SekhemasAdvisor.IsTrial(areaCode) && SekhemasAdvisor.EntityMarker(e) is { } trialMarker)
+            {
+                var trialTarget = EntityNavTarget(e, trialMarker.Label, autoPath: false);
+                if (seen.Add(trialTarget.Id)) entityTargets.Add(trialTarget);
+                continue;
+            }
             string? community = null;
             if (communityByMeta != null && !communityByMeta.TryGetValue(e.Metadata, out community))
                 communityByMeta[e.Metadata] = community = RadarTargetCatalog.Shared.TryMatchEntity(areaCode, e.Metadata);
+            var objective = CampaignPoiCatalog.MatchEntity(areaCode, e.Metadata, e.MinimapIconId);
+            if (objective == null && e.Category == Poe2Live.EntityCategory.Monster && e.Rarity == Poe2Live.Rarity.Unique)
+                objective = CampaignPoiCatalog.MatchLabel(areaCode, EntityLabel(e.Metadata));
+            community ??= objective?.Label;
             var eligible = MonolithNavAllowed(e);
             var nav = eligible && ((rule?.Navigable ?? false) || (community != null && _settings.AutoRouteCommunityLandmarks));
             var boss = e.Category == Poe2Live.EntityCategory.Monster && e.Rarity == Poe2Live.Rarity.Unique;
             var transition = e.Category == Poe2Live.EntityCategory.Transition;
             if (!e.Poi && !boss && !transition && !nav && community == null) continue;
-            var target = EntityNavTarget(e, community, nav, eligible);
+            var target = EntityNavTarget(e, community, nav, eligible, objective);
             if (seen.Add(target.Id)) entityTargets.Add(target);
         }
         targets.AddRange(entityTargets.OrderBy(t => NumVec2.DistanceSquared(t.Grid, player)));
@@ -2432,14 +2515,15 @@ public sealed class RadarApp : IDisposable
         return targets;
     }
 
-    private static NavTarget EntityNavTarget(Poe2Live.EntityDot e, string? community, bool autoPath = false, bool eligible = true)
+    private static NavTarget EntityNavTarget(Poe2Live.EntityDot e, string? community, bool autoPath = false, bool eligible = true,
+        CampaignPoiCatalog.Objective? objective = null)
     {
         var name = community ?? EntityLabel(e.Metadata);
         return new NavTarget("e:" + e.Id, name, e.Grid, e.Metadata, IsEntity: true, AutoPath: autoPath,
             IsUniqueBoss: e.Category == Poe2Live.EntityCategory.Monster && e.Rarity == Poe2Live.Rarity.Unique,
             IsTransitionEntity: e.Category == Poe2Live.EntityCategory.Transition,
             IsChest: e.Category == Poe2Live.EntityCategory.Chest, IsCommunity: community != null,
-            CanonicalName: name, AutoEligible: eligible);
+            CanonicalName: name, AutoEligible: eligible, Objective: objective);
     }
 
     private CampaignMapMarkers? UpdateCampaignNavigation(List<NavTarget> candidates, NumVec2 player, string areaCode,
@@ -2453,11 +2537,14 @@ public sealed class RadarApp : IDisposable
             if (!AutoRadarMatcher.IsCompleted(e)) continue;
             completedIds.Add(e.Id);
             if (!clean) continue;
-            // Ordinary dead monsters never represent a static campaign objective.
-            if (e.Category == Poe2Live.EntityCategory.Monster && e.Rarity != Poe2Live.Rarity.Unique) continue;
-            if (!e.Poi && e.Category is not (Poe2Live.EntityCategory.Chest or Poe2Live.EntityCategory.Monster)) continue;
-            var community = RadarTargetCatalog.Shared.TryMatchEntity(areaCode, e.Metadata);
-            completed.Add(EntityNavTarget(e, community, eligible: false));
+            var objective = CampaignPoiCatalog.MatchEntity(areaCode, e.Metadata, e.MinimapIconId, completed: true);
+            if (objective == null && e.Category == Poe2Live.EntityCategory.Monster && e.Rarity == Poe2Live.Rarity.Unique)
+                objective = CampaignPoiCatalog.MatchLabel(areaCode, EntityLabel(e.Metadata));
+            // Ordinary dead monsters do not represent static objectives unless their campaign identity is known.
+            if (objective == null && e.Category == Poe2Live.EntityCategory.Monster && e.Rarity != Poe2Live.Rarity.Unique) continue;
+            if (objective == null && !e.Poi && e.Category is not (Poe2Live.EntityCategory.Chest or Poe2Live.EntityCategory.Monster)) continue;
+            var community = RadarTargetCatalog.Shared.TryMatchEntity(areaCode, e.Metadata) ?? objective?.Label;
+            completed.Add(EntityNavTarget(e, community, eligible: false, objective: objective));
         }
         lock (_navLock)
         {
@@ -2599,9 +2686,13 @@ public sealed class RadarApp : IDisposable
 
     /// <summary>Distinct terrain-tile paths for the current area (served by /api/tiles for the add-rule
     /// picker). Empty when not in game. Cached per area inside Poe2Live. Runs on the HTTP thread, so it
-    /// uses the API's OWN reader stack (_liveApi) — never the world thread's _live.</summary>
+    /// uses the world thread's published immutable tile paths.</summary>
     private IReadOnlyList<string> CurrentTilePaths()
-        => _areaInstanceForApi != 0 ? _liveApi.TilePaths(_areaInstanceForApi) : Array.Empty<string>();
+    {
+        var state = _state;
+        var snapshot = _tilePathsForApi;
+        return state.InGame && snapshot?.AreaHash == state.AreaHash ? snapshot.Paths : Array.Empty<string>();
+    }
 
 
     /// <summary>F6 (render thread): add the nearest navigation target not already selected into the
