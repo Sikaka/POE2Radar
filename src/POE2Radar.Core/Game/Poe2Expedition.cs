@@ -316,12 +316,12 @@ public sealed class Poe2Expedition
         var uiRoot = Ptr(inGameState + Poe2.InGameState.UiRoot);
         if (uiRoot == 0) return -1;
 
-        // Root child indices change as league UI panels mount; check the preferred index first, followed
-        // by all visible root children for the validated detonator panel layout.
+        // Root and HUD child indices shift dynamically as league UI panels mount (e.g. 102.10.17 vs 103.10.17 vs 103.10.16).
+        // Probe preferred HUD child first, then all visible root children, scanning all children of their HUD bar
+        // container (index 10 first, then any visible container child) for the validated detonator panel layout.
         if (Children(uiRoot, out var rootFirst, out var rootCount) && rootCount > 0 && rootCount <= 256)
         {
             int preferred = Poe2.Expedition.HudUiChildIndex;
-            // Probe preferred index first, then every visible root child for the exact `.10.17` detonator panel.
             for (int pass = 0; pass < 2; pass++)
             {
                 for (long i = 0; i < rootCount; i++)
@@ -330,18 +330,8 @@ public sealed class Poe2Expedition
                     if (pass == 1 && i == preferred) continue;
                     var hud = Ptr(rootFirst + (nint)(i * 8));
                     if (hud == 0 || !HierarchicallyVisible(hud)) continue;
-                    var known = Child(Child(hud, 10), 17);
-                    var counter = TryCounterFromDetonatorPanel(known);
-                    if (counter != 0)
-                    {
-                        var s = ReadStdWString(counter + Poe2.UiElement.Text).Trim();
-                        if (int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) && n is >= 0 and <= 99)
-                        {
-                            _hudCounterEl = counter;
-                            _hudPanelEl = known;
-                            return n;
-                        }
-                    }
+                    var found = FindCounterInHud(hud);
+                    if (found >= 0) return found;
                 }
             }
         }
@@ -355,7 +345,7 @@ public sealed class Poe2Expedition
             if (hud != 0 && HierarchicallyVisible(hud)) q.Enqueue((hud, 0));
         }
         var seen = new HashSet<nint>();
-        while (q.Count > 0 && seen.Count < 600)
+        while (q.Count > 0 && seen.Count < 1500)
         {
             var (el, d) = q.Dequeue();
             if (el == 0 || d > 7 || !seen.Add(el)) continue;
@@ -377,6 +367,37 @@ public sealed class Poe2Expedition
             }
             if (Children(el, out var f, out var cn) && cn <= 64)
                 for (long i = 0; i < cn; i++) q.Enqueue((Ptr(f + (nint)(i * 8)), d + 1));
+        }
+        return -1;
+    }
+
+    private int FindCounterInHud(nint hud)
+    {
+        if (!Children(hud, out var gFirst, out var gCount) || gCount <= 0 || gCount > 64) return -1;
+        // Check child 10 first (the known HUD bar container), then all other visible container children.
+        for (int pass = 0; pass < 2; pass++)
+        {
+            for (long gi = 0; gi < gCount; gi++)
+            {
+                if (pass == 0 && gi != 10) continue;
+                if (pass == 1 && gi == 10) continue;
+                var group = Ptr(gFirst + (nint)(gi * 8));
+                if (group == 0 || !HierarchicallyVisible(group)) continue;
+                if (!Children(group, out var pFirst, out var pCount) || pCount <= 0 || pCount > 64) continue;
+                for (long pi = 0; pi < pCount; pi++)
+                {
+                    var panel = Ptr(pFirst + (nint)(pi * 8));
+                    var counter = TryCounterFromDetonatorPanel(panel);
+                    if (counter == 0) continue;
+                    var s = ReadStdWString(counter + Poe2.UiElement.Text).Trim();
+                    if (int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) && n is >= 0 and <= 99)
+                    {
+                        _hudCounterEl = counter;
+                        _hudPanelEl = panel;
+                        return n;
+                    }
+                }
+            }
         }
         return -1;
     }

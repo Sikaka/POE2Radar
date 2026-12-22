@@ -676,7 +676,7 @@ public sealed partial class OverlayRenderer : IDisposable
             var width = Math.Min(slot.W, 150f);
             var x = slot.X + (slot.W - width) / 2f;
             var y = slot.Y + slot.H - 32f;
-            var rect = new Rect(x, y, x + width, y + 32f);
+            var rect = new Rect(x, y, width, 32f);
             rt.FillRectangle(rect, _bPanel!);
             _bStyle!.Color = badge.Grade switch
             {
@@ -686,29 +686,33 @@ public sealed partial class OverlayRenderer : IDisposable
                 _ => ColorFromU(0xFFE6C84D),
             };
             rt.DrawRectangle(rect, _bStyle, 1f);
-            rt.DrawText(badge.TargetCode, _tf!, new Rect(x + 4, y + 1, x + width - 3, y + 16), _bStyle, DrawTextOptions.Clip);
-            rt.DrawText(badge.Reason, _tf!, new Rect(x + 4, y + 16, x + width - 3, y + 31), _bText!, DrawTextOptions.Clip);
+            var textW = Math.Max(1f, width - 7f);
+            rt.DrawText(badge.TargetCode, _tf!, new Rect(x + 4f, y + 1f, textW, 15f), _bStyle, DrawTextOptions.Clip);
+            rt.DrawText(badge.Reason, _tf!, new Rect(x + 4f, y + 16f, textW, 15f), _bText!, DrawTextOptions.Clip);
         }
         var right = ctx.WindowWidth - 10f;
-        var panel = new Rect(Math.Max(4f, right - 330f), 10f, right, 127f);
+        var panelLeft = Math.Max(4f, right - 330f);
+        var panelW = Math.Max(1f, right - panelLeft);
+        var panel = new Rect(panelLeft, 10f, panelW, 117f);
         rt.FillRectangle(panel, _bPanel!);
-        rt.DrawText("Battlefield placement suggestions", _tf!, new Rect(panel.Left + 5, 12, right - 4, 28), _bText!, DrawTextOptions.Clip);
-        rt.DrawText($"Power {plan.PlayerPower:N0} vs {plan.EnemyPower:N0}", _tf!, new Rect(panel.Left + 5, 29, right - 4, 45), _bText!, DrawTextOptions.Clip);
-        rt.DrawText("F front · B back · lane 1 top-left", _tf!, new Rect(panel.Left + 5, 46, right - 4, 64), _bText!, DrawTextOptions.Clip);
-        var laneWidth = (right - panel.Left - 8f) / 4f;
+        var headerW = Math.Max(1f, panelW - 9f);
+        rt.DrawText("Battlefield placement suggestions", _tf!, new Rect(panelLeft + 5f, 12f, headerW, 16f), _bText!, DrawTextOptions.Clip);
+        rt.DrawText($"Power {plan.PlayerPower:N0} vs {plan.EnemyPower:N0}", _tf!, new Rect(panelLeft + 5f, 29f, headerW, 16f), _bText!, DrawTextOptions.Clip);
+        rt.DrawText("F front · B back · lane 1 top-left", _tf!, new Rect(panelLeft + 5f, 46f, headerW, 18f), _bText!, DrawTextOptions.Clip);
+        var laneWidth = Math.Max(1f, (panelW - 8f) / 4f);
+        var colW = Math.Max(1f, laneWidth - 2f);
         foreach (var enemy in plan.Enemies)
         {
-            var x = panel.Left + 4f + enemy.Lane * laneWidth;
-            var edge = x + laneWidth - 2f;
-            rt.DrawText($"Lane {enemy.Lane + 1}", _tf!, new Rect(x, 65, edge, 81), _bText!, DrawTextOptions.Clip);
+            var x = panelLeft + 4f + enemy.Lane * laneWidth;
+            rt.DrawText($"Lane {enemy.Lane + 1}", _tf!, new Rect(x, 65f, colW, 16f), _bText!, DrawTextOptions.Clip);
             foreach (var cell in plan.Cells.Where(c => c.Lane == enemy.Lane))
             {
                 var y = cell.IsFront ? 81f : 97f;
                 var unit = cell.IsSiege ? "Siege" : cell.Unit is { } squad ? $"#{squad.SlotIndex}" : "—";
-                rt.DrawText($"{cell.Code} {unit}", _tf!, new Rect(x, y, edge, y + 16), _bText!, DrawTextOptions.Clip);
+                rt.DrawText($"{cell.Code} {unit}", _tf!, new Rect(x, y, colW, 16f), _bText!, DrawTextOptions.Clip);
             }
             _bStyle!.Color = ColorFromU(0xFFE6C84D);
-            rt.DrawText(enemy.FrontTag.Length > 0 ? enemy.FrontTag : enemy.BackTag, _tf!, new Rect(x, 112, edge, 126), _bStyle, DrawTextOptions.Clip);
+            rt.DrawText(enemy.FrontTag.Length > 0 ? enemy.FrontTag : enemy.BackTag, _tf!, new Rect(x, 112f, colW, 14f), _bStyle, DrawTextOptions.Clip);
         }
     }
 
