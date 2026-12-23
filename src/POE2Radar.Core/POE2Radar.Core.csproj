@@ -22,7 +22,17 @@
     <EmbeddedResource Include="Game\zone_notes.json" />
     <EmbeddedResource Include="Game\poe2_mod_stats.json" />
     <EmbeddedResource Include="Game\poe2_item_tiers.json" />
+    <EmbeddedResource Include="Game\i18n\zh-TW\areas.json" LogicalName="POE2Radar.Core.Game.i18n.zh-TW.areas.json" />
+    <EmbeddedResource Include="Game\i18n\zh-TW\client_strings.json" LogicalName="POE2Radar.Core.Game.i18n.zh-TW.client_strings.json" />
+    <EmbeddedResource Include="Game\i18n\zh-TW\entities.json" LogicalName="POE2Radar.Core.Game.i18n.zh-TW.entities.json" />
     <EmbeddedResource Include="Game\i18n\zh-TW\items_to_en.json" LogicalName="POE2Radar.Core.Game.i18n.zh-TW.items_to_en.json" />
+    <EmbeddedResource Include="Game\i18n\zh-TW\landmark_labels.json" LogicalName="POE2Radar.Core.Game.i18n.zh-TW.landmark_labels.json" />
+    <EmbeddedResource Include="Game\i18n\zh-CN\areas.json" LogicalName="POE2Radar.Core.Game.i18n.zh-CN.areas.json" />
+    <EmbeddedResource Include="Game\i18n\zh-CN\client_strings.json" LogicalName="POE2Radar.Core.Game.i18n.zh-CN.client_strings.json" />
+    <EmbeddedResource Include="Game\i18n\zh-CN\endgame_tags.json" LogicalName="POE2Radar.Core.Game.i18n.zh-CN.endgame_tags.json" />
+    <EmbeddedResource Include="Game\i18n\zh-CN\entities.json" LogicalName="POE2Radar.Core.Game.i18n.zh-CN.entities.json" />
+    <EmbeddedResource Include="Game\i18n\zh-CN\items_to_en.json" LogicalName="POE2Radar.Core.Game.i18n.zh-CN.items_to_en.json" />
+    <EmbeddedResource Include="Game\i18n\zh-CN\landmark_labels.json" LogicalName="POE2Radar.Core.Game.i18n.zh-CN.landmark_labels.json" />
     <EmbeddedResource Include="Game\poe2_stat_descriptions.json" />
     <EmbeddedResource Include="Game\expedition2_recipes.json" />
     <EmbeddedResource Include="Game\atlas_maps.json" />

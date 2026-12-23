@@ -207,6 +207,13 @@ public sealed class ApiServer : IDisposable
                 break;
             }
 
+            case "/api/i18n":
+            {
+                var game = GameLocale.IsEnglish ? "{}" : JsonSerializer.Serialize(AtlasMapData.Shared.LocalizedNames(), Json);
+                Write(ctx, 200, $"{{\"lang\":{JsonSerializer.Serialize(GameLocale.Language)},\"ui\":{Localization.UiText.CurrentJson},\"game\":{game}}}");
+                break;
+            }
+
             case "/stash":
                 Write(ctx, 200, JsonSerializer.Serialize(_stashValue?.Invoke() ?? new { }, Json));
                 break;
@@ -217,7 +224,7 @@ public sealed class ApiServer : IDisposable
                     .OrderBy(l => Dist(l.Center, s.Player))
                     .Select(l => new
                     {
-                        name = l.Name, curatedName = l.CuratedName, path = l.Path, tiles = l.TileCount, exactAnchor = l.ExactAnchor, objective = l.Objective?.Id,
+                        name = l.Name, curatedName = l.CuratedName is { } cn ? GameLocale.Landmark(cn) : null, path = l.Path, tiles = l.TileCount, exactAnchor = l.ExactAnchor, objective = l.Objective?.Id,
                         x = l.Center.X, y = l.Center.Y, dist = (int)Dist(l.Center, s.Player),
                     });
                 Write(ctx, 200, JsonSerializer.Serialize(list, Json));
@@ -544,6 +551,7 @@ public sealed class ApiServer : IDisposable
         alwaysShowOverlay = _settings.AlwaysShowOverlay,
         useCuratedLandmarks = _settings.UseCuratedLandmarks,
         landmarkClusterGap = _settings.LandmarkClusterGap,
+        language = _settings.Language,
         showMonsters = _settings.ShowMonsters,
         showDistantEntities = _settings.ShowDistantEntities,
         rememberAbyssMarkers = _settings.RememberAbyssMarkers,
@@ -611,6 +619,10 @@ public sealed class ApiServer : IDisposable
             {
                 case "hideJunk" when TryBool(p.Value, out var b): _settings.HideJunk = b; applied.Add(p.Name); break;
                 case "showPath" when TryBool(p.Value, out var b): _settings.ShowPath = b; applied.Add(p.Name); break;
+                case "language" when p.Value.ValueKind == JsonValueKind.String:
+                    _settings.Language = GameLocale.Normalize(p.Value.GetString());
+                    GameLocale.Language = _settings.Language;
+                    applied.Add(p.Name); break;
                 case "alwaysShowOverlay" when TryBool(p.Value, out var b): _settings.AlwaysShowOverlay = b; applied.Add(p.Name); break;
                 case "useCuratedLandmarks" when TryBool(p.Value, out var b): _settings.UseCuratedLandmarks = b; applied.Add(p.Name); break;
                 case "landmarkClusterGap" when TryInt(p.Value, out var n): _settings.LandmarkClusterGap = Math.Clamp(n, 0, 64); applied.Add(p.Name); break;

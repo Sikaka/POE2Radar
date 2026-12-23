@@ -55,6 +55,13 @@ public sealed class EntityNameResolver
     /// path depth (a handful of lookups), unlike the fork's full-table scan.
     /// </summary>
     public string? Resolve(string metadataPath)
+        => ResolveKey(metadataPath) is { } key ? (GameLocale.EntityName(key) ?? _names[key]) : null;
+
+    /// <summary>Canonical English friendly name regardless of the active display language, or null.</summary>
+    public string? ResolveEnglish(string metadataPath)
+        => ResolveKey(metadataPath) is { } key ? _names[key] : null;
+
+    private string? ResolveKey(string metadataPath)
     {
         if (string.IsNullOrEmpty(metadataPath)) return null;
 
@@ -64,14 +71,14 @@ public sealed class EntityNameResolver
         var at = metadataPath.IndexOf('@');
         var path = at >= 0 ? metadataPath[..at] : metadataPath;
 
-        if (_names.TryGetValue(path, out var name)) return name;
+        if (_names.ContainsKey(path)) return path;
 
         var probe = path;
         int slash;
         while ((slash = probe.LastIndexOf('/')) > 0)
         {
             probe = probe[..slash];
-            if (_names.TryGetValue(probe, out name)) return name;
+            if (_names.ContainsKey(probe)) return probe;
         }
         return null;
     }

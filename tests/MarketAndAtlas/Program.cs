@@ -5,6 +5,7 @@ using POE2Radar.Overlay.Pricing;
 using POE2Radar.Overlay.Web;
 using POE2Radar.Overlay.Navigation;
 using POE2Radar.Overlay.Config;
+using POE2Radar.Overlay.Localization;
 using Entry = POE2Radar.Core.Game.Poe2CurrencyExchange.StockEntry;
 
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
@@ -475,4 +476,44 @@ foreach (var smallChest in new[] { "BurialChamberPot_01", "BurialChamberUrn_07",
     Check(SekhemasAdvisor.EntityMarker(rewardCache with { Metadata = "Metadata/Chests/MarakethSanctum/SmallChests/" + smallChest }) == null,
         "Sekhemas ordinary breakable containers are excluded from reward cache guidance");
 
-Console.WriteLine("Exchange, Atlas, Monolith, vital, Battlefield, room, campaign navigation, stash valuation, price, mod-filter, Expedition and Sekhemas regression checks passed.");
+// Localization (en default, live zh-CN & zh-TW switching, PoE2DB terminology differences, reverse market lookup).
+Check(new RadarSettings().Language == GameLocale.English && GameLocale.Language == GameLocale.English && GameLocale.IsEnglish,
+    "English remains the default display language");
+Check(GameLocale.Normalize("zh-CN") == "zh-CN" && GameLocale.Normalize("zh-Hans") == "zh-CN" &&
+    GameLocale.Normalize("zh-TW") == "zh-TW" && GameLocale.Normalize("zh-Hant") == "zh-TW" &&
+    GameLocale.Normalize("unknown") == "en", "Locale tag normalization");
+Check(LocalizedItemNames.ToEnglish("神聖石") == "Divine Orb" && LocalizedItemNames.ToEnglish("神圣石") == "Divine Orb" &&
+    LocalizedItemNames.ToEnglish("獨創") == "Ingenuity" && LocalizedItemNames.ToEnglish("奇思妙想") == "Ingenuity",
+    "Client-language-independent market lookup handles both zh-TW and PoE2DB zh-CN item names");
+Check(AtlasMapData.Shared.CanonicalContent("裂痕") == "Breach" && AtlasMapData.Shared.CanonicalContent("裂隙") == "Breach",
+    "Atlas content canonicalization accepts both zh-TW and zh-CN client strings");
+
+try
+{
+    GameLocale.Language = "zh-TW";
+    Check(UiText.T("Atlas") == "輿圖" && UiText.T("Expedition") == "死境探險" && UiText.T("Delirium") == "譫妄" &&
+        UiText.T("Waystones") == "換界石", "zh-TW UI terminology");
+    Check(GameLocale.Landmark("Honed Claws") == "磨礪之爪" && GameLocale.Landmark("Branded Balbalakh") == "被烙印的芭芭拉卡" &&
+        GameLocale.Landmark("Prime Gold Arcanist's Cache") == "頂級黃金奧術師寶箱", "zh-TW Sekhemas trial labels");
+    Check(GameLocale.ItemName("Ingenuity") == "獨創" && AtlasMapData.Shared.DisplayContent("Breach") == "裂痕",
+        "zh-TW item and Atlas content display");
+
+    GameLocale.Language = "zh-CN";
+    Check(UiText.T("Atlas") == "异界图鉴" && UiText.T("Expedition") == "先祖秘藏" && UiText.T("Delirium") == "惊悸迷雾" &&
+        UiText.T("Waystones") == "引路石", "zh-CN PoE2DB UI terminology differs from zh-TW");
+    Check(GameLocale.Landmark("Honed Claws") == "牙尖爪利" && GameLocale.Landmark("Branded Balbalakh") == "刺面的叛逃者" &&
+        GameLocale.Landmark("Prime Gold Arcanist's Cache") == "至尊黄金奥术师宝箱", "zh-CN PoE2DB Sekhemas trial labels");
+    Check(GameLocale.ItemName("Ingenuity") == "奇思妙想" && AtlasMapData.Shared.DisplayContent("Breach") == "裂隙",
+        "zh-CN PoE2DB item and Atlas content display");
+    Check(GameLocale.Landmark("Boss - Oriana, the Fractured (+2 Weapon Set Passive Skill Points)").StartsWith("首领 - ") &&
+        GameLocale.Landmark("Boss - Oriana, the Fractured (+2 Weapon Set Passive Skill Points)").Contains("+2 武器套装天赋点"),
+        "Composite campaign boss and passive-point annotation localization");
+}
+finally
+{
+    GameLocale.Language = GameLocale.English;
+}
+Check(UiText.T("Expedition") == "Expedition" && ZoneGuide.Shared.FriendlyName("G5_town") == "The Hideaway",
+    "Switching back to English restores canonical English strings immediately");
+
+Console.WriteLine("Exchange, Atlas, Monolith, vital, Battlefield, room, campaign navigation, stash valuation, price, mod-filter, Expedition, Sekhemas and i18n regression checks passed.");

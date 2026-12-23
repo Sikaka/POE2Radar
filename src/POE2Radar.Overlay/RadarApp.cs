@@ -317,6 +317,8 @@ public sealed class RadarApp : IDisposable
         _process = process;
         _reader = reader;
         _settings = RadarSettings.Load();
+        _settings.Language = GameLocale.Normalize(_settings.Language);
+        GameLocale.Language = _settings.Language;
         _inputEnabled = inputEnabled;
         _autoFlask = inputEnabled && _settings.AutoFlaskEnabled;
         Console.WriteLine($"Settings: {RadarSettings.FilePath}");
@@ -1022,13 +1024,15 @@ public sealed class RadarApp : IDisposable
         {
             if (cfg.ShowItemInspection)
             {
-                if (inspection.ItemLevel is { } level) details.Add($"ilvl {level}");
-                if (inspection.SocketCount is { } sockets) details.Add($"{sockets} socket{(sockets == 1 ? "" : "s")}");
+                var inv = System.Globalization.CultureInfo.InvariantCulture;
+                if (inspection.ItemLevel is { } level) details.Add(string.Format(inv, Localization.UiText.T("ilvl {0}"), level));
+                if (inspection.SocketCount is { } sockets) details.Add(string.Format(inv, Localization.UiText.T(sockets == 1 ? "{0} socket" : "{0} sockets"), sockets));
                 var explicitCount = inspection.Affixes.Count(a => a.Kind == Poe2Live.AffixKind.Explicit);
-                if (explicitCount > 0) details.Add($"{explicitCount} explicit mods");
+                if (explicitCount > 0) details.Add(string.Format(inv, Localization.UiText.T("{0} explicit mods"), explicitCount));
             }
             if (scoreRare && Pricing.RareItemScorer.Ready)
             {
+                var inv = System.Globalization.CultureInfo.InvariantCulture;
                 if (h.Identified)
                 {
                     var mods = inspection.Affixes.Where(a => a.Kind == Poe2Live.AffixKind.Explicit)
@@ -1039,15 +1043,16 @@ public sealed class RadarApp : IDisposable
                         {
                             var subText = string.Join(" · ", verdict.Hits.Take(2));
                             _hoverPrice = new HoverPriceRender(new HoverPriceSpec(h.BoxX, h.BoxY, h.BoxW, h.BoxH,
-                                $"Build fit {verdict.Score:F1}" + (verdict.Worth ? " · candidate" : ""), subText, verdict.Worth));
+                                string.Format(inv, Localization.UiText.T("Build fit {0}"), verdict.Score.ToString("F1", inv))
+                                + (verdict.Worth ? Localization.UiText.T(" · candidate") : ""), subText, verdict.Worth));
                             return;
                         }
-                        details.Add($"Fit {verdict.Score:F1}");
+                        details.Add(string.Format(inv, Localization.UiText.T("Fit {0}"), verdict.Score.ToString("F1", inv)));
                     }
                 }
                 else if (rareCfg.UnidTopBases && inspection.ItemLevel >= rareCfg.UnidMinItemLevel &&
                     ItemTierTable.Shared.IsTopBase(inspection.Metadata))
-                    details.Add($"High-level base (ilvl {inspection.ItemLevel})");
+                    details.Add(string.Format(inv, Localization.UiText.T("High-level base (ilvl {0})"), inspection.ItemLevel));
             }
         }
         if (pr is not { } p)
@@ -1110,15 +1115,16 @@ public sealed class RadarApp : IDisposable
             foreach (var o in offers)
             {
                 var ex = o.Name.Length > 0 && _priceBook.TryByName(o.Name) is { } pr ? pr.Exalted * Math.Max(1, o.Count) : 0;
-                rewards.Add(new MonolithReward(o.Name.Length > 0 ? o.Name : o.Description, o.Count, ex, o.Size, o.Runes, ValueTierColor(ex)));
-                if (ex > best) { best = ex; bestName = o.Name; }
+                var display = o.Name.Length > 0 ? GameLocale.ItemName(o.Name) : o.Description;
+                rewards.Add(new MonolithReward(display, o.Count, ex, o.Size, o.Runes, ValueTierColor(ex)));
+                if (ex > best) { best = ex; bestName = display; }
             }
             // Whole-structure value gate: below the floor, surface nothing (no icon/panel) — and, because
             // BuildNavTargets keys auto-pathing off a surviving marker, no auto-route either.
             if (cfg.MinValueEx > 0 && best < cfg.MinValueEx) continue;
             rewards.Sort((a, b) => b.Ex.CompareTo(a.Ex));
 
-            var anchor = m.IsUnique ? "Unique" : m.AnchorIdx >= 0 ? _monoCatalog.RuneName(m.AnchorIdx) : "?";
+            var anchor = m.IsUnique ? Localization.UiText.T("Unique") : m.AnchorIdx >= 0 ? GameLocale.ItemName(_monoCatalog.RuneName(m.AnchorIdx)) : "?";
             markers.Add(new MonolithMarker(
                 e.Grid, m.HoleCount, m.IsUnique, m.Collected, anchor, best, bestName,
                 ValueTierColor(best, fallback: MonolithColor(best, cfg.HighlightMinEx)), rewards));
@@ -2183,7 +2189,7 @@ public sealed class RadarApp : IDisposable
             var value = _priceBook.Format(pr.Exalted);
             var thin = pr.LowConfidence(cfg.MinQuantity);
             if (thin) value += " ?";
-            labels.Add(new ItemLabelSpec(render, pr.Name, value, pr.Exalted >= cfg.HighlightMinEx && !thin, ShowName: showName,
+            labels.Add(new ItemLabelSpec(render, GameLocale.ItemName(pr.Name), value, pr.Exalted >= cfg.HighlightMinEx && !thin, ShowName: showName,
                 Color: ValueTierColor(pr.Exalted, thin)));
         }
         return labels;
@@ -2500,7 +2506,7 @@ public sealed class RadarApp : IDisposable
                 communityByMeta[e.Metadata] = community = RadarTargetCatalog.Shared.TryMatchEntity(areaCode, e.Metadata);
             var objective = CampaignPoiCatalog.MatchEntity(areaCode, e.Metadata, e.MinimapIconId);
             if (objective == null && e.Category == Poe2Live.EntityCategory.Monster && e.Rarity == Poe2Live.Rarity.Unique)
-                objective = CampaignPoiCatalog.MatchLabel(areaCode, EntityLabel(e.Metadata));
+                objective = CampaignPoiCatalog.MatchLabel(areaCode, EntityLabel(e.Metadata, english: true));
             community ??= objective?.Label;
             var eligible = MonolithNavAllowed(e);
             var nav = eligible && ((rule?.Navigable ?? false) || (community != null && _settings.AutoRouteCommunityLandmarks));
@@ -2518,12 +2524,13 @@ public sealed class RadarApp : IDisposable
     private static NavTarget EntityNavTarget(Poe2Live.EntityDot e, string? community, bool autoPath = false, bool eligible = true,
         CampaignPoiCatalog.Objective? objective = null)
     {
-        var name = community ?? EntityLabel(e.Metadata);
+        var canonical = community ?? EntityLabel(e.Metadata, english: true);
+        var name = community is null ? EntityLabel(e.Metadata) : GameLocale.Landmark(community);
         return new NavTarget("e:" + e.Id, name, e.Grid, e.Metadata, IsEntity: true, AutoPath: autoPath,
             IsUniqueBoss: e.Category == Poe2Live.EntityCategory.Monster && e.Rarity == Poe2Live.Rarity.Unique,
             IsTransitionEntity: e.Category == Poe2Live.EntityCategory.Transition,
             IsChest: e.Category == Poe2Live.EntityCategory.Chest, IsCommunity: community != null,
-            CanonicalName: name, AutoEligible: eligible, Objective: objective);
+            CanonicalName: canonical, AutoEligible: eligible, Objective: objective);
     }
 
     private CampaignMapMarkers? UpdateCampaignNavigation(List<NavTarget> candidates, NumVec2 player, string areaCode,
@@ -2539,7 +2546,7 @@ public sealed class RadarApp : IDisposable
             if (!clean) continue;
             var objective = CampaignPoiCatalog.MatchEntity(areaCode, e.Metadata, e.MinimapIconId, completed: true);
             if (objective == null && e.Category == Poe2Live.EntityCategory.Monster && e.Rarity == Poe2Live.Rarity.Unique)
-                objective = CampaignPoiCatalog.MatchLabel(areaCode, EntityLabel(e.Metadata));
+                objective = CampaignPoiCatalog.MatchLabel(areaCode, EntityLabel(e.Metadata, english: true));
             // Ordinary dead monsters do not represent static objectives unless their campaign identity is known.
             if (objective == null && e.Category == Poe2Live.EntityCategory.Monster && e.Rarity != Poe2Live.Rarity.Unique) continue;
             if (objective == null && !e.Poi && e.Category is not (Poe2Live.EntityCategory.Chest or Poe2Live.EntityCategory.Monster)) continue;
@@ -2936,7 +2943,15 @@ public sealed class RadarApp : IDisposable
 
     /// <summary>Friendly display label for a tile landmark (curated if enabled + present, else derived).</summary>
     private string LandmarkLabel(Poe2Live.Landmark lm)
-        => _settings.UseCuratedLandmarks && lm.CuratedName is { } c ? c : lm.Name;
+        => _settings.UseCuratedLandmarks && lm.CuratedName is { } c ? GameLocale.Landmark(c) : lm.Name;
+
+    private static string? AtlasLabelText(string? label, string? mapCode, string? mapName)
+    {
+        if (label is null || GameLocale.IsEnglish) return label;
+        if (label == mapName) return AtlasMapData.Shared.DisplayMap(mapCode, label);
+        var content = AtlasMapData.Shared.DisplayContent(label);
+        return content != label ? content : Localization.UiText.T(label);
+    }
 
     /// <summary>
     /// Turn an entity metadata path into a readable label: take the last '/'-segment, strip a trailing
@@ -2944,15 +2959,16 @@ public sealed class RadarApp : IDisposable
     /// (e.g. ".../Expedition2/Expedition2Encounter" → "Expedition Encounter";
     /// "Waypoint_LongActivationRadius" → "Waypoint Long Activation Radius").
     /// </summary>
-    private static string EntityLabel(string metadata)
+    private static string EntityLabel(string metadata, bool english = false)
     {
         if (string.IsNullOrEmpty(metadata)) return "(entity)";
-        if (AbyssMarkerMemory.Kind(metadata) is { } abyss) return abyss;
-        if (Poe2Live.IsSupplyChest(metadata)) return Poe2Live.SupplyChestName;
+        if (AbyssMarkerMemory.Kind(metadata) is { } abyss) return english ? abyss : Localization.UiText.T(abyss);
+        if (Poe2Live.IsSupplyChest(metadata)) return english ? Poe2Live.SupplyChestName : Localization.UiText.T(Poe2Live.SupplyChestName);
 
         // Prefer a curated friendly name from the entity-name table when one exists
         // (e.g. "Lightning Wraith"); fall back to the path-derived prettifier below.
-        if (EntityNameResolver.Shared.Resolve(metadata) is { Length: > 0 } resolved)
+        var resolved = english ? EntityNameResolver.Shared.ResolveEnglish(metadata) : EntityNameResolver.Shared.Resolve(metadata);
+        if (resolved is { Length: > 0 })
             return resolved;
 
         var slash = metadata.LastIndexOf('/');
@@ -3292,6 +3308,7 @@ public sealed class RadarApp : IDisposable
             ^ (_settings.AtlasShowContentIcons ? 8L : 0L) ^ ((long)(_settings.AtlasGroups?.Count ?? 0) << 4);
         sig = sig * 1000003L ^ _atlas.GraphNodeCount;
         sig = sig * 1000003L ^ System.Threading.Volatile.Read(ref _atlasRulesVersion);
+        sig = sig * 1000003L ^ StringComparer.Ordinal.GetHashCode(GameLocale.Language);
         if (_builtAtlasOnce && _atlas.AllTagsResolved && sig == _lastAtlasSig)
             return;   // view + inputs unchanged → marks/route stay frozen (off-screen arrows don't jitter)
         _lastAtlasSig = sig; _builtAtlasOnce = _atlas.AllTagsResolved;
@@ -3373,7 +3390,7 @@ public sealed class RadarApp : IDisposable
                 : (groupColor != null && !string.IsNullOrEmpty(n.MapName) && groupColor.TryGetValue(n.MapName, out var gc) ? gc : null);
             // Route to NAV tiles that aren't already done — independent of the ring/arrow toggles.
             if (isNav && !n.Completed) { trackedGrids.Add(n.Grid); gridColor[n.Grid] = color; }
-            marks.Add(new AtlasMark(n.X, n.Y, isTracked, n.HasContent, n.Visited, n.Unlocked, n.Biome, n.IconType, label, color, isArrow, isNav, n.Element, contentIcons, n.Visible));
+            marks.Add(new AtlasMark(n.X, n.Y, isTracked, n.HasContent, n.Visited, n.Unlocked, n.Biome, n.IconType, AtlasLabelText(label, n.MapCode, n.MapName), color, isArrow, isNav, n.Element, contentIcons, n.Visible));
         }
 
         // ── Auto-routing (improvement 1): "you are here" + a route to each tracked tile ──────────────

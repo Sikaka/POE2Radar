@@ -33,6 +33,11 @@ public sealed class AtlasMapData
     private readonly Dictionary<string, MapMeta> _maps = new(StringComparer.OrdinalIgnoreCase);    // MapId → meta
     private readonly Dictionary<string, string> _contentDesc = new(StringComparer.OrdinalIgnoreCase); // content name → effect text
     private readonly Dictionary<string, string> _contentIcon = new(StringComparer.OrdinalIgnoreCase); // content name → icon basename
+    private readonly Dictionary<string, string> _contentToEn = new(StringComparer.OrdinalIgnoreCase); // any localized content name → canonical English
+    private readonly Dictionary<string, string> _contentTw = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _contentDescTw = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _mapTw = new(StringComparer.OrdinalIgnoreCase);       // MapId → zh-TW
+    private readonly Dictionary<string, string> _mapEnToTw = new(StringComparer.OrdinalIgnoreCase);   // English map name → zh-TW
 
     private static readonly string[] NoTags = Array.Empty<string>();
 
@@ -54,13 +59,74 @@ public sealed class AtlasMapData
         meta = default; return false;
     }
 
-    /// <summary>Effect description for a content display name (e.g. "Breach"), or null when unknown.</summary>
+    /// <summary>Effect description for a content display name (e.g. "Breach") in the active display language, or null when unknown.</summary>
     public string? ContentDesc(string? name)
-        => !string.IsNullOrEmpty(name) && _contentDesc.TryGetValue(name, out var d) ? d : null;
+    {
+        if (string.IsNullOrEmpty(name)) return null;
+        var en = CanonicalContent(name);
+        if (GameLocale.IsZhTw && _contentDescTw.TryGetValue(en, out var tw) && tw.Length > 0) return tw;
+        if (GameLocale.IsZhCn && GameLocale.ZhCnEndgameTags.TryGetValue(en, out var cn) && cn.Desc.Length > 0) return cn.Desc;
+        return _contentDesc.TryGetValue(en, out var d) ? d : null;
+    }
 
-    /// <summary>Icon asset basename (e.g. "AtlasIconContentBreach") for a content display name, or null.</summary>
+    /// <summary>Icon asset basename (e.g. "AtlasIconContentBreach") for a content display name (any language), or null.</summary>
     public string? ContentIcon(string? name)
-        => !string.IsNullOrEmpty(name) && _contentIcon.TryGetValue(name, out var i) ? i : null;
+        => !string.IsNullOrEmpty(name) && _contentIcon.TryGetValue(CanonicalContent(name), out var i) ? i : null;
+
+    /// <summary>Canonical English content name for a content string read from memory in any supported language.</summary>
+    public string CanonicalContent(string name)
+    {
+        if (string.IsNullOrEmpty(name)) return name;
+        var trimmed = name.Trim();
+        if (_contentToEn.TryGetValue(trimmed, out var en)) return en;
+        foreach (var (enKey, cn) in GameLocale.ZhCnEndgameTags)
+            if (string.Equals(cn.Name, trimmed, StringComparison.OrdinalIgnoreCase)) return enKey;
+        return trimmed;
+    }
+
+    /// <summary>Localized display label for a canonical-English Atlas content tag.</summary>
+    public string DisplayContent(string englishName)
+    {
+        if (string.IsNullOrEmpty(englishName) || GameLocale.IsEnglish) return englishName;
+        if (GameLocale.IsZhTw && _contentTw.TryGetValue(englishName, out var tw)) return tw;
+        if (GameLocale.IsZhCn && GameLocale.ZhCnEndgameTags.TryGetValue(englishName, out var cn)) return cn.Name;
+        return englishName;
+    }
+
+    /// <summary>Localized display name for an Atlas map (prefers <see cref="GameLocale.AreaName"/>).</summary>
+    public string DisplayMap(string? mapId, string englishName)
+    {
+        if (GameLocale.IsEnglish) return englishName;
+        if (GameLocale.AreaName(mapId) is { } area) return area;
+        if (GameLocale.IsZhTw)
+        {
+            if (!string.IsNullOrEmpty(mapId) && _mapTw.TryGetValue(mapId, out var tw)) return tw;
+            if (!string.IsNullOrEmpty(englishName) && _mapEnToTw.TryGetValue(englishName, out tw)) return tw;
+        }
+        if (GameLocale.IsZhCn && !string.IsNullOrEmpty(englishName))
+        {
+            foreach (var (code, meta) in _maps)
+                if (string.Equals(meta.Name, englishName, StringComparison.OrdinalIgnoreCase) && GameLocale.AreaName(code) is { } cnArea)
+                    return cnArea;
+        }
+        return englishName;
+    }
+
+    /// <summary>English → active display language map for all known Atlas maps and content tags (used by <c>/api/i18n</c>).</summary>
+    public IReadOnlyDictionary<string, string> LocalizedNames()
+    {
+        var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (GameLocale.IsEnglish) return d;
+        if (GameLocale.IsZhTw)
+            foreach (var (en, tw) in _mapEnToTw) d[en] = tw;
+        foreach (var (code, meta) in _maps)
+            if (meta.Name.Length > 0 && GameLocale.AreaName(code) is { } a) d[meta.Name] = a;
+        if (GameLocale.IsZhTw)
+            foreach (var (en, tw) in _contentTw) d[en] = tw;
+        else if (GameLocale.IsZhCn)
+            foreach (var (en, cn) in GameLocale.ZhCnEndgameTags) d[en] = cn.Name;
+        return d;
+    }
 
     private static AtlasMapData LoadEmbedded()
     {
@@ -85,15 +151,22 @@ public sealed class AtlasMapData
                                 if (t.ValueKind == JsonValueKind.String && t.GetString() is { Length: > 0 } ts) list.Add(ts);
                             if (list.Count > 0) tags = list;
                         }
+                        var enName = Str(v, "name");
                         data._maps[prop.Name] = new MapMeta(
-                            Name: Str(v, "name"),
+                            Name: enName,
                             Type: Str(v, "type"),
                             Group: Str(v, "group"),
                             Tags: tags);
+                        if (v.TryGetProperty("translates", out var tr) && Str(tr, "traditional chinese") is { Length: > 0 } twMap
+                            && enName.Length > 0 && twMap != enName)
+                        {
+                            data._mapTw[prop.Name] = twMap;
+                            data._mapEnToTw.TryAdd(enName, twMap);
+                        }
                     }
                 }
 
-            // ── atlas_content.json: id → { name, icon, desc } → keyed here by display NAME ───────────
+            // ── atlas_content.json: id → { name, icon, desc, translates } → keyed here by display NAME ─
             using (var s = OpenResource(asm, "atlas_content"))
                 if (s != null)
                 {
@@ -107,6 +180,22 @@ public sealed class AtlasMapData
                         var desc = Str(v, "desc");
                         if (icon.Length > 0) data._contentIcon[name] = icon;
                         if (desc.Length > 0) data._contentDesc[name] = desc;
+                        if (v.TryGetProperty("translates", out var tr) && tr.ValueKind == JsonValueKind.Object)
+                            foreach (var lang in tr.EnumerateObject())
+                            {
+                                if (lang.Value.ValueKind != JsonValueKind.Object) continue;
+                                var trName = Str(lang.Value, "name");
+                                var trDesc = Str(lang.Value, "desc");
+                                if (trName.Length > 0 && !trName.StartsWith("[DNT]", StringComparison.Ordinal))
+                                {
+                                    data._contentToEn.TryAdd(trName, name);
+                                    if (string.Equals(lang.Name, "traditional chinese", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        if (trName != name) data._contentTw[name] = trName;
+                                        if (trDesc.Length > 0) data._contentDescTw[name] = trDesc;
+                                    }
+                                }
+                            }
                     }
                 }
 

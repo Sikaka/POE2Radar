@@ -81,7 +81,12 @@ quality-of-life feature.
   searchable list of every entity/landmark you can click to navigate to, plus settings tabs (radar
   display + icon styling, monster HP bars, atlas tracking, loot-value pricing/league, monster-mod
   rules, auto-flask tuning). Served same-origin only; setting/navigation writes are loopback-gated.
-  Read endpoints: `GET /state`, `/entities`, `/landmarks`, `/api/icons`.
+  Read endpoints: `GET /state`, `/entities`, `/landmarks`, `/api/icons`, `/api/i18n`.
+- **Localization (`en` / `zh-CN` / `zh-TW`)** — English is the default display language; switch live
+  between **English**, **简体中文** (Simplified Chinese, PoE2DB `cn` terminology), and **繁體中文**
+  (Traditional Chinese) from the dashboard header or **Settings → Radar Display → Language** with no
+  restart required (persisted in `config/radar_settings.json`). Chinese client item names (`zh-TW`
+  and `zh-CN`) resolve to English market entries regardless of the selected display language.
 
 ## Download (no build required)
 

@@ -10,6 +10,10 @@ namespace POE2Radar.Overlay.Config;
 /// </summary>
 public sealed class RadarSettings
 {
+    // ── Display language for the dashboard, overlay HUD, tray menu, and game names ("en", "zh-CN", "zh-TW").
+    //    English remains the default; Chinese client strings are matched for pricing regardless of this setting. ──
+    public string Language { get; set; } = "en";
+
     // ── Feature flags (reserved for later phases; no behavior wired yet). ──
     public bool HideJunk { get; set; } = false;
     public bool ShowPath { get; set; } = false;
