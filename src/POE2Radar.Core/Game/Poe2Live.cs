@@ -1495,6 +1495,7 @@ public sealed partial class Poe2Live
     private static bool IsRewardWindowSignature(string text) =>
         text.Contains("Rituals Remaining", StringComparison.OrdinalIgnoreCase) ||
         text.Contains("tribute to the king", StringComparison.OrdinalIgnoreCase) ||
+        GameLocale.MatchesRitualWindow(text) ||
         IsWarRewardSignature(text);
 
     private static bool IsWarRewardSignature(string text) =>

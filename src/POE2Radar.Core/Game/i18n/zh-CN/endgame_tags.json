@@ -1,0 +1,266 @@
+{
+"Abyss":{
+"name":"深渊",
+"desc":"区域含有深渊"
+},
+"Affluent Armies":{
+"name":"富庶军团",
+"desc":"区域内找到的物品稀有度提高 50%"
+},
+"Ancient Trove":{
+"name":"远古宝库",
+"desc":"含有一个传奇保险箱"
+},
+"Arcane Hordes":{
+"name":"奥法部落",
+"desc":"所有怪物至少为魔法"
+},
+"Azmeri Bloodline":{
+"name":"阿兹莫里血脉",
+"desc":"含有额外1名盗贼流亡者和2个阿兹莫里魂灵\n盗贼流亡者在区域内有被附身怪物被击杀时会被附身"
+},
+"Azmeri Champion":{
+"name":"阿兹莫里冠军",
+"desc":"地图首领已附身"
+},
+"Azmeri Energisation":{
+"name":"阿兹莫里充能",
+"desc":"含有额外2个阿兹莫里魂灵\n阿兹莫里魂灵增加1000%最大强化值"
+},
+"Breach":{
+"name":"裂隙",
+"desc":"区域含有一个异界的裂隙"
+},
+"Breach Hive":{
+"name":"裂隙巢穴",
+"desc":"含有一座裂隙巢穴"
+},
+"Chaotic Cacophony":{
+"name":"混沌喧嚣",
+"desc":"含有额外每种内容类型"
+},
+"Corrupted Mirage":{
+"name":"腐化幻象",
+"desc":"区域有 2 个额外的随机引路石词缀"
+},
+"Corruption":{
+"name":"腐化",
+"desc":""
+},
+"Crystalised Twinning":{
+"name":"晶化双生",
+"desc":"含有额外3个精华怪物群\n精华怪物群含有一名额外稀有怪物"
+},
+"Delirium":{
+"name":"惊悸迷雾",
+"desc":"区域含有一面ContainsDelirium惊悸迷雾之镜"
+},
+"Desert Influence":{
+"name":"沙漠影响",
+"desc":"同时计算为沙漠区域"
+},
+"Echoes of Power":{
+"name":"力量回响",
+"desc":"5名稀有怪物会被复制"
+},
+"Energized Ley Lines":{
+"name":"充能地脉",
+"desc":"区域上使用的碑牌效果加倍"
+},
+"Essence Trove":{
+"name":"精华秘宝",
+"desc":"所有稀有怪物皆为精华怪物"
+},
+"Exceptional Find":{
+"name":"卓越发现",
+"desc":"增加1000%区域内找到的卓越物品\n怪物可以掉落任意卓越物品"
+},
+"Expedition":{
+"name":"先祖秘藏",
+"desc":"区域含有一个卡尔葛探险"
+},
+"Fleeing Exile":{
+"name":"逃亡流放者",
+"desc":""
+},
+"Forest Influence":{
+"name":"森林影响",
+"desc":"同时计算为森林区域"
+},
+"Fragment of Immortality":{
+"name":"不朽碎片",
+"desc":"区域中的玩家没有的复活次数限制\n怪物增加100%效用"
+},
+"Gigantic Uprising":{
+"name":"巨物崛起",
+"desc":"怪物极大化，减少50%怪物群大小，增加50%掉落物品数量提高"
+},
+"Glimmering Mutation":{
+"name":"闪耀变异",
+"desc":"找到的通货将替换为更高稀有度的种类"
+},
+"Grand Expedition":{
+"name":"大型先祖秘藏",
+"desc":"区域含有一个大型先祖秘藏"
+},
+"Grass Influence":{
+"name":"草地影响",
+"desc":"同时计算为草地区域"
+},
+"Great Beast":{
+"name":"巨兽",
+"desc":"击杀猛兽以获得希尔妲的好感"
+},
+"Headhunters":{
+"name":"猎首",
+"desc":"当玩家击杀一只稀有怪物时，将获得其 1 个词缀，持续 20 秒"
+},
+"Hunting Grounds":{
+"name":"猎场",
+"desc":"含有额外2名盗贼流亡者和5只稀有野兽"
+},
+"Immured Fury":{
+"name":"禁锢之怒",
+"desc":"多里亚尼在此区域发现了禁锢之怒"
+},
+"Indomitable Essence":{
+"name":"不屈精华",
+"desc":"含有额外3个精华怪物群\n精华会于死亡时转移至一名随机传奇怪物"
+},
+"Irradiated":{
+"name":"能量辐照",
+"desc":"区域怪物等级 +1"
+},
+"Large Congregation":{
+"name":"邪教集会",
+"desc":"含有额外2座神龛\n神龛含有额外2群膜拜者"
+},
+"Map Area Modified":{
+"name":"地图区域已修改",
+"desc":"世界区域已被影响且无法被再次影响"
+},
+"Mirage of Riches":{
+"name":"财富幻象",
+"desc":"怪物掉落的装备会被其他物品替换"
+},
+"Monstrous Treasure":{
+"name":"怪物宝藏",
+"desc":"地图首领掉落一件传奇物品"
+},
+"Mountain Influence":{
+"name":"山地影响",
+"desc":"同时计算为山地区域"
+},
+"Nature Shrines":{
+"name":"自然神龛",
+"desc":"Contains 2 additional Shrines\nShrines release an Azmeri Spirit when activated"
+},
+"Notable Location":{
+"name":"关键地点",
+"desc":"区域含有任务目标"
+},
+"Overrun by the Abyssal":{
+"name":"被深渊侵占",
+"desc":"区域含有许多额外深渊"
+},
+"Persistent Devotion":{
+"name":"长久奉献",
+"desc":"进入地图首领竞技场时，将重新套用神龛增益效果"
+},
+"Power Struggle":{
+"name":"权力斗争",
+"desc":"区域内含有3名地图首领"
+},
+"Power of Faith":{
+"name":"信仰之力",
+"desc":"区域含有 3 座额外神龛"
+},
+"Powerful Map Boss":{
+"name":"强力地图首领",
+"desc":"区域含有一个强大地图首领"
+},
+"Prosperous Populous":{
+"name":"繁荣民众",
+"desc":"增加100%区域中找到的物品稀有度"
+},
+"Rites of the Rogues":{
+"name":"流放者仪式",
+"desc":"含有额外2座神龛\n神龛会被一名盗贼流亡者膜拜"
+},
+"Ritual":{
+"name":"驱灵祭坛",
+"desc":"区域含有祭坛神坛"
+},
+"Sacred Spirit":{
+"name":"圣洁鬼灵",
+"desc":"阿兹莫里魂灵已晋升为圣洁魂灵"
+},
+"Scattered Stones":{
+"name":"散落巨石",
+"desc":"含有额外3座召唤法阵"
+},
+"Sekhema's Student":{
+"name":"丝克玛学徒",
+"desc":"地图首领掉落一枚巨灵之币"
+},
+"Simulacrum":{
+"name":"梦魇拟像",
+"desc":"含有一个具现化的惊悸迷雾"
+},
+"Spirit Guide":{
+"name":"万灵指引",
+"desc":"含有一个会于被附身的怪物被击杀时释放的阿兹莫里魂灵"
+},
+"Spirit Migration":{
+"name":"游荡鬼灵",
+"desc":"阿兹莫里魂灵会于完成后移动至相邻地图，并最终晋升为圣洁魂灵"
+},
+"Stolen Power":{
+"name":"力量窃取",
+"desc":"含有额外1座召唤法阵\n召唤法阵首领会依击杀敌人的强度，提高难度及奖励"
+},
+"Surprising Alliances":{
+"name":"意外联盟",
+"desc":"含有额外2名盗贼流亡者\n盗贼流亡者成对出现"
+},
+"Swamp Influence":{
+"name":"沼泽影响",
+"desc":"同时计算为沼泽区域"
+},
+"Swarming Spirits":{
+"name":"蜂拥万灵",
+"desc":"区域含有5个阿兹莫里魂灵"
+},
+"Tight Pockets":{
+"name":"囊中羞涩",
+"desc":"怪物掉落的金币会被其他物品替换"
+},
+"Trialmaster's Trainee":{
+"name":"试炼大师学徒",
+"desc":"地图首领掉落一张最后通牒雕刻"
+},
+"Twice-Locked Boxes":{
+"name":"重锁宝箱",
+"desc":"含有额外3个保险箱\n保险箱可以被开启两次"
+},
+"Twinned Terrors":{
+"name":"恐惧双生",
+"desc":"含有额外1座召唤法阵\n召唤法阵总是召唤一名额外首领"
+},
+"Vaal Beacons":{
+"name":"瓦尔灯塔",
+"desc":"区域含有瓦尔烽塔"
+},
+"Water Influence":{
+"name":"水域影响",
+"desc":"同时计算为水域区域"
+},
+"Wisdom's Teachings":{
+"name":"智者教诲",
+"desc":"怪物增加100%经验"
+},
+"Zealous Reverence":{
+"name":"狂热崇敬",
+"desc":"含有额外2座神龛\n区域内不会出现元素神龛\n玩家被神龛增加1000%持续时间"
+}
+}

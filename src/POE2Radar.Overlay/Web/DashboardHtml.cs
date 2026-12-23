@@ -360,6 +360,11 @@ internal static class DashboardHtml
       <h1>POE2RADAR</h1>
     </div>
     <div class="hgap"></div>
+    <select class="numin selin" id="hdrLang" data-noi18n-text title="Language" style="width:auto;padding:4px 8px;margin-right:8px">
+      <option value="en">English</option>
+      <option value="zh-CN">简体中文</option>
+      <option value="zh-TW">繁體中文</option>
+    </select>
     <div class="area-chip" id="areaChip">— <b>·</b></div>
     <div class="conn" id="conn"><span class="dot"></span><span id="connTxt">offline</span></div>
   </header>
@@ -417,7 +422,7 @@ internal static class DashboardHtml
         <div class="panel-grid">
           <div class="card" style="grid-column:1/-1">
             <h3>Display Rules <span class="tag">&middot; one ordered ruleset &mdash; first match wins</span></h3>
-            <div class="row"><div class="rl hint-row">The single source of truth for how every entity draws. Each entity is matched <b>top&ndash;to&ndash;bottom</b>; the <b>first enabled rule that matches</b> decides everything &mdash; its icon &amp; color, whether it&rsquo;s hidden, whether it shows an HP bar, and whether it&rsquo;s auto-pathed. Reorder with &#9650;/&#9660; to change precedence. A rule matches on any mix of <i>type, metadata terms, monster mods (auras/buffs), rarity, reaction, life, chest/POI/encounter state</i>; a blank condition means &ldquo;any&rdquo;. No more conflicting filters &mdash; if two rules could match, the higher one wins.</div></div>
+            <div class="row"><div class="rl hint-row" data-i18n="drIntro">The single source of truth for how every entity draws. Each entity is matched <b>top&ndash;to&ndash;bottom</b>; the <b>first enabled rule that matches</b> decides everything &mdash; its icon &amp; color, whether it&rsquo;s hidden, whether it shows an HP bar, and whether it&rsquo;s auto-pathed. Reorder with &#9650;/&#9660; to change precedence. A rule matches on any mix of <i>type, metadata terms, monster mods (auras/buffs), rarity, reaction, life, chest/POI/encounter state</i>; a blank condition means &ldquo;any&rdquo;. No more conflicting filters &mdash; if two rules could match, the higher one wins.</div></div>
             <div id="drList"></div>
             <div class="controls" style="margin:8px 0 0">
               <button class="addbtn" id="drPick" style="width:auto;margin:0;padding:9px 16px">+ Add from game data…</button>
@@ -426,7 +431,7 @@ internal static class DashboardHtml
           </div>
           <div class="card" style="grid-column:1/-1">
             <h3>Hidden <span class="tag">&middot; cull entirely from radar, list &amp; nav</span></h3>
-            <div class="row"><div class="rl hint-row">A stronger cut than a Hide rule: entities whose metadata contains a pattern (or matches a <code>*</code>/<code>?</code> glob) are removed <i>everywhere</i> &mdash; overlay, entity list, and navigation &mdash; before the display rules even run.</div></div>
+            <div class="row"><div class="rl hint-row" data-i18n="hiddenIntro">A stronger cut than a Hide rule: entities whose metadata contains a pattern (or matches a <code>*</code>/<code>?</code> glob) are removed <i>everywhere</i> &mdash; overlay, entity list, and navigation &mdash; before the display rules even run.</div></div>
             <div id="hideList" class="controls" style="margin:8px 0 14px"></div>
             <div class="controls" style="margin:0">
               <input type="search" id="hidePattern" placeholder="pattern or glob to hide (e.g. AbyssCrack, *Daemon*)">
@@ -441,7 +446,7 @@ internal static class DashboardHtml
         <div class="panel-grid">
           <div class="card" style="grid-column:1/-1">
             <h3>Landmarks <span class="tag">&middot; curated map labels &mdash; view, fix, share</span></h3>
-            <div class="row"><div class="rl hint-row">The built-in &ldquo;known&rdquo; map features (boss arenas, exits, loot, waypoints&hellip;), labelled per area. Rename a wrong label, add your own, or hide a bad entry. <b>Export</b> a corrected list to share or submit for baking into a release; <b>Import</b> to load one. (For how a tile <i>draws</i> — icon/color/hide — use a Tile rule on the Rules tab; this is just the labels.)</div></div>
+            <div class="row"><div class="rl hint-row" data-i18n="lmIntro">The built-in &ldquo;known&rdquo; map features (boss arenas, exits, loot, waypoints&hellip;), labelled per area. Rename a wrong label, add your own, or hide a bad entry. <b>Export</b> a corrected list to share or submit for baking into a release; <b>Import</b> to load one. (For how a tile <i>draws</i> — icon/color/hide — use a Tile rule on the Rules tab; this is just the labels.)</div></div>
             <div class="controls" style="margin:6px 0 12px">
               <input type="search" id="lmSearch" placeholder="filter by area / tile / label…">
               <button class="chip on" id="lmAreaOnly">This area only</button>
@@ -474,7 +479,7 @@ internal static class DashboardHtml
             </h3>
 
             <!-- help popover (collapsed by default) -->
-            <div id="atlasHelpBox" hidden class="hint-row" style="margin:0 0 10px;padding:9px 11px;border:1px solid var(--line);border-radius:6px;line-height:1.6">
+            <div id="atlasHelpBox" hidden class="hint-row" data-i18n="atlasHelp" style="margin:0 0 10px;padding:9px 11px;border:1px solid var(--line);border-radius:6px;line-height:1.6">
               Open the Atlas in-game, then <b>Refresh</b>. Each row is a map type or rolled content read from memory.
               Per row toggle <b>&#9745; Highlight</b> (ring it in-game), <b style="color:#3ddc97">&#8674; Nav</b> (draw a route to it),
               <b style="color:#e0b341">&#10148; Arrow</b> (edge pointer when off-screen) &mdash; independent. Click any column header to sort.
@@ -634,6 +639,12 @@ internal static class DashboardHtml
         <div class="panel-grid">
           <div class="card">
             <h3>Radar Display</h3>
+            <div class="row"><div class="rl">Language<small>dashboard, overlay &amp; game names (applies live)</small></div>
+              <select class="numin selin" id="langSel" data-set="language" data-noi18n-text>
+                <option value="en">English</option>
+                <option value="zh-CN">简体中文</option>
+                <option value="zh-TW">繁體中文</option>
+              </select></div>
             <div class="row"><div class="rl">Show terrain<small>walkable-terrain bitmap</small></div>
               <label class="sw"><input type="checkbox" data-set="showTerrain"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Distant entities<small>Read the sleeping entity map for far monsters, chests and Abyss markers (experimental)</small></div>
@@ -685,7 +696,7 @@ internal static class DashboardHtml
           </div>
           <div class="card">
             <h3>Monster HP Bars <span class="tag">&middot; by rarity</span></h3>
-            <div class="row"><div class="rl hint-row">Toggle the bar on/off per rarity with the <b>On</b> checkbox &mdash; uncheck all to disable HP bars entirely, or leave only the rarities you want. The rest sets the bar <i>geometry</i> per rarity.</div></div>
+            <div class="row"><div class="rl hint-row" data-i18n="hpIntro">Toggle the bar on/off per rarity with the <b>On</b> checkbox &mdash; uncheck all to disable HP bars entirely, or leave only the rarities you want. The rest sets the bar <i>geometry</i> per rarity.</div></div>
             <div class="hpgrid">
               <span class="hph">On</span><span class="hph">Rarity</span><span class="hph">Width</span><span class="hph">Border</span><span class="hph">Thick</span>
               <input type="checkbox" data-set="hpBarNormal">
@@ -771,7 +782,7 @@ internal static class DashboardHtml
           <!-- Shared pricing config: applies to BOTH the ground overlay and the hover chip. -->
           <div class="card" style="grid-column:1/-1">
             <h3>General Pricing <span class="tag">&middot; poe.ninja</span></h3>
-            <div class="row"><div class="rl hint-row">These apply to <b>everything priced</b> below &mdash; ground loot, hover, monolith &amp; ritual rewards. Prices come from poe.ninja for the detected league.</div></div>
+            <div class="row"><div class="rl hint-row" data-i18n="pricingIntro">These apply to <b>everything priced</b> below &mdash; ground loot, hover, monolith &amp; ritual rewards. Prices come from poe.ninja for the detected league.</div></div>
             <div class="row"><div class="rl">Price league<small>leave blank to auto-detect your league (HC/SC/Standard) from the game</small></div>
               <input class="numin" type="text" id="giLeague" data-gi="league" placeholder="auto-detect" style="width:200px"></div>
             <div class="row"><div class="rl">Low-listing warning<small>flag a price backed by fewer than N live listings with a &ldquo;?&rdquo; (possible mislisting). 0 = never flag</small></div>
@@ -2064,10 +2075,107 @@ function wireExpedition(){
   $$('[data-exps]').forEach(el=>el.addEventListener('change',()=>{ if(!expSettings)return; expSettings[el.dataset.exps]=el.value; saveExpedition(); }));
 }
 
+/* ── i18n: live client-side localization (en / zh-CN / zh-TW) backed by /api/i18n ── */
+let I18N={lang:'en',text:{},html:{},game:{},patterns:[]};
+let i18nObs=null, i18nApplying=false;
+const origText=new WeakMap(), origHtml=new WeakMap();
+const _ws=s=>s.replace(/\s+/g,' ').trim();
+function T(s){
+  if(I18N.lang==='en'||s==null) return s;
+  const str=String(s), k=_ws(str); if(!k) return str;
+  let v=I18N.text[k]; if(v==null) v=I18N.game[k];
+  if(v==null) for(const [rx,rep] of I18N.patterns){ if(rx.test(k)){ v=k.replace(rx,rep); break; } }
+  if(v==null) return str;
+  const lead=str.match(/^\s*/)[0], trail=str.match(/\s*$/)[0];
+  return lead+v+trail;
+}
+function i18nNode(n){
+  if(n.nodeType===3){
+    const p=n.parentNode;
+    if(!p||/^(SCRIPT|STYLE|TEXTAREA)$/.test(p.nodeName)||(p.closest&&p.closest('[data-noi18n-text]'))) return;
+    if(!origText.has(n)) origText.set(n, n.nodeValue);
+    const src=origText.get(n);
+    const v=I18N.lang==='en'?src:T(src);
+    if(v!==n.nodeValue){
+      i18nApplying=true; n.nodeValue=v; origText.set(n, src); i18nApplying=false;
+    }
+    return;
+  }
+  if(n.nodeType!==1||/^(SCRIPT|STYLE|TEXTAREA)$/.test(n.nodeName)) return;
+  if(n.dataset&&n.dataset.i18n){
+    if(!origHtml.has(n)) origHtml.set(n, n.innerHTML);
+    const target=I18N.lang==='en'?origHtml.get(n):(I18N.html[n.dataset.i18n]??origHtml.get(n));
+    if(n.innerHTML!==target){ i18nApplying=true; n.innerHTML=target; i18nApplying=false; }
+    return;
+  }
+  for(const a of ['title','placeholder']){
+    const cur=n.getAttribute(a); if(cur==null) continue;
+    const ok='data-orig-'+a;
+    if(!n.hasAttribute(ok)) n.setAttribute(ok, cur);
+    const src=n.getAttribute(ok);
+    const v=I18N.lang==='en'?src:T(src);
+    if(v!==cur){ i18nApplying=true; n.setAttribute(a, v); i18nApplying=false; }
+  }
+  for(const c of n.childNodes) i18nNode(c);
+}
+function syncLangSelects(lang){
+  if($('#hdrLang')) $('#hdrLang').value=lang;
+  if($('#langSel')) $('#langSel').value=lang;
+  document.documentElement.lang=lang;
+  document.title=lang==='en'?'POE2Radar — Console':T('POE2Radar — Console');
+}
+async function loadI18n(){
+  try{
+    const r=await getJSON('/api/i18n');
+    const lang=(r&&r.lang)||'en';
+    const text={};
+    for(const [k,v] of Object.entries((r&&r.ui&&r.ui.text)||{})) text[_ws(k)]=v;
+    I18N={
+      lang,
+      text,
+      html:(r&&r.ui&&r.ui.html)||{},
+      game:(r&&r.game)||{},
+      patterns:((r&&r.ui&&r.ui.patterns)||[]).map(([p,x])=>[new RegExp(p),x])
+    };
+    syncLangSelects(lang);
+    i18nNode(document.body);
+    if(!i18nObs){
+      i18nObs=new MutationObserver(ms=>{
+        if(i18nApplying) return;
+        for(const m of ms){
+          if(m.type==='characterData'){ origText.set(m.target, m.target.nodeValue); i18nNode(m.target); }
+          else if(m.type==='attributes'){
+            const a=m.attributeName;
+            if(a==='title'||a==='placeholder'){
+              const cur=m.target.getAttribute(a);
+              if(cur!=null) m.target.setAttribute('data-orig-'+a, cur);
+              i18nNode(m.target);
+            }
+          }
+          else m.addedNodes.forEach(i18nNode);
+        }
+      });
+      i18nObs.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['title','placeholder']});
+    }
+  }catch(e){}
+}
+async function switchLanguage(lang){
+  await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({language:lang})});
+  await loadI18n();
+  tick();
+  if(activeTab==='landmarks') loadLandmarks();
+  if(activeTab==='atlas') loadAtlas();
+  if(activeTab==='filters') loadFilters();
+}
+
 wireSettings(); wireHpBars(); wireTerrain(); wireGround(); wireHover(); wireStashValue(); wireMono(); wireExchange(); wireExpedition();
-loadIcons().then(()=>{ loadSettings(); loadFilters(); }); // Rules is the default tab
-tick(); setInterval(tick, 1000);
-checkVersion();
+if($('#hdrLang')) $('#hdrLang').onchange=e=>switchLanguage(e.target.value);
+if($('#langSel')) $('#langSel').onchange=e=>switchLanguage(e.target.value);
+loadI18n().then(()=>{
+  loadIcons().then(()=>{ loadSettings(); loadFilters(); }); // Rules is the default tab
+  tick(); setInterval(tick, 1000);
+  checkVersion();
+});
 </script>
 </body>
 </html>

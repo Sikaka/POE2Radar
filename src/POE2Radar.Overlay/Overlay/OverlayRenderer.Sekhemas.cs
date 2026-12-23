@@ -1,4 +1,5 @@
 using POE2Radar.Core.Game;
+using POE2Radar.Overlay.Localization;
 using Vortice;
 using Vortice.Direct2D1;
 using Vortice.DirectWrite;
@@ -16,6 +17,7 @@ public sealed partial class OverlayRenderer
     private static readonly Color4 TrialDark = new(0.08f, 0.075f, 0.065f, 0.95f);
     private IDWriteTextFormat? _trialHeading, _trialBody, _trialLabel, _trialCaption;
     private float _trialTextScale;
+    private string _trialTextLang = "";
 
     private void DrawSekhemas(ID2D1RenderTarget rt, RenderContext ctx)
     {
@@ -115,7 +117,8 @@ public sealed partial class OverlayRenderer
     private void DrawTrialRoomLabel(ID2D1RenderTarget rt, NumVec2 center, float radius, string name,
         bool recommended, bool selectable, bool afflicted, float scale)
     {
-        var width = Math.Max(54f, name.Length * 7.1f + 12f) * scale;
+        name = UiText.T(name);
+        var width = Math.Max(54f, name.Sum(c => c >= 0x2E80 ? 13f : 7.1f) + 12f) * scale;
         var height = 18f * scale;
         var x = center.X - width * 0.5f;
         var y = center.Y + radius * 0.66f;
@@ -165,7 +168,7 @@ public sealed partial class OverlayRenderer
         TrialText(rt, "Reward", _trialCaption!, rewardX, headingY, contentWidth * 0.33f, 15f * scale, TrialMuted);
         TrialText(rt, next.Reward.Length > 0 ? next.Reward : "Unrevealed", _trialBody!, rewardX, valueY + 2 * scale, contentWidth * 0.33f - 6 * scale, 23f * scale, TrialGold);
         TrialText(rt, "Affliction", _trialCaption!, afflictionX, headingY, contentWidth * 0.36f, 15f * scale, TrialMuted);
-        TrialText(rt, next.Affliction.Length > 0 ? next.Affliction : next.Type.Length > 0 ? "None shown" : "Unrevealed",
+        TrialText(rt, next.Affliction.Length > 0 ? GameLocale.Landmark(next.Affliction) : next.Type.Length > 0 ? "None shown" : "Unrevealed",
             _trialBody!, afflictionX, valueY + 2 * scale, contentWidth * 0.36f, 23f * scale, next.Affliction.Length > 0 ? TrialGold : ColText);
 
         var footerY = y + 51f * scale;
@@ -186,19 +189,21 @@ public sealed partial class OverlayRenderer
     {
         if (width <= 0 || height <= 0) return;
         _bStyle!.Color = color;
-        rt.DrawText(text, format, new Rect(x, y, width, height), _bStyle, DrawTextOptions.Clip);
+        rt.DrawText(UiText.T(text), format, new Rect(x, y, width, height), _bStyle, DrawTextOptions.Clip);
     }
 
     private void EnsureTrialText(float scale)
     {
-        if (_trialHeading != null && MathF.Abs(scale - _trialTextScale) < 0.04f) return;
+        if (_trialHeading != null && MathF.Abs(scale - _trialTextScale) < 0.04f && _trialTextLang == GameLocale.Language) return;
         DisposeTrialText();
         var factory = _window.DWriteFactory;
         _trialTextScale = scale;
-        _trialHeading = factory.CreateTextFormat("Segoe UI", null, FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, 23f * scale, "en-us");
-        _trialBody = factory.CreateTextFormat("Segoe UI", null, FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, 17f * scale, "en-us");
-        _trialCaption = factory.CreateTextFormat("Segoe UI", null, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 12f * scale, "en-us");
-        _trialLabel = factory.CreateTextFormat("Segoe UI", null, FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, 12.5f * scale, "en-us");
+        _trialTextLang = GameLocale.Language;
+        var loc = GameLocale.DWriteLocale;
+        _trialHeading = factory.CreateTextFormat("Segoe UI", null, FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, 23f * scale, loc);
+        _trialBody = factory.CreateTextFormat("Segoe UI", null, FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, 17f * scale, loc);
+        _trialCaption = factory.CreateTextFormat("Segoe UI", null, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 12f * scale, loc);
+        _trialLabel = factory.CreateTextFormat("Segoe UI", null, FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, 12.5f * scale, loc);
         _trialLabel.TextAlignment = TextAlignment.Center;
         _trialLabel.ParagraphAlignment = ParagraphAlignment.Center;
     }

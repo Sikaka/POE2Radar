@@ -632,8 +632,10 @@ public sealed class Poe2Atlas
             if (contentRow != 0)
             {
                 var np = Ptr(contentRow + 0x30);
-                var nm = np != 0 ? _reader.ReadStringUtf16(np, 64) : "";
-                if (LooksLikeName(nm)) tags.Add(nm.Trim());
+                var nm = np != 0 ? _reader.ReadStringUtf16(np, 64).Trim() : "";
+                if (LooksLikeName(nm)) tags.Add(nm);
+                else if (nm.Length is >= 2 and <= 48 && AtlasMapData.Shared.CanonicalContent(nm) is var canon && canon != nm)
+                    tags.Add(canon);
             }
 
             // League mechanics: row+0x50 → stats sub-struct; harvest "map_atlas_node_has_<mechanic>" stat ids.

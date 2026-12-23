@@ -92,9 +92,14 @@ public sealed class ZoneGuide
     private static string Str(JsonElement e, string prop)
         => e.TryGetProperty(prop, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
 
-    /// <summary>Zone metadata for an area code, or null if unknown.</summary>
+    /// <summary>Zone metadata for an area code (with <see cref="ZoneArea.Name"/> in the active display language), or null if unknown.</summary>
     public ZoneArea? Area(string areaCode)
-        => !string.IsNullOrEmpty(areaCode) && _areas.TryGetValue(areaCode, out var a) ? a : null;
+    {
+        if (string.IsNullOrEmpty(areaCode)) return null;
+        var loc = GameLocale.AreaName(areaCode);
+        if (_areas.TryGetValue(areaCode, out var a)) return loc is null ? a : a with { Name = loc };
+        return loc is null ? null : new ZoneArea(loc, 0, 0, false, false);
+    }
 
     /// <summary>Known progression-zone name, used to classify destination markers as exits.</summary>
     public bool IsKnownAreaName(string? name) => !string.IsNullOrWhiteSpace(name) && _areaNames.Contains(name.Trim());
@@ -103,9 +108,9 @@ public sealed class ZoneGuide
     public string FriendlyName(string areaCode)
         => Area(areaCode) is { Name.Length: > 0 } a ? a.Name : areaCode;
 
-    /// <summary>"Act N" string for an area, or "" when the act is unknown.</summary>
+    /// <summary>"Act N" string for an area in the active display language, or "" when the act is unknown.</summary>
     public string ActLabel(string areaCode)
-        => Area(areaCode) is { Act: > 0 } a ? $"Act {a.Act}" : "";
+        => Area(areaCode) is { Act: > 0 } a ? GameLocale.ActLabel(a.Act) : "";
 
     /// <summary>
     /// Leveling notes for an area: the zone-specific note if present, else the act-level note.
@@ -114,11 +119,12 @@ public sealed class ZoneGuide
     public (string Title, string Notes)? Notes(string areaCode)
     {
         if (Area(areaCode) is not { } a) return null;
-        var actLabel = a.Act > 0 ? $"Act {a.Act}" : "";
+        var actKey = a.Act > 0 ? $"Act {a.Act}" : "";
+        var actLabel = GameLocale.ActLabel(a.Act);
         var title = actLabel.Length > 0 ? $"{actLabel} — {a.Name}" : a.Name;
 
         var notes = _zoneNotes.GetValueOrDefault(areaCode, "");
-        if (notes.Length == 0 && actLabel.Length > 0) notes = _actNotes.GetValueOrDefault(actLabel, "");
+        if (notes.Length == 0 && actKey.Length > 0) notes = _actNotes.GetValueOrDefault(actKey, "");
         return (title, notes);
     }
 }
