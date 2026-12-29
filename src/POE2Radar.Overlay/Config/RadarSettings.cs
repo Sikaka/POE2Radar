@@ -190,6 +190,12 @@ public sealed class RadarSettings
     // F8 saves the user's choice across launches. Normal launches use this default when no choice is saved.
     public bool AutoFlaskEnabled { get; set; } = true;
 
+    // In-game path targeting (the F6/F7 route lines drawn in the world). While OFF, no route lines are
+    // ever drawn and auto-nav never selects targets — not on new instance loads, not after a restart.
+    // F7 clears the selection AND sets this OFF (persisted, like AutoFlaskEnabled); F6, a legend-row
+    // click or a dashboard target toggle sets it back ON. Default OFF: the feature is opt-in.
+    public bool NavPathsEnabled { get; set; } = false;
+
     // ── Auto-flask thresholds + per-flask cooldowns (milliseconds). ──
     // What the (single) life-flask key triggers on: "Health" watches HP% only (default — unchanged
     // behavior), "EnergyShield" watches ES% only (for CI / ES-stacking builds), "Either" fires when

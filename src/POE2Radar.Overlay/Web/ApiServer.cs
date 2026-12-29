@@ -624,6 +624,11 @@ public sealed class ApiServer : IDisposable
                 case "showCommunityLandmarks" when TryBool(p.Value, out var b): _settings.ShowCommunityLandmarks = b; applied.Add(p.Name); break;
                 case "autoRouteCommunityLandmarks" when TryBool(p.Value, out var b): _settings.AutoRouteCommunityLandmarks = b; applied.Add(p.Name); break;
                 case "allowPartialRoutes" when TryBool(p.Value, out var b): _settings.AllowPartialRoutes = b; applied.Add(p.Name); break;
+                case "navPathsEnabled" when TryBool(p.Value, out var b):
+                    // Master switch for in-game path targeting. Turning it OFF here also clears the
+                    // live selection so no route lines survive the toggle.
+                    if (!b && _settings.NavPathsEnabled) _navClear();
+                    _settings.NavPathsEnabled = b; applied.Add(p.Name); break;
                 case "cleanObjectiveMarkers" when TryBool(p.Value, out var b): _settings.CleanObjectiveMarkers = b; applied.Add(p.Name); break;
                 case "autoRadar" when p.Value.ValueKind == JsonValueKind.Object:
                     var filters = p.Value;
