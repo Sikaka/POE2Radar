@@ -152,4 +152,8 @@ public sealed class CampaignNavigationState
         _categoryAutomatic.Clear();
         Suspended = true;
     }
+
+    /// <summary>Re-arm auto-selection after a <see cref="ClearAutomatic"/> (F7) — used when in-game
+    /// path targeting is turned back ON, so Auto-Radar resumes exactly as before the disable.</summary>
+    public void Resume() => Suspended = false;
 }

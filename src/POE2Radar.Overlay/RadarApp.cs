@@ -292,6 +292,7 @@ public sealed class RadarApp : IDisposable
     private readonly List<string> _selectedIds = new();                  // selected target ids (order drives the color slot)
     private List<SelectedPath> _selectedPaths = new();                   // one route per selected target (from trackers)
     private bool _selectionCapWarned;                                    // log the "cap reached" notice once
+    private bool _navPathsEnabledLastTick = true;                        // for the off→on Resume() transition (world thread)
     private nint _navTargetsArea = -1;                                   // AreaInstance the auto-nav was applied for
     // Per-instance nav memory: the nav selection for each AreaInstance hash, so returning to a zone
     // (e.g. after a town trip, which re-resolves a fresh AreaInstance) RESTORES what was selected
@@ -664,8 +665,9 @@ public sealed class RadarApp : IDisposable
                              () => _itemPanels.CurrentValues);
         try { _api.Start(); Console.WriteLine($"API on http://localhost:{_settings.ApiPort} (dashboard at /)"); }
         catch (Exception ex) { Console.Error.WriteLine($"API server disabled: {ex.Message}"); }
-        Console.WriteLine("Hotkeys: F6=add nearest path target  F7=clear path targets  "
-                          + "F8=auto-flask  F9=quit  F12=open dashboard");
+        Console.WriteLine($"Hotkeys: F6=enable path targeting + add nearest  F7=clear + disable path targeting  "
+                          + $"(path targeting is currently {(_settings.NavPathsEnabled ? "ON" : "OFF")})");
+        Console.WriteLine("         F8=auto-flask  F9=quit  F12=open dashboard");
         Console.WriteLine("         F10 (Atlas open) = inspect hovered tile (dumps map name + code + content"
                           + " to console for web-UI filters) and set route START->END (3rd press resets)");
         // Best-effort version check against GitHub (non-blocking; never fails startup).
@@ -1277,7 +1279,10 @@ public sealed class RadarApp : IDisposable
         var suppressNavPaths = worldFresh && _settings.Expedition.Enabled && _settings.Expedition.HideNavPathsInExpedition
             && (snap.AreaCode.StartsWith("ExpeditionLogBook_", StringComparison.OrdinalIgnoreCase)
                 || expOverlay is { PlannedSteps.Count: > 0 });
-        var selectedPaths = worldFresh && !suppressNavPaths ? snap.SelectedPaths : Array.Empty<SelectedPath>();
+        // Belt-and-braces: while path targeting is disabled the snapshot can't contain routes anyway
+        // (MaintainRoutes early-outs), but gate the publish too so no line can ever reach the renderer.
+        var selectedPaths = worldFresh && !suppressNavPaths && _settings.NavPathsEnabled
+            ? snap.SelectedPaths : Array.Empty<SelectedPath>();
         var legend = worldFresh ? snap.Legend : (IReadOnlyList<LegendEntry>)Array.Empty<LegendEntry>();
         var hpTargets = worldFresh ? (IReadOnlyList<HpBarTarget>)_hpFrame : Array.Empty<HpBarTarget>();
         var itemLabels = worldFresh ? (IReadOnlyList<ItemLabel>)_itemFrame : Array.Empty<ItemLabel>();
@@ -2318,18 +2323,21 @@ public sealed class RadarApp : IDisposable
             _ = StartExpeditionSearch();
         _expHotkeyDown = pressed ? expKey : 0;
 
-        // F6 adds the nearest not-yet-selected landmark to the path selection; F7 clears it.
+        // F6 adds the nearest not-yet-selected landmark to the path selection (turning path
+        // targeting back ON if F7 had disabled it); F7 clears the selection AND disables path
+        // targeting persistently — it stays off through new instance loads and restarts.
         // Both debounced.
         if (DateTime.UtcNow >= _nextPathKeyAt)
         {
             if (Down(AddNearestVk))
             {
+                EnsureNavPathsEnabled();
                 AddNearestPathTarget();
                 _nextPathKeyAt = DateTime.UtcNow.AddMilliseconds(300);
             }
             else if (Down(ClearPathsVk))
             {
-                ClearPathTargets();
+                DisableNavPaths();
                 _nextPathKeyAt = DateTime.UtcNow.AddMilliseconds(300);
             }
         }
@@ -2551,7 +2559,8 @@ public sealed class RadarApp : IDisposable
             _navTargets = _campaignNav.CleanTargets(candidates, completed, clean,
                 deduplicateBosses: ZoneGuide.Shared.Area(areaCode) is { Act: > 0 } || areaCode is ['G', >= '1' and <= '6', '_', ..]);
             _campaignNav.Reconcile(_selectedIds, _navTargets, completedIds, clean);
-            if (firstVisit && !settings.Enabled)
+            // Path targeting disabled → never auto-select anything (first-visit seeds or Auto-Radar).
+            if (firstVisit && !settings.Enabled && _settings.NavPathsEnabled)
             {
                 foreach (var target in _navTargets)
                 {
@@ -2563,7 +2572,15 @@ public sealed class RadarApp : IDisposable
                     }
                 }
             }
-            _campaignNav.Sync(_selectedIds, _navTargets, settings, player, MaxSelectedTargets, IsSupplyTarget);
+            // Re-arm auto-selection when path targeting was just turned back ON (F6 / legend-row /
+            // dashboard): F7's ClearAutomatic suspended it, so resume on the off→on transition.
+            if (_settings.NavPathsEnabled && !_navPathsEnabledLastTick) _campaignNav.Resume();
+            _navPathsEnabledLastTick = _settings.NavPathsEnabled;
+            // While path targeting is disabled, skip Sync entirely: nothing automatic was ever
+            // selected (all the paths that call MarkAutomatic are gated), so there is nothing for
+            // Sync to prune or add.
+            if (_settings.NavPathsEnabled)
+                _campaignNav.Sync(_selectedIds, _navTargets, settings, player, MaxSelectedTargets, IsSupplyTarget);
         }
         if (clean)
         {
@@ -2592,7 +2609,8 @@ public sealed class RadarApp : IDisposable
         lock (_navLock)
         {
             // Save what was selected in the zone we're leaving, keyed by ITS instance hash.
-            if (_selectionAreaHash != 0) RememberZoneSelection(_selectionAreaHash);
+            // (Skipped while path targeting is disabled — nothing is selected to remember.)
+            if (_selectionAreaHash != 0 && _settings.NavPathsEnabled) RememberZoneSelection(_selectionAreaHash);
 
             _selectedIds.Clear();
             _trackedSupplies.Clear();
@@ -2602,7 +2620,9 @@ public sealed class RadarApp : IDisposable
 
             // Returning to a remembered instance → restore its selection verbatim (the user's explicit
             // choices win, including an intentionally-empty one, so a zone they cleared stays cleared).
-            if (areaHash != 0 && _zoneSelections.TryGetValue(areaHash, out var remembered))
+            // Skipped while path targeting is disabled — that's the whole point of the F7 disable:
+            // it survives every new instance load.
+            if (_settings.NavPathsEnabled && areaHash != 0 && _zoneSelections.TryGetValue(areaHash, out var remembered))
             {
                 restored = true;
                 _campaignNav = remembered.Campaign;
@@ -2635,6 +2655,7 @@ public sealed class RadarApp : IDisposable
     // so toggling a route off, clearing routes, or revisiting the instance keeps that choice.
     private void SelectDiscoveredSupplyChests(AutoRadarSettings settings)
     {
+        if (!_settings.NavPathsEnabled) return; // path targeting disabled → never auto-select supplies
         lock (_navLock)
         {
             // Remove stale estimate routes before allocating a slot to the exact pin.
@@ -2717,8 +2738,32 @@ public sealed class RadarApp : IDisposable
         if (bestId is not null) ToggleSelectionCore(bestId); // shares the cap check + locked mutate + log
     }
 
-    /// <summary>F7: clear the entire path selection. Only edits _selectedIds (under the lock); the
-    /// per-tick reconciliation removes the now-orphaned trackers.</summary>
+    /// <summary>F7: clear the entire path selection AND disable in-game path targeting persistently
+    /// (no route lines, no auto-nav re-selection — even on new instance loads or restarts).
+    /// F6, a legend-row click or a dashboard target toggle turns it back on.</summary>
+    private void DisableNavPaths()
+    {
+        ClearPathTargets();
+        if (!_settings.NavPathsEnabled) return; // already off — F7 is just "clear selection"
+        _settings.NavPathsEnabled = false;
+        _settings.Save();
+        Console.WriteLine("\nPath targeting: OFF (persisted — no more route lines; F6 turns it back on)");
+    }
+
+    /// <summary>Turn in-game path targeting back ON and persist the choice. While ON, behavior is
+    /// exactly the pre-existing route-line feature. Auto-selection is re-armed by the world tick's
+    /// off→on transition (see UpdateCampaignNavigation), so this works the same from F6, a legend
+    /// click or the dashboard.</summary>
+    private void EnsureNavPathsEnabled()
+    {
+        if (_settings.NavPathsEnabled) return;
+        _settings.NavPathsEnabled = true;
+        _settings.Save();
+        Console.WriteLine("\nPath targeting: ON (F7 disables it again, persisted)");
+    }
+
+    /// <summary>F7-without-disable: clear the entire path selection. Only edits _selectedIds (under
+    /// the lock); the per-tick reconciliation removes the now-orphaned trackers.</summary>
     private void ClearPathTargets()
     {
         bool wasEmpty;
@@ -2747,6 +2792,11 @@ public sealed class RadarApp : IDisposable
     private void ToggleSelectionCore(string id)
     {
         if (string.IsNullOrEmpty(id)) return;
+
+        // A deliberate toggle (legend-row click / dashboard target click / F6 via AddNearest) turns
+        // path targeting back on if F7 disabled it. While disabled nothing is ever selected, so any
+        // toggle is effectively an add.
+        EnsureNavPathsEnabled();
 
         bool changed;
         string labels;
@@ -2865,6 +2915,19 @@ public sealed class RadarApp : IDisposable
     /// </summary>
     private void MaintainRoutes(NumVec2 player)
     {
+        // Master gate: path targeting disabled → no trackers, no planning, no route lines — EVER
+        // (the F7 disable persists, so this holds on every new instance load too).
+        if (!_settings.NavPathsEnabled)
+        {
+            if (_trackers.Count > 0 || _selectedPaths.Count > 0)
+            {
+                _trackers.Clear();
+                _replanner.DiscardPending();
+                _selectedPaths = new List<SelectedPath>();
+            }
+            return;
+        }
+
         // Snapshot the selection ONCE; everything below works off this local list (tick-thread only).
         var selected = SnapshotSelection();
 
