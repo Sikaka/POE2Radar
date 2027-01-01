@@ -32,6 +32,8 @@ public sealed class RadarSettings
     public bool ShowCommunityLandmarks { get; set; }
     public bool AutoRouteCommunityLandmarks { get; set; }
     public bool AllowPartialRoutes { get; set; }
+    /// <summary>Navigation path line opacity 0.05..1 (1 = original look).</summary>
+    public float PathOpacity { get; set; } = 1f;
     public bool CleanObjectiveMarkers { get; set; } = true;
     public StashValueSettings StashValue { get; set; } = new();
     private AutoRadarSettings _autoRadar = new();

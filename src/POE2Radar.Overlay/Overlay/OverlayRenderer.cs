@@ -1229,7 +1229,7 @@ public sealed partial class OverlayRenderer : IDisposable
         foreach (var path in ctx.SelectedPaths)
         {
             if (path.Points.Count == 0) continue;
-            _bPath!.Color = PathColor(path.ColorSlot);
+            _bPath!.Color = WithAlpha(PathColor(path.ColorSlot), ctx.PathOpacity);
 
             NumVec2? prev = anchor;
             foreach (var (gx, gy) in path.Points)
@@ -1461,7 +1461,7 @@ public sealed partial class OverlayRenderer : IDisposable
         foreach (var path in ctx.SelectedPaths)
         {
             if (path.Points.Count < 1) continue;
-            _bPath!.Color = PathColor(path.ColorSlot);
+            _bPath!.Color = WithAlpha(PathColor(path.ColorSlot), ctx.PathOpacity);
             // Anchor the line head at the live player marker (center) so the route stays attached to the
             // player every frame, even between world-rate cursor updates / replans.
             NumVec2? prev = center;
