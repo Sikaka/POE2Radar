@@ -667,6 +667,10 @@ internal static class DashboardHtml
               <label class="sw"><input type="checkbox" data-set="showPath"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Partial navigation routes<small>stop at the closest reachable point if a full path is unavailable</small></div>
               <label class="sw"><input type="checkbox" data-set="allowPartialRoutes"><span class="track"></span><span class="knob"></span></label></div>
+            <div class="row"><div class="rl">Path opacity<small>transparency of navigation path lines</small></div>
+              <span class="trow-ctl">
+                <input type="range" class="op" min="5" max="100" data-popacity="pathOpacity">
+                <span class="opv" data-popv="pathOpacity">—</span></span></div>
             <div class="row"><div class="rl">Curated landmark names<small>community labels (boss / reward / exits)</small></div>
               <label class="sw"><input type="checkbox" data-set="useCuratedLandmarks"><span class="track"></span><span class="knob"></span></label></div>
             <div class="row"><div class="rl">Overlay FPS cap<small>lower = less load on the game; 60 is smooth for a radar (15&ndash;360)</small></div>
@@ -938,6 +942,7 @@ async function loadSettings(){
       else if(el.classList.contains('keyin')) el.value=vkToChar(s[k]);
       else if(s[k]!==undefined) el.value=s[k];
     });
+    $$('[data-popacity]').forEach(el=>{ const pct=Math.round((s[el.dataset.popacity]??1)*100); el.value=pct; const v=$(`[data-popv="${el.dataset.popacity}"]`); if(v) v.textContent=pct+'%'; });
     hpBars = s.hpBars || null;
     terrain = s.terrain || null;
     gi = s.groundItems || {};
@@ -1141,6 +1146,11 @@ function wireSettings(){
     else if(el.classList.contains('keyin')) el.onchange=()=>{ const vk=charToVk(el.value); if(vk) saveSetting(k,vk); el.value=vkToChar(vk); };
     else if(el.tagName==='SELECT') el.onchange=()=>saveSetting(k,el.value); // string value (e.g. flask mode)
     else el.onchange=()=>{ const v=parseFloat(el.value); if(!isNaN(v)) saveSetting(k,v); };
+  });
+  $$('[data-popacity]').forEach(el=>{
+    const k=el.dataset.popacity, v=$(`[data-popv="${k}"]`);
+    el.oninput=()=>{ if(v) v.textContent=el.value+'%'; };
+    el.onchange=()=>saveSetting(k,(+el.value)/100);
   });
 }
 // Flask key inputs accept a single character ('1'-'9', letters) → Win32 VK (== ASCII of uppercase).

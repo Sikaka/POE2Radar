@@ -169,6 +169,7 @@ public sealed record RenderContext(
     // Feature flags mirrored from RadarSettings.
     bool HideJunk,
     bool ShowPath,
+    float PathOpacity,
     bool UseCuratedLandmarks,
     // Radar display toggles.
     bool ShowMonsters,

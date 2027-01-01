@@ -551,6 +551,7 @@ public sealed class ApiServer : IDisposable
         showCommunityLandmarks = _settings.ShowCommunityLandmarks,
         autoRouteCommunityLandmarks = _settings.AutoRouteCommunityLandmarks,
         allowPartialRoutes = _settings.AllowPartialRoutes,
+        pathOpacity = _settings.PathOpacity,
         cleanObjectiveMarkers = _settings.CleanObjectiveMarkers,
         autoRadar = _settings.AutoRadar,
         battlefieldAdvisorEnabled = _settings.BattlefieldAdvisorEnabled,
@@ -614,6 +615,7 @@ public sealed class ApiServer : IDisposable
                 case "alwaysShowOverlay" when TryBool(p.Value, out var b): _settings.AlwaysShowOverlay = b; applied.Add(p.Name); break;
                 case "useCuratedLandmarks" when TryBool(p.Value, out var b): _settings.UseCuratedLandmarks = b; applied.Add(p.Name); break;
                 case "landmarkClusterGap" when TryInt(p.Value, out var n): _settings.LandmarkClusterGap = Math.Clamp(n, 0, 64); applied.Add(p.Name); break;
+                case "pathOpacity" when TryFloat(p.Value, out var f): _settings.PathOpacity = Math.Clamp(f, 0.05f, 1f); applied.Add(p.Name); break;
                 case "scaleMul" when TryFloat(p.Value, out var f): _settings.ScaleMul = f; applied.Add(p.Name); break;
                 case "offX" when TryFloat(p.Value, out var f): _settings.OffX = f; applied.Add(p.Name); break;
                 case "offY" when TryFloat(p.Value, out var f): _settings.OffY = f; applied.Add(p.Name); break;

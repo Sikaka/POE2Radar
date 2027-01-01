@@ -1321,6 +1321,7 @@ public sealed class RadarApp : IDisposable
             CameraMatrix: _cameraMatrix,
             HideJunk: _settings.HideJunk,
             ShowPath: _settings.ShowPath,
+            PathOpacity: Math.Clamp(_settings.PathOpacity, 0.05f, 1f),
             UseCuratedLandmarks: _settings.UseCuratedLandmarks,
             ShowMonsters: _settings.ShowMonsters,
             ShowTerrain: _settings.ShowTerrain,
