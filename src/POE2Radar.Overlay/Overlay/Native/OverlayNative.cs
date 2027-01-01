@@ -13,6 +13,7 @@ internal static partial class OverlayNative
     public const uint WS_EX_TOPMOST    = 0x00000008;
     public const uint WS_EX_TRANSPARENT = 0x00000020;
     public const uint WS_EX_LAYERED    = 0x00080000;
+    public const uint WS_EX_NOREDIRECTIONBITMAP = 0x00200000; // DirectComposition: no GDI redirection surface
     public const uint WS_EX_NOACTIVATE = 0x08000000;
     public const uint WS_EX_TOOLWINDOW = 0x00000080; // hides from taskbar
 

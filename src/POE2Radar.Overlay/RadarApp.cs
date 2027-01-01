@@ -257,8 +257,8 @@ public sealed class RadarApp : IDisposable
     private float[]? _cameraMatrix;
 
     // Render inputs rebuilt at world rate (30 Hz), not per render frame: they only change with the
-    // selection / nav-target list. _overlayHadContent gates the present so we skip the (resolution-
-    // proportional) UpdateLayeredWindow blit while PoE2 isn't foreground — but still push ONE blank
+    // selection / nav-target list. _overlayHadContent gates the present so we skip the
+    // present while PoE2 isn't foreground — but still push ONE blank
     // frame on focus-loss so a stale overlay never lingers over other apps.
     private List<string> _selectedSnapshot = new();
     private IReadOnlyList<LegendEntry> _legend = Array.Empty<LegendEntry>();
@@ -1398,7 +1398,7 @@ public sealed class RadarApp : IDisposable
             CampaignMarkers: worldFresh ? snap.CampaignMarkers : null,
             SekhemasPlan: trial?.Plan, SekhemasMarkers: trial?.Markers, SekhemasRoute: trial?.Route);
         // The overlay is only visible while PoE2 is foreground (Render draws nothing otherwise). Skip
-        // the whole draw + UpdateLayeredWindow blit when unfocused — but render once on the focus-loss
+        // the whole draw + present when unfocused — but render once on the focus-loss
         // transition so the last visible frame is cleared rather than left frozen on screen.
         if (ctx.Active || _overlayHadContent)
         {
@@ -1617,7 +1617,7 @@ public sealed class RadarApp : IDisposable
     /// Hit-test a client-space point against the renderer's navigation-menu rects. Returns the
     /// matched Action string (e.g. "menu-toggle", "corner:TopRight", "target:e:123") or null if the
     /// point is over no widget rect. LegendRowRects are in overlay client pixels (D2D renders at
-    /// 96 DPI into a DIB sized to the game window's physical client rect, so 1 DIP == 1 device
+    /// 96 DPI into a swap chain sized to the game window's physical client rect, so 1 DIP == 1 device
     /// pixel == 1 client pixel), the same space ScreenToClient yields.
     /// </summary>
     private string? HitTestWidget((int X, int Y) p)

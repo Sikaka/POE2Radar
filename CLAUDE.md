@@ -66,8 +66,8 @@ clearly gated — a personal QoL tool, not a headless bot.
     in the spec (`Poe2Live.TryBarComponents`/`TryLiveBarAt`) so the render thread reads them with no shared
     cache. The render thread gates drawing of snapshot data on `snap.AreaHash == liveAreaHash` (zone-load
     guard). `/state` exposes `worldMs`/`renderMs` timers. Auto-flask STAYS on the render thread.
-- `Overlay/OverlayWindow.cs` — per-pixel-alpha layered window (`UpdateLayeredWindow`), tracks the
-  game window. `Overlay/OverlayRenderer.cs` — Direct2D: terrain bitmap + entity dots + landmark
+- `Overlay/OverlayWindow.cs` — DirectComposition swap-chain window (D3D11 + DXGI composition
+  swap chain, D2D device context; per-pixel alpha, no per-frame GDI readback), tracks the game window. `Overlay/OverlayRenderer.cs` — Direct2D: terrain bitmap + entity dots + landmark
   markers + world-space HP bars + player blip + HUD. Drawn only when PoE2 is focused. Icon
   shape/color/opacity/size per item, metadata-matched "mechanic" overrides, and HP-bar geometry are
   config-driven via `RadarSettings.Styles` / `.HpBars` (defaults mirror the old hardcoded look) and
@@ -166,4 +166,4 @@ The workflow publishes a self-contained single-file win-x64 exe, zips it, and cr
 GitHub Release. **Don't push a release tag unless asked** — tagging is what ships a build to users.
 
 ## Dependencies
-- `Vortice.Direct2D1` (overlay rendering). Targets `net10.0-windows`, x64.
+- `Vortice.Direct2D1`, `Vortice.Direct3D11`, `Vortice.DirectComposition` (overlay rendering + presentation). Targets `net10.0-windows`, x64.
