@@ -21,6 +21,8 @@
 
   <ItemGroup>
     <PackageReference Include="Vortice.Direct2D1" Version="3.*" />
+    <PackageReference Include="Vortice.Direct3D11" Version="3.*" />
+    <PackageReference Include="Vortice.DirectComposition" Version="3.*" />
     <!-- WIC bindings (Vortice.WIC namespace) ship inside Vortice.Direct2D1 — no separate package. -->
   </ItemGroup>
 

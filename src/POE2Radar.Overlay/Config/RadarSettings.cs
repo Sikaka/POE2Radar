@@ -54,8 +54,8 @@ public sealed class RadarSettings
     // The player position blip at map-center. Default on (prior behavior); some prefer it off.
     public bool ShowPlayerBlip { get; set; } = true;
 
-    // ── Overlay render/present rate (Hz). The overlay redraws + UpdateLayeredWindow-blits at this
-    //    rate; lower = less CPU/GPU tax on the game (the blit cost is proportional to resolution).
+    // ── Overlay render/present rate (Hz). The overlay redraws + presents at this
+    //    rate; lower = less CPU/GPU tax on the game.
     //    0 = AUTO: match the refresh rate of the monitor the game is on (re-detected ~1/s) — recommended,
     //    so fast screen-anchored elements (loot-value chips) track smoothly. Set a fixed number to cap it.
     //    The heavier entity/terrain walk stays fixed at ~30 Hz regardless. ──

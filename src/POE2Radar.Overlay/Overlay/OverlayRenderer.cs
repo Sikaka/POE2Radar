@@ -69,6 +69,7 @@ public sealed partial class OverlayRenderer : IDisposable
     private ID2D1SolidColorBrush? _bStyle; // scratch brush for config-driven icons / HP bars (recolored per draw)
     private IDWriteTextFormat? _tf;
     private bool _ready;
+    private int _gen;
 
     public OverlayRenderer(OverlayWindow window) { _window = window; }
 
@@ -91,6 +92,11 @@ public sealed partial class OverlayRenderer : IDisposable
     public void Render(RenderContext ctx)
     {
         if (!_window.IsValid) return;
+        if (_gen != _window.Generation)
+        {
+            // GPU chain was rebuilt: brushes/bitmaps belonged to the lost device. Drop (not dispose) them and re-create.
+            _gen = _window.Generation; _ready = false; _terrain = null; _atlasIcons = null;
+        }
         EnsureResources();
         var rt = _window.RenderTarget;
         rt.BeginDraw();
@@ -148,7 +154,11 @@ public sealed partial class OverlayRenderer : IDisposable
                 DrawBattlefield(rt, ctx);
             }
         }
-        finally { rt.EndDraw(); }
+        finally
+        {
+            try { rt.EndDraw(); }
+            catch (Exception ex) when (_window.HandleDrawError(ex)) { }   // device lost: chain rebuilt, skip this frame
+        }
         _window.Present();
     }
 
